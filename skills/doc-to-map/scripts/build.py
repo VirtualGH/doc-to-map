@@ -65,6 +65,8 @@ def main(argv=None):
         return 1
 
     out = a.output or default_output(a.input, a.mermaid)
+    if is_outline:
+        dtm.add_source_hashes(data, os.path.dirname(os.path.abspath(a.input)), os.path.dirname(os.path.abspath(out)))
     if os.path.exists(out) and not a.force:
         print(f"{out} already exists. Run again with --force to replace it.", file=sys.stderr)
         return 2

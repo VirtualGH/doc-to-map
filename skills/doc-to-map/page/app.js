@@ -42,7 +42,8 @@
     byClaude: 'Added by Claude: this is not in the source.',
     byUser: 'Added by you.',
     youChanged: (list) => 'You changed the ' + list + '.',
-    fieldNames: { label: 'label', text: 'text', kind: 'kind', status: 'status', tags: 'tags', parent: 'place in the map' },
+    fieldNames: { label: 'label', text: 'text', kind: 'kind', status: 'status', tags: 'tags', parent: 'place in the map',
+      order: 'order of what’s inside', list: 'list', facts: 'facts' },
     claude: 'Claude (no document)',
     claudeKey: 'Dashed border: added by Claude',
     userKey: 'Yellow corner: added or changed by you',
@@ -53,7 +54,8 @@
       ['Double-click, F2', 'Rename it.'],
       ['Tab', 'Add a child.'],
       ['Enter', 'Add a sibling.'],
-      ['Delete', 'Delete it with everything inside. Undo brings it back.'],
+      ['Delete', 'Delete it. If it has items inside, you choose: delete them too, or keep them under another item. Undo brings it back.'],
+      ['Shift+Delete', 'Delete it but keep what’s inside: it moves up to the parent.'],
       ['Space', 'Fold or unfold.'],
       ['Arrows', 'Go to the next item. Esc goes back to the board.'],
       ['Alt+arrows', 'Move the item: up and down among its siblings, left and right toward or away from the centre.'],
@@ -120,7 +122,47 @@
     copyTitle: 'Copy for Claude',
     copied: 'Copied your changes. Paste them into Claude Code.',
     copyHere: 'Copy this text and paste it into Claude Code:',
-    close: 'Close'
+    close: 'Close',
+    // Deleting a node with items inside
+    deleteAsk: (label) => 'Delete “' + label + '”?',
+    deleteHas: (k) => 'It has ' + T.items(k) + ' inside.',
+    keepInside: 'Keep what’s inside',
+    deleteAll: 'Delete everything inside',
+    moveInsideUnder: 'Move what’s inside under',
+    cancel: 'Cancel',
+    dissolved: (label, k, into) => 'Deleted “' + label + '”. ' + (k === 1 ? 'The item' : 'The ' + k + ' items') +
+      ' inside ' + (k === 1 ? 'is' : 'are') + ' now under “' + into + '”.',
+    // After Claude refreshed the map from its source
+    changes: 'What changed',
+    changesCount: (k) => 'What changed · ' + k,
+    refreshedOn: (at, since) => 'Claude refreshed this map from its source on ' + at +
+      (since ? '. It was built on ' + since + '.' : '.'),
+    groupAdded: 'New from the source',
+    groupUpdated: 'Updated from the source',
+    groupMoved: 'Moved by the source',
+    groupRemoved: 'Removed from the source',
+    groupLook: 'Needs a look',
+    dropped: (k) => (k === 1 ? '1 new item in the source was' : k + ' new items in the source were') +
+      ' left out, because they’re under parts you deleted.',
+    markSeen: 'Mark all as seen',
+    seen: 'Marked the changes as seen.',
+    tag: { added: 'New', updated: 'Updated', moved: 'Moved', check: 'Check', stale: 'Not in source' },
+    newFromSource: (at) => 'New from the source on ' + at + '.',
+    updatedOn: (at) => 'Updated from the source on ' + at + '.',
+    before: (field) => 'Before (' + (T.fieldNames[field] || field) + ')',
+    noValue: 'none',
+    movedBySource: (from) => 'The source moved this here. It was under “' + from + '”.',
+    conflict: (field, value) => 'The source changed the ' + (T.fieldNames[field] || field) + ' to “' + value + '”. Yours is kept.',
+    conflictPlace: (where) => 'The source moved this under “' + where + '”. Your place is kept.',
+    useSource: 'Use the source’s',
+    keepMine: 'Keep mine',
+    stale: 'No longer in the source. Kept because it has your changes.',
+    keepAsMine: 'Keep as mine',
+    undone: 'Your move was undone, because the source now puts its new parent inside it.',
+    rehomed: 'Its place in the map was gone, so it moved here.',
+    olderDraftRefresh: (when) => 'You have unsaved changes from ' + when +
+      ', made before Claude refreshed this map. Restoring them would undo the refresh.',
+    copiedDraft: 'Copied those changes. Paste them into Claude Code to apply them again.'
   };
 
   const $ = (id) => document.getElementById(id);
@@ -156,6 +198,20 @@
   const toneOf = (s) => (STATUSES[s] && STATUSES[s].tone) || 'todo';
   const kindOf = (r) => (r.kind && r.kind !== 'topic' && own(KINDS, r.kind) ? KINDS[r.kind] : null);
   const touched = (r) => r.origin === 'user' || !!(r.edited && r.edited.length);
+  const has = (list, id) => Array.isArray(list) && list.includes(id);
+
+  // What the last refresh did to a node, as the word on its tag: added, updated, moved,
+  // check (needs the user's eye) or stale (no longer in the source).
+  function changeOf(r) {
+    if (r.stale) return 'stale';
+    const rf = data.refresh;
+    if (!rf) return null;
+    if ((rf.conflicts && rf.conflicts[r.id]) || has(rf.undone, r.id) || has(rf.rehomed, r.id)) return 'check';
+    if (has(rf.added, r.id)) return 'added';
+    if (rf.updated && rf.updated[r.id]) return 'updated';
+    if (rf.moved && own(rf.moved, r.id)) return 'moved';
+    return null;
+  }
 
   // The map data. Edits never change it in place: each one makes new data and commits it.
   let data = FILE;
@@ -184,7 +240,7 @@
   let tree = null, root = null, nodes = [], items = [], links = [], shown = [];
   const recs = new Map();      // node id -> its elements, reused across edits
   const openState = new Map(); // node id -> open; the fold state isn't saved
-  let selectedId = null, editing = false, copyText = null, helpOpen = false;
+  let selectedId = null, editing = false, copyText = null, helpOpen = false, changesOpen = false, askDelete = null;
   const byId = (id) => (tree && tree.byId.get(id)) || null;
 
   if (window.innerWidth < NARROW) {
@@ -221,6 +277,7 @@
     buildChips();
     filter(animate);
     select(byId(selectedId) || root, false, panelToo);
+    updateChangesButton();
   }
 
   function drawNode(n) {
@@ -240,20 +297,25 @@
     }
     const wrap = rec.wrap, sel = rec.sel;
     const cls = n.depth === 0 ? 'd0' : n.depth === 1 ? 'd1' : 'item' + (n.depth > 2 ? ' deep' : '');
-    wrap.className = 'node ' + cls + (r.origin === 'claude' ? ' by-claude' : '') + (touched(r) ? ' touched' : '');
+    wrap.className = 'node ' + cls + (r.origin === 'claude' ? ' by-claude' : '') + (touched(r) ? ' touched' : '') +
+      (r.stale ? ' stale' : '');
     if (n.depth) wrap.style.setProperty('--c', 'var(--b' + n.color + ')');
     else wrap.style.removeProperty('--c');
-    const st = statusOf(r), kind = kindOf(r);
+    const st = statusOf(r), kind = kindOf(r), change = changeOf(r);
+    const tag = change ? el('span', 'ctag ' + change, T.tag[change]) : null;
     if (n.depth === 0) {
       sel.replaceChildren(el('b', '', r.label));
+      if (tag) sel.append(tag);
     } else {
       const parts = [];
       if (st) parts.push(el('span', 'dot ' + toneOf(st)));
       if (kind && kind.badge) parts.push(el('span', 'badge', kind.badge));
       parts.push(el('span', '', r.label));
+      if (tag) parts.push(tag);
       sel.replaceChildren(...parts);
     }
-    sel.setAttribute('aria-label', [r.label, kind && kind.label, st && STATUSES[st].label].filter(Boolean).join(', '));
+    sel.setAttribute('aria-label', [r.label, kind && kind.label, st && STATUSES[st].label, change && T.tag[change]]
+      .filter(Boolean).join(', '));
     const needTog = n.depth > 0 && n.kids.length > 0;
     if (needTog && !rec.tog) {
       rec.tog = button('tog', '', () => toggle(wrap.node));
@@ -569,16 +631,45 @@
     startRename(n, true);
   }
 
-  function removeNode(n) {
+  // A node with items inside asks first: delete them too, or keep them under another node.
+  // how: 'all' deletes everything; 'keep' keeps what's inside (under intoId, default the parent).
+  function removeNode(n, how, intoId) {
     if (!n) return;
     if (n.depth === 0) { message('The root can’t be deleted.', { error: true }); return; }
+    if (!how && n.kids.length) { askToDelete(n); return; }
+    finishTyping();
     const label = n.raw.label;
+    const inMap = mapEl.contains(document.activeElement);
+    askDelete = null;
+    if (how === 'keep') {
+      const into = byId(intoId || n.parent.id);
+      const res = into && attempt(() => Edit.dissolve(data, n.id, into.id));
+      if (!res) return;
+      const intoLabel = into.raw.label;
+      commit(res.data, { select: res.next, panel: true });
+      message(res.count ? T.dissolved(label, res.count, intoLabel) : T.removed(label, 0),
+        { actions: [[T.undo, undo]], tag: 'undo' });
+      if (inMap) focusNode(res.next);
+      return;
+    }
     const res = attempt(() => Edit.remove(data, n.id));
     if (!res) return;
-    const inMap = mapEl.contains(document.activeElement);
-    commit(res.data, { select: res.next });
+    commit(res.data, { select: res.next, panel: true });
     message(T.removed(label, res.count - 1), { actions: [[T.undo, undo]], tag: 'undo' });
     if (inMap) focusNode(res.next);
+  }
+
+  function askToDelete(n) {
+    finishTyping();
+    askDelete = n.id;
+    helpOpen = false;
+    changesOpen = false;
+    copyText = null;
+    if (selectedId !== n.id) select(n, false, false);
+    renderPanel();
+    const first = panel.querySelector('[data-field="keep-inside"]');
+    if (first) first.focus({ preventScroll: true });
+    if (window.innerWidth < NARROW) panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
   }
 
   function moveTo(n, parentId, at) {
@@ -827,7 +918,7 @@
       case 'Tab': if (e.shiftKey) return; addChild(n); break;
       case 'Enter': addSibling(n); break;
       case 'F2': startRename(n, false); break;
-      case 'Delete': case 'Backspace': removeNode(n); break;
+      case 'Delete': case 'Backspace': removeNode(n, e.shiftKey ? 'keep' : null); break;
       case ' ': toggle(n); break;
       case 'Escape': mapEl.focus(); break;
       case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight': navigate(n, e.key); break;
@@ -892,7 +983,7 @@
   function select(n, scroll, panelToo) {
     const old = byId(selectedId);
     if (old) old.el.classList.remove('selected');
-    if (n.id !== selectedId) { helpOpen = false; copyText = null; }
+    if (n.id !== selectedId) { helpOpen = false; copyText = null; changesOpen = false; askDelete = null; }
     selectedId = n.id;
     n.el.classList.add('selected');
     recs.forEach((rec, id) => { rec.sel.tabIndex = id === n.id ? 0 : -1; });
@@ -912,10 +1003,14 @@
     const a = document.activeElement;
     const refocus = a && panel.contains(a) && a.dataset ? a.dataset.field : null;
     panel.replaceChildren();
+    if (askDelete !== null && askDelete !== n.id) askDelete = null;
     if (copyText !== null) renderCopyBox();
     else if (helpOpen) renderHelp();
+    else if (changesOpen) renderChanges();
+    else if (askDelete !== null) renderAskDelete(n);
     else if (editing) renderForm(n);
     else renderRead(n);
+    $('changes').setAttribute('aria-pressed', String(changesOpen));
     const again = refocus ? panel.querySelector('[data-field="' + refocus + '"]') : null;
     if (again && !again.disabled) again.focus({ preventScroll: true });
     else panel.scrollTop = 0;
@@ -976,6 +1071,8 @@
       const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
       panel.append(el('p', 'origin', T.youChanged(list)));
     }
+    const box = refreshBox(n);
+    if (box) panel.append(box);
     if (r.text) panel.append(...paragraphs(r.text));
 
     if (r.list && r.list.length) {
@@ -1101,16 +1198,7 @@
     field(T.tags, textControl('tags', 'input'), T.tagsHint);
 
     if (n.depth > 0) {
-      const banned = new Set();
-      (function walk(m) { banned.add(m.id); m.kids.forEach(walk); })(n);
-      const where = el('select');
-      where.dataset.field = 'parent';
-      nodes.forEach((m) => {
-        if (banned.has(m.id)) return;
-        const o = new Option('  '.repeat(m.depth) + m.raw.label, m.id);
-        o.selected = m === n.parent;
-        where.append(o);
-      });
+      const where = placeChoice(n, 'parent', n.parent);
       where.addEventListener('change', () => moveTo(byId(id), where.value));
       const row = el('div', 'moverow');
       const i = n.parent.kids.indexOf(n);
@@ -1148,6 +1236,174 @@
     box.value = copyText;
     panel.append(box, button('btn small', T.close, () => { copyText = null; renderPanel(); }, 'close-copy'));
     setTimeout(() => { box.focus(); box.select(); }, 0);
+  }
+
+  // A list of the places a node (or what's inside it) can go: every node outside it.
+  function placeChoice(n, fieldName, current) {
+    const banned = new Set();
+    (function walk(m) { banned.add(m.id); m.kids.forEach(walk); })(n);
+    const where = el('select');
+    where.dataset.field = fieldName;
+    nodes.forEach((m) => {
+      if (banned.has(m.id)) return;
+      const o = new Option('  '.repeat(m.depth) + m.raw.label, m.id);
+      o.selected = m === current;
+      where.append(o);
+    });
+    return where;
+  }
+
+  function renderAskDelete(n) {
+    const id = n.id;
+    let inside = 0;
+    (function walk(m) { m.kids.forEach((c) => { inside++; walk(c); }); })(n);
+    panel.append(heading(n), el('h2', '', T.deleteAsk(n.raw.label)), el('p', '', T.deleteHas(inside)));
+    const where = placeChoice(n, 'inside-to', n.parent);
+    const wrap = el('label', 'field');
+    wrap.append(el('span', '', T.moveInsideUnder), where);
+    const bar = el('div', 'actions');
+    bar.append(
+      button('btn small', T.keepInside, () => removeNode(byId(id), 'keep', where.value), 'keep-inside'),
+      button('btn small danger', T.deleteAll, () => removeNode(byId(id), 'all'), 'delete-all'),
+      button('btn small', T.cancel, () => { askDelete = null; renderPanel(); focusNode(id); }, 'cancel-delete'));
+    panel.append(wrap, bar);
+  }
+
+  // ---------------------------------------------------------------- after a refresh
+
+  function runEdit(fn) {
+    const next = attempt(fn);
+    if (next) commit(next, { panel: true });
+  }
+
+  function showValue(v) {
+    if (v == null || v === '' || (Array.isArray(v) && !v.length)) return T.noValue;
+    if (Array.isArray(v)) return v.map((x) => (Array.isArray(x) ? x.join(': ') : String(x))).join(Array.isArray(v[0]) ? '\n' : ', ');
+    return String(v);
+  }
+
+  // The ids the "What changed" view lists, in map order, with the ones that need a look first.
+  function changeGroups() {
+    const rf = data.refresh || {};
+    const inMap = (ids) => nodes.filter((m) => ids.has(m.id));
+    const look = new Set(Object.keys(rf.conflicts || {}).concat(rf.undone || [], rf.rehomed || []));
+    nodes.forEach((m) => { if (m.raw.stale) look.add(m.id); });
+    return {
+      look: inMap(look),
+      added: inMap(new Set(rf.added || [])),
+      updated: inMap(new Set(Object.keys(rf.updated || {}))),
+      moved: inMap(new Set(Object.keys(rf.moved || {}))),
+      removed: rf.removed || []
+    };
+  }
+
+  function changeCount() {
+    const g = changeGroups(), seen = new Set();
+    [g.look, g.added, g.updated, g.moved].forEach((list) => list.forEach((m) => seen.add(m.id)));
+    return seen.size + g.removed.length;
+  }
+
+  function updateChangesButton() {
+    const b = $('changes');
+    const k = changeCount();
+    b.hidden = !k && !(data.refresh && data.refresh.dropped);
+    b.textContent = T.changesCount(k);
+    b.setAttribute('aria-pressed', String(changesOpen));
+    if (b.hidden && changesOpen) { changesOpen = false; renderPanel(); }
+  }
+
+  function toggleChanges(on) {
+    finishTyping();
+    changesOpen = on === undefined ? !changesOpen : on;
+    helpOpen = false;
+    copyText = null;
+    askDelete = null;
+    renderPanel();
+    updateChangesButton();
+    if (changesOpen && window.innerWidth < NARROW) panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+  }
+
+  function renderChanges() {
+    const rf = data.refresh || {}, g = changeGroups();
+    panel.append(el('h2', '', T.changes));
+    if (data.refresh) panel.append(el('p', '', T.refreshedOn(rf.at || '', rf.since || '')));
+    const group = (title, list, note) => {
+      if (!list.length) return;
+      const ul = el('ul', 'nav');
+      list.forEach((m) => {
+        const li = el('li'), b = navButton(m, '', note ? note(m) : '');
+        // Going to a node leaves this list, even when that node was already selected.
+        b.addEventListener('click', () => { if (changesOpen) toggleChanges(false); });
+        li.append(b);
+        ul.append(li);
+      });
+      panel.append(el('h3', '', title), ul);
+    };
+    group(T.groupLook, g.look, (m) => T.tag[changeOf(m.raw)] || '');
+    group(T.groupAdded, g.added);
+    group(T.groupUpdated, g.updated, (m) => Object.keys(rf.updated[m.id]).map((f) => T.fieldNames[f] || f).join(', '));
+    group(T.groupMoved, g.moved);
+    if (g.removed.length) {
+      const ul = el('ul');
+      g.removed.forEach((r) => ul.append(el('li', '', r.label || r.id)));
+      panel.append(el('h3', '', T.groupRemoved), ul);
+    }
+    if (rf.dropped) panel.append(el('p', 'origin', T.dropped(rf.dropped)));
+    const bar = el('div', 'actions');
+    if (data.refresh) bar.append(button('btn small', T.markSeen, markSeen, 'mark-seen'));
+    bar.append(button('btn small', T.close, () => toggleChanges(false), 'close-changes'));
+    panel.append(bar);
+  }
+
+  function markSeen() {
+    const next = attempt(() => Edit.clearRefresh(data));
+    if (!next) return;
+    changesOpen = false;
+    if (commit(next, { panel: true })) message(T.seen, { actions: [[T.undo, undo]], tag: 'undo' });
+  }
+
+  // What the last refresh did to this node, with the choices it leaves to the user.
+  function refreshBox(n) {
+    const r = n.raw, rf = data.refresh || {}, id = n.id, at = rf.at || '';
+    const box = el('div', 'refreshbox');
+    const choices = (...list) => {
+      const bar = el('div', 'actions');
+      list.forEach((b) => bar.append(b));
+      box.append(bar);
+    };
+    if (r.stale) {
+      box.append(el('p', '', T.stale));
+      choices(button('btn small', T.keepAsMine, () => runEdit(() => Edit.adopt(data, id)), 'adopt'),
+        button('btn small danger', T.remove, () => removeNode(byId(id)), 'remove-stale'));
+    }
+    const conflicts = (rf.conflicts || {})[id] || {};
+    Object.keys(conflicts).forEach((field) => {
+      const orig = r.orig || {};
+      const target = field === 'parent' ? byId(orig.parent) : null;
+      box.append(el('p', '', field === 'parent'
+        ? T.conflictPlace(target ? target.raw.label : String(orig.parent))
+        : T.conflict(field, showValue(orig[field]))));
+      const useSource = button('btn small', T.useSource, () => runEdit(() => Edit.resolveConflict(data, id, field, 'source')), 'use-source');
+      useSource.disabled = !own(orig, field) || (field === 'parent' && !target);
+      choices(useSource, button('btn small', T.keepMine, () => runEdit(() => Edit.resolveConflict(data, id, field, 'mine')), 'keep-mine'));
+    });
+    if (has(rf.undone, id)) box.append(el('p', '', T.undone));
+    if (has(rf.rehomed, id)) box.append(el('p', '', T.rehomed));
+    if (has(rf.added, id)) box.append(el('p', '', T.newFromSource(at)));
+    const updated = (rf.updated || {})[id];
+    if (updated) {
+      box.append(el('p', '', T.updatedOn(at)));
+      Object.keys(updated).forEach((field) => {
+        const before = el('div', 'before');
+        before.append(el('h3', '', T.before(field)), ...paragraphs(showValue(updated[field])));
+        box.append(before);
+      });
+    }
+    if (rf.moved && own(rf.moved, id)) {
+      const from = byId(rf.moved[id]);
+      box.append(el('p', '', T.movedBySource(from ? from.raw.label : String(rf.moved[id]))));
+    }
+    return box.childNodes.length ? box : null;
   }
 
   // ---------------------------------------------------------------- search and status filter
@@ -1441,8 +1697,33 @@
       message(T.restored(when), { actions: [[T.discard, discardDraft]], tag: 'draft', sticky: true });
     } else {
       pendingDraft = d;
-      message(T.olderDraft(when), { actions: [[T.restore, restoreDraft], [T.discard, discardDraft]], tag: 'draft', sticky: true });
+      olderDraft(when, '');
     }
+  }
+
+  // A draft made on an older version of the file. If Claude refreshed the file since, restoring
+  // the draft would undo the refresh, so the user can copy its changes for Claude instead.
+  function olderDraft(when, note) {
+    if (!FILE.refresh) {
+      message(T.olderDraft(when), { actions: [[T.restore, restoreDraft], [T.discard, discardDraft]], tag: 'draft', sticky: true });
+      return;
+    }
+    const copyDraft = async () => {
+      const d = pendingDraft;
+      if (!d) return;
+      const text = Edit.changesText(d.data, { file: fileName(), unsaved: true });
+      try {
+        await navigator.clipboard.writeText(text);
+        olderDraft(when, T.copiedDraft + ' ');
+      } catch (e) {
+        copyText = text;
+        renderPanel();
+        olderDraft(when, '');
+      }
+    };
+    message(note + T.olderDraftRefresh(when), {
+      actions: [[T.copyTitle, copyDraft], [T.restore, restoreDraft], [T.discard, discardDraft]], tag: 'draft', sticky: true
+    });
   }
 
   function restoreDraft() {
@@ -1488,9 +1769,16 @@
   $('download').addEventListener('click', download);
   $('copyClaude').addEventListener('click', copyForClaude);
   $('help').addEventListener('click', () => toggleHelp());
+  $('changes').addEventListener('click', () => toggleChanges());
 
   startDraft();
   render(false);
+  // Right after a refresh, the page opens on what changed, until the user marks it as seen.
+  if (data.refresh) {
+    changesOpen = true;
+    renderPanel();
+    updateChangesButton();
+  }
   updateSaveState();
 
   if (document.fonts && document.fonts.ready) {

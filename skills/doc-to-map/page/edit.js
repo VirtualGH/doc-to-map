@@ -144,6 +144,42 @@ const Edit = (() => {
     if (Object.keys(orig).length) n.orig = orig; else delete n.orig;
   }
 
+  // A reorder among the children of a source or Claude node marks the parent: edited gets
+  // 'order' and orig.order the order before (only Claude's children count; the user's own items
+  // keep their place anyway). Putting them back clears it.
+  function trackOrder(p, before, after) {
+    if (p.origin === 'user' || same(before, after)) return;
+    const orig = p.orig || {};
+    let edited = p.edited || [];
+    if (!edited.includes('order')) {
+      edited.push('order');
+      orig.order = before;
+    } else if (Array.isArray(orig.order) &&
+        same(orig.order.filter((x) => after.includes(x)), after.filter((x) => orig.order.includes(x)))) {
+      edited = edited.filter((k) => k !== 'order');
+      delete orig.order;
+    }
+    if (edited.length) p.edited = edited; else delete p.edited;
+    if (Object.keys(orig).length) p.orig = orig; else delete p.orig;
+  }
+
+  const claudeKids = (list) => list.filter((m) => m.origin !== 'user').map((m) => m.id);
+
+  // Where the source put a node, and what it called it: the values before the user's edits.
+  const baseOf = (n, field) => (n.edited && n.edited.includes(field) && n.orig && own(n.orig, field) ? n.orig[field] : n[field]);
+  const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+
+  // A deleted source or Claude node, as a refresh needs it: so it doesn't come back, and so what's
+  // new inside it goes where its children went (into). Stale nodes aren't listed: they're no
+  // longer in the source anyway.
+  function removedEntry(n, into) {
+    const r = { id: n.id, label: baseOf(n, 'label') };
+    const p = baseOf(n, 'parent');
+    if (p != null) r.parent = p;
+    if (into) r.into = into;
+    return r;
+  }
+
   function newId(data) {
     const used = new Set(data.nodes.map((n) => n.id).concat((data.removed || []).map((r) => r.id)));
     let k = 1;
@@ -236,9 +272,100 @@ const Edit = (() => {
     if (d.study) ids.forEach((x) => { delete d.study[x]; });
     dropPositions(d, ids);
     if (d.view && Array.isArray(d.view.collapsed)) d.view.collapsed = d.view.collapsed.filter((x) => !ids.has(x));
-    const dropped = gone.filter((m) => m.origin !== 'user').map((m) => ({ id: m.id, label: m.label }));
+    const dropped = gone.filter((m) => m.origin !== 'user' && !m.stale).map((m) => removedEntry(m));
     if (dropped.length) d.removed = (d.removed || []).concat(dropped);
     return { data: check(d), next, count: gone.length };
+  }
+
+  // -> { data, next, count }: deletes only the node. What's inside moves under intoId (default:
+  // the node's parent, taking the node's place), tracked as moves. count = the children moved.
+  function dissolve(data, id, intoId) {
+    const d = copy(data), t = index(d);
+    const n = find(t, id);
+    if (n === t.root) throw new EditError('The root can’t be deleted.');
+    const into = find(t, intoId == null ? n.parent : intoId);
+    if (subtree(t, n).includes(into)) throw new EditError('What’s inside can’t move into the item being deleted.');
+    const parent = t.byId.get(n.parent);
+    const inside = kidsOf(t, n.id).slice();
+    const sibs = kidsOf(t, parent.id).slice(), at = sibs.indexOf(n);
+    if (into === parent) {
+      sibs.splice(at, 1, ...inside);
+      t.kids.set(parent.id, sibs);
+    } else {
+      sibs.splice(at, 1);
+      t.kids.set(parent.id, sibs);
+      t.kids.set(into.id, kidsOf(t, into.id).concat(inside));
+    }
+    t.kids.delete(n.id);
+    inside.forEach((c) => {
+      c.parent = into.id;
+      if (c.origin !== 'user') track(c, 'parent', n.id);
+      if (into === t.root) makeBranch(t, c);
+      else { delete c.side; delete c.color; }
+    });
+    d.nodes = d.nodes.filter((m) => m !== n);
+    if (Array.isArray(d.links)) d.links = d.links.filter((l) => l.from !== n.id && l.to !== n.id);
+    if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => x.node !== n.id);
+    if (d.study) delete d.study[n.id];
+    dropPositions(d, inside.map((c) => c.id).concat([n.id]));
+    if (d.view && Array.isArray(d.view.collapsed)) d.view.collapsed = d.view.collapsed.filter((x) => x !== n.id);
+    if (n.origin !== 'user' && !n.stale) d.removed = (d.removed || []).concat([removedEntry(n, into.id)]);
+    flatten(d, t);
+    return { data: check(d), next: (inside[0] || into).id, count: inside.length };
+  }
+
+  // ---------------------------------------------------------------- after a refresh
+
+  // Drops a refresh record that has nothing left to show.
+  function pruneRefresh(d) {
+    const r = d.refresh;
+    if (!r) return d;
+    ['conflicts', 'updated', 'moved'].forEach((k) => { if (r[k] && !Object.keys(r[k]).length) delete r[k]; });
+    ['added', 'stale', 'undone', 'rehomed', 'removed'].forEach((k) => { if (Array.isArray(r[k]) && !r[k].length) delete r[k]; });
+    if (!r.dropped) delete r.dropped;
+    if (!Object.keys(r).some((k) => k !== 'at' && k !== 'since')) delete d.refresh;
+    return d;
+  }
+
+  // "Mark all as seen".
+  function clearRefresh(data) {
+    const d = copy(data);
+    delete d.refresh;
+    return d;
+  }
+
+  // A field the source changed under the user's edit: 'source' takes the source's value (which
+  // clears the edit), 'mine' keeps the user's. Either way the conflict is settled.
+  function resolveConflict(data, id, field, choice) {
+    let d = copy(data);
+    const n = find(index(d), id);
+    if (choice === 'source') {
+      const orig = n.orig || {};
+      if (!own(orig, field)) throw new EditError('There’s no source value to go back to.');
+      if (field === 'parent') {
+        if (!index(d).byId.has(orig.parent)) throw new EditError('The place the source gives is no longer in the map.');
+        d = move(d, id, orig.parent);
+      } else {
+        d = update(d, id, { [field]: orig[field] });
+      }
+    }
+    const all = d.refresh && d.refresh.conflicts;
+    if (all && all[id]) {
+      delete all[id][field];
+      if (!Object.keys(all[id]).length) delete all[id];
+    }
+    return pruneRefresh(d);
+  }
+
+  // A node kept although it left the source becomes the user's own item.
+  function adopt(data, id) {
+    const d = copy(data);
+    const n = find(index(d), id);
+    if (!n.stale) throw new EditError('Only items marked “Not in source” can be made yours.');
+    n.origin = 'user';
+    ['edited', 'orig', 'src', 'stale'].forEach((k) => { delete n[k]; });
+    if (d.refresh && Array.isArray(d.refresh.stale)) d.refresh.stale = d.refresh.stale.filter((x) => x !== id);
+    return check(pruneRefresh(d));
   }
 
   // Moves the node (with everything inside it) under parentId at `at` (default: last).
@@ -248,11 +375,13 @@ const Edit = (() => {
     if (n === t.root) throw new EditError('The root can’t move.');
     if (subtree(t, n).includes(p)) throw new EditError('An item can’t move inside itself.');
     const old = t.byId.get(n.parent);
+    const before = claudeKids(kidsOf(t, old.id));
     const from = kidsOf(t, old.id).filter((m) => m !== n);
     t.kids.set(old.id, from);
     const to = p === old ? from : kidsOf(t, p.id).slice();
     insertAt(to, n, at);
     t.kids.set(p.id, to);
+    if (p === old && n.origin !== 'user') trackOrder(old, before, claudeKids(to));
     if (p !== old) {
       n.parent = p.id;
       if (n.origin !== 'user') track(n, 'parent', old.id);
@@ -354,7 +483,7 @@ const Edit = (() => {
     const t = index(data);
     const ref = (n) => '#' + n.id + ' ' + q(n.label);
     const refId = (id) => (t.byId.has(id) ? ref(t.byId.get(id)) : '#' + id);
-    const added = [], changed = [], moved = [], notes = [];
+    const added = [], changed = [], moved = [], reordered = [], notes = [];
     subtree(t, t.root).forEach((n) => {
       if (n.origin === 'user') {
         let line = '- ' + ref(n) + ' under ' + refId(n.parent);
@@ -369,7 +498,7 @@ const Edit = (() => {
       const orig = n.orig || {}, edited = n.edited || [];
       const parts = [];
       edited.forEach((f) => {
-        if (f === 'parent') return;
+        if (f === 'parent' || f === 'order') return;
         const was = Object.prototype.hasOwnProperty.call(orig, f);
         if (f === 'label') parts.push('label' + (was ? ' (was ' + q(orig.label) + ')' : ''));
         else if (f === 'text') parts.push('text: ' + q(n.text) + (was ? ' (was ' + q(orig.text) + ')' : ''));
@@ -380,9 +509,11 @@ const Edit = (() => {
         moved.push('- ' + ref(n) + ': now under ' + refId(n.parent) +
           (orig.parent != null ? ' (was under ' + refId(orig.parent) + ')' : ''));
       }
+      if (edited.includes('order')) reordered.push('- ' + ref(n) + ': changed the order of what\'s inside');
       if (n.notes) notes.push('- ' + ref(n) + ': ' + q(n.notes));
     });
-    const removed = (data.removed || []).map((r) => '- #' + r.id + ' ' + q(r.label));
+    const removed = (data.removed || []).map((r) => '- #' + r.id + ' ' + q(r.label) +
+      (r.into ? ' (what was inside is now under ' + refId(r.into) + ')' : ''));
 
     const meta = data.meta || {};
     const out = ['Changes in the doc-to-map map ' + q(meta.title)];
@@ -390,7 +521,7 @@ const Edit = (() => {
     out.push('Map id: ' + (meta.id || ''));
     if (opts.unsaved) out.push('Not saved yet: these changes are only in the browser, not in the file.');
     const sections = [['Added by the user', added], ['Changed by the user', changed], ['Moved by the user', moved],
-      ['Removed by the user', removed], ['Notes by the user', notes]];
+      ['Reordered by the user', reordered], ['Removed by the user', removed], ['Notes by the user', notes]];
     if (sections.some((s) => s[1].length)) {
       sections.forEach(([title, lines]) => { if (lines.length) out.push('', title + ':', ...lines); });
     } else {
@@ -455,8 +586,8 @@ const Edit = (() => {
 
   return {
     EditError, History, TRACKED, FIELDS, MAX_LABEL,
-    copy, check, addChild, addSibling, update, remove, move, setSide, setPosition, resetPositions,
-    changesText, blockJson, readPage, pageText, diskState, hash
+    copy, check, addChild, addSibling, update, remove, dissolve, move, setSide, setPosition, resetPositions,
+    clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash
   };
 })();
 

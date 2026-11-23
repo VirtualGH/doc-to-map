@@ -3,6 +3,7 @@
 Standard library only, Python 3.8 or later.
 """
 import datetime
+import hashlib
 import html
 import json
 import os
@@ -24,7 +25,11 @@ ORIGINS = ("source", "user", "claude")
 TONES = ("done", "partial", "todo", "open", "parked", "closed", "risk", "blocked")
 HEADER_KEYS = ("title", "subtitle", "source", "lang", "focus", "preset", "built", "credit", "id")
 NODE_KEYS = ("id", "parent", "label", "text", "list", "facts", "notes", "kind", "status", "tags",
-             "origin", "edited", "src", "side", "color", "closed")
+             "origin", "edited", "src", "side", "color", "closed", "stale")
+CONTENT = ("label", "text", "kind", "status", "tags", "list", "facts")  # what a refresh reports as updated
+TRACKED = ("label", "text", "kind", "status", "tags")  # fields the page marks as edited (TRACKED in edit.js)
+REFRESH_LISTS = ("added", "stale", "undone", "rehomed")
+REFRESH_MAPS = ("updated", "moved", "conflicts")
 ANCHORS = {"p": "page", "page": "page", "line": "line", "h": "heading", "heading": "heading",
            "cell": "cell", "region": "region"}
 ANCHOR_ORDER = (("page", "p"), ("line", "line"), ("heading", "h"), ("cell", "cell"), ("region", "region"))
@@ -63,8 +68,9 @@ def load_preset(name):
 
 # ---------------------------------------------------------------- outline -> data
 
-def parse_outline(text, today=None):
-    """Outline text -> map data. Raises MapError listing every problem, with line numbers."""
+def parse_outline(text, today=None, reserved=()):
+    """Outline text -> map data. Raises MapError listing every problem, with line numbers.
+    Ids made up for nodes without '#id' avoid `reserved` (a refresh passes the map's old ids)."""
     problems = []
     lines = text.lstrip("﻿").splitlines()
     header, start = _parse_header(lines, problems)
@@ -99,7 +105,7 @@ def parse_outline(text, today=None):
         if header.get(key):
             meta[key] = header[key]
 
-    _assign_ids(nodes, problems)
+    _assign_ids(nodes, problems, reserved)
     source_ids = {s["id"] for s in sources}
     for nd in nodes:
         _check_node(nd, preset, topic, source_ids, problems)
@@ -246,8 +252,8 @@ def _parse_attrs(spec, lineno, node, problems):
             node["side"] = tok
         elif re.fullmatch(r"c[1-9]", tok):
             node["color"] = int(tok[1])
-        elif tok == "closed":
-            node["closed"] = True
+        elif tok in ("closed", "stale"):
+            node[tok] = True
         elif not eq:
             problems.append(f"line {lineno}: unknown attribute '{tok}'.")
         elif key in ("kind", "status", "origin"):
@@ -300,7 +306,7 @@ def _unique(base, used):
     return cand
 
 
-def _assign_ids(nodes, problems):
+def _assign_ids(nodes, problems, reserved=()):
     used = set()
     for nd in nodes:
         if "id" in nd:
@@ -309,6 +315,7 @@ def _assign_ids(nodes, problems):
             elif nd["id"] in used:
                 problems.append(f"line {nd['_line']}: id '#{nd['id']}' is used twice.")
             used.add(nd["id"])
+    used |= set(reserved)
     for nd in nodes:
         if "id" not in nd:
             nd["id"] = _unique(_slug(nd["label"]), used)
@@ -469,6 +476,8 @@ def validate_data(data):
             problems.append(f"{at}: color must be 1 to 9.")
         if "src" in n and not isinstance(n["src"], dict):
             problems.append(f"{at}: src must be an object.")
+        if "stale" in n and not isinstance(n["stale"], bool):
+            problems.append(f"{at}: stale must be true or false.")
     if len(roots) != 1:
         problems.append(f"The map must have exactly one root (a node without a parent); it has {len(roots)}.")
     for n in nodes:
@@ -490,8 +499,15 @@ def validate_data(data):
         elif ln.get("type", "relates") not in LINK_TYPES:
             problems.append(f"links[{i}]: unknown type '{ln.get('type')}'.")
     removed = data.get("removed", [])
-    if not (isinstance(removed, list) and all(isinstance(r, dict) and isinstance(r.get("id"), str) for r in removed)):
+    if not (isinstance(removed, list) and all(isinstance(r, dict) and isinstance(r.get("id"), str) and all(
+            r.get(k) is None or isinstance(r[k], str) for k in ("parent", "into")) for r in removed)):
         problems.append("removed must be a list of {id, label} objects.")
+    refresh = data.get("refresh")
+    if refresh is not None and not (isinstance(refresh, dict)
+                                    and all(isinstance(refresh.get(k, []), list) for k in REFRESH_LISTS + ("removed",))
+                                    and all(isinstance(refresh.get(k, {}), dict) for k in REFRESH_MAPS)):
+        problems.append("refresh must be an object with lists (added, removed, stale, undone, rehomed) "
+                        "and objects (updated, moved, conflicts).")
     view = data.get("view", {})
     if not isinstance(view, dict):
         problems.append("view must be an object.")
@@ -535,7 +551,27 @@ def carry_over(old, new):
             kept = {k: v for k, v in orig.items() if k in n["edited"]}
             if kept:
                 n["orig"] = kept
+    refresh = filter_refresh(old.get("refresh"), ids)
+    if refresh:
+        new["refresh"] = refresh
     return True
+
+
+def filter_refresh(refresh, ids):
+    """The refresh record with only the entries of nodes in `ids`; None if nothing is left."""
+    if not isinstance(refresh, dict):
+        return None
+    out = {k: refresh[k] for k in ("at", "since") if k in refresh}
+    body = {}
+    for key in REFRESH_LISTS:
+        body[key] = [x for x in refresh.get(key) or [] if x in ids]
+    for key in REFRESH_MAPS:
+        body[key] = {k: v for k, v in (refresh.get(key) or {}).items() if k in ids}
+    body["removed"] = list(refresh.get("removed") or [])
+    if refresh.get("dropped"):
+        body["dropped"] = refresh["dropped"]
+    body = {k: v for k, v in body.items() if v}
+    return dict(out, **body) if body else None
 
 
 def changes_text(data, file=None, unsaved=False):
@@ -568,7 +604,7 @@ def changes_text(data, file=None, unsaved=False):
             walk(c)
 
     walk(kids[None][0])
-    added, changed, moved, notes = [], [], [], []
+    added, changed, moved, reordered, notes = [], [], [], [], []
     for n in order:
         if n.get("origin") == "user":
             line = f"- {ref(n)} under {ref_id(n.get('parent'))}"
@@ -588,7 +624,7 @@ def changes_text(data, file=None, unsaved=False):
         edited = n.get("edited") or []
         parts = []
         for f in edited:
-            if f == "parent":
+            if f in ("parent", "order"):
                 continue
             was = f in orig
             if f == "label":
@@ -604,9 +640,16 @@ def changes_text(data, file=None, unsaved=False):
             if orig.get("parent") is not None:
                 line += f" (was under {ref_id(orig['parent'])})"
             moved.append(line)
+        if "order" in edited:
+            reordered.append(f"- {ref(n)}: changed the order of what's inside")
         if n.get("notes"):
             notes.append(f"- {ref(n)}: {q(n['notes'])}")
-    removed = [f"- #{r.get('id')} {q(r.get('label'))}" for r in data.get("removed") or []]
+    removed = []
+    for r in data.get("removed") or []:
+        line = f"- #{r.get('id')} {q(r.get('label'))}"
+        if r.get("into"):
+            line += f" (what was inside is now under {ref_id(r['into'])})"
+        removed.append(line)
 
     meta = data["meta"]
     out = [f"Changes in the doc-to-map map {q(meta.get('title'))}"]
@@ -616,7 +659,7 @@ def changes_text(data, file=None, unsaved=False):
     if unsaved:
         out.append("Not saved yet: these changes are only in the browser, not in the file.")
     sections = (("Added by the user", added), ("Changed by the user", changed), ("Moved by the user", moved),
-                ("Removed by the user", removed), ("Notes by the user", notes))
+                ("Reordered by the user", reordered), ("Removed by the user", removed), ("Notes by the user", notes))
     if any(lines for _, lines in sections):
         for title, lines in sections:
             if lines:
@@ -624,6 +667,190 @@ def changes_text(data, file=None, unsaved=False):
     else:
         out += ["", "No changes: the map is as Claude built it."]
     return "\n".join(out) + "\n"
+
+
+# ---------------------------------------------------------------- the base
+
+def _empty(v):
+    return v is None or v == "" or v == [] or v == {}
+
+
+def same(a, b):
+    """Equal as map values: a missing value, null, "" and [] are all 'no value'."""
+    return (None if _empty(a) else a) == (None if _empty(b) else b)
+
+
+class Base:
+    """The map as Claude last built it from the source, without the user's work: the nodes that
+    aren't the user's and aren't stale, with their old values (orig) and their old places.
+    `read.py --base` prints it and `merge.py` compares the fresh outline with it, so both use this.
+
+    A node's base parent is its old parent (orig.parent) if the user moved it, else its parent.
+    A parent that isn't in the base is followed: a deleted node to the node that took over its
+    children (into) or to its own parent, and a user or stale node up the tree."""
+
+    def __init__(self, data):
+        nodes = data["nodes"]
+        self.by_id = {n["id"]: n for n in nodes}
+        self.removed = {r["id"]: r for r in data.get("removed") or [] if isinstance(r, dict) and r.get("id")}
+        self.root = next(n["id"] for n in nodes if n.get("parent") is None)
+        self.ids = {n["id"] for n in nodes if n.get("origin") != "user" and not n.get("stale")} | {self.root}
+        self.parent = {self.root: None}
+        for n in nodes:
+            nid = n["id"]
+            if nid in self.ids and nid != self.root:
+                p = self._resolve(self.claimed(n), {nid})
+                if p is None or p == nid:
+                    p = self.nearest(n)
+                self.parent[nid] = p
+        self._break_loops(nodes)
+
+    @staticmethod
+    def claimed(n):
+        """Where the source put the node: its old parent if the user moved it."""
+        orig = n.get("orig") or {}
+        return orig["parent"] if "parent" in (n.get("edited") or []) and "parent" in orig else n.get("parent")
+
+    def value(self, n, field):
+        orig = n.get("orig") or {}
+        return orig[field] if field in (n.get("edited") or []) and field in orig else n.get(field)
+
+    def resolve(self, pid):
+        """The base node that stands for `pid`, or None."""
+        return self._resolve(pid, set())
+
+    def nearest(self, n):
+        """The nearest base node above n in the map as it is now."""
+        return self._resolve(n.get("parent"), {n["id"]}) or self.root
+
+    def _resolve(self, pid, seen):
+        if pid is None or pid in self.ids:
+            return pid
+        if pid in seen:
+            return None
+        seen = seen | {pid}
+        if pid in self.by_id:
+            return self._resolve(self.by_id[pid].get("parent"), seen)
+        r = self.removed.get(pid) or {}
+        for nxt in (r.get("into"), r.get("parent")):
+            got = self._resolve(nxt, seen) if nxt else None
+            if got is not None:
+                return got
+        return None
+
+    def _break_loops(self, nodes):
+        # Old places and places taken over can, rarely, form a loop. Its nodes go back to their
+        # place in the map as it is now, which has no loops; each round fixes one for good.
+        while True:
+            cycle = None
+            for n in nodes:
+                path, x = [], n["id"]
+                while x is not None and x in self.parent and x not in path:
+                    path.append(x)
+                    x = self.parent[x]
+                if x is not None and x in path:
+                    cycle = path[path.index(x):]
+                    break
+            if not cycle:
+                return
+            for m in cycle:
+                self.parent[m] = self.nearest(self.by_id[m])
+
+
+def base_data(data):
+    """The base as map data (see Base), ready for to_outline."""
+    b = Base(data)
+    kids = {}
+    for n in data["nodes"]:
+        nid = n["id"]
+        if nid not in b.ids:
+            continue
+        m = {"id": nid, "parent": b.parent[nid], "label": b.value(n, "label")}
+        for key in NODE_KEYS[3:]:
+            if key in ("notes", "edited", "stale") or (key in ("side", "color") and m["parent"] != b.root):
+                continue
+            v = b.value(n, key) if key in TRACKED else n.get(key)
+            if not _empty(v):
+                m[key] = v
+        kids.setdefault(m["parent"], []).append(m)
+    order = []
+
+    def walk(m):
+        order.append(m)
+        for c in kids.get(m["id"], []):
+            walk(c)
+
+    walk(kids[None][0])
+    links = [ln for ln in data.get("links") or []
+             if ln.get("from") in b.ids and ln.get("to") in b.ids and ln.get("origin") != "user"]
+    return fill_defaults({"format": FORMAT, "version": SCHEMA, "meta": data["meta"], "preset": data["preset"],
+                          "nodes": order, "links": links})
+
+
+def base_outline(data, source_states=()):
+    """The outline of the base, with every id. After the header, one comment per source on whether
+    it changed; after the tree, one comment per node the user deleted or kept out of the source,
+    so a refresh can give the same item the same id."""
+    head, _, body = to_outline(base_data(data)).partition("\n---\n")
+    head_lines = [head] + [f"// source {name}: {state}" for name, state in source_states]
+    tail = []
+    for r in data.get("removed") or []:
+        line = f"// deleted by the user: #{r['id']} {json.dumps(r.get('label') or '', ensure_ascii=False)}"
+        if r.get("parent"):
+            line += f" (was under #{r['parent']})"
+        tail.append(line)
+    b = Base(data)
+    for n in data["nodes"]:
+        if n.get("stale"):
+            tail.append(f"// kept for the user, not in the source: #{n['id']} "
+                        f"{json.dumps(b.value(n, 'label'), ensure_ascii=False)}")
+    return "\n".join(head_lines) + "\n---\n" + body + "".join(t + "\n" for t in tail)
+
+
+# ---------------------------------------------------------------- sources
+
+def file_hash(path):
+    """-> (first 16 hex characters of the file's SHA-256, size in bytes)"""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()[:16], os.path.getsize(path)
+
+
+def _source_path(s, folders):
+    for folder in folders:
+        path = os.path.join(folder, s.get("name") or "")
+        if s.get("name") and os.path.isfile(path):
+            return path
+    return None
+
+
+def add_source_hashes(data, *folders):
+    """Stores the hash and size of each source found in `folders`, so a refresh can tell whether
+    it changed. Only the file name is kept, never its folder."""
+    for s in data["meta"].get("sources") or []:
+        s.pop("sha256", None)
+        s.pop("size", None)
+        path = _source_path(s, folders)
+        if path:
+            s["sha256"], s["size"] = file_hash(path)
+    return data
+
+
+def source_states(data, *folders):
+    """-> [(name, 'unchanged since the build' | 'changed since the build' | ...)]"""
+    out = []
+    for s in data["meta"].get("sources") or []:
+        path = _source_path(s, folders)
+        if not path:
+            state = "not found next to the map"
+        elif not s.get("sha256"):
+            state = "found, but the map has no hash to compare"
+        else:
+            state = "unchanged since the build" if file_hash(path)[0] == s["sha256"] else "changed since the build"
+        out.append((s.get("name") or "", state))
+    return out
 
 
 def warnings(data):
@@ -691,8 +918,9 @@ def to_outline(data, ids=True):
                 attrs.append(n["side"])
             if n.get("color"):
                 attrs.append(f"c{n['color']}")
-        if n.get("closed"):
-            attrs.append("closed")
+        for flag in ("closed", "stale"):
+            if n.get(flag):
+                attrs.append(flag)
         for key in ("kind", "status"):
             if n.get(key):
                 attrs.append(f"{key}={_quote(n[key])}")

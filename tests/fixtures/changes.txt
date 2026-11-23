@@ -16,8 +16,11 @@ Moved by the user:
 - #stroma "Stroma": now under #calvin "Calvin cycle" (was under #light "Light reactions")
 - #gone-parent "Moved from nowhere": now under #calvin "Calvin cycle" (was under #glossary)
 
+Reordered by the user:
+- #calvin "Calvin cycle": changed the order of what's inside
+
 Removed by the user:
-- #glossary "Glossary"
+- #glossary "Glossary" (what was inside is now under #calvin "Calvin cycle")
 
 Notes by the user:
 - #stroma "Stroma": "Fluid around the thylakoids"

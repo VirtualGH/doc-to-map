@@ -133,6 +133,18 @@ class OutlineTest(unittest.TestCase):
         self.assertIn("    ~ My own note\n    ~\n    ~ second paragraph\n    -> #b\n", out)
         self.assertEqual(parse(out)["nodes"], data["nodes"])
 
+    def test_stale_and_order_round_trip(self):
+        text = "title: T\nsource: a.md\n---\n- Root {edited=order}\n  - A {stale origin=source}\n  - B\n"
+        data = parse(text)
+        self.assertTrue(data["nodes"][1]["stale"])
+        self.assertEqual(data["nodes"][0]["edited"], ["order"])
+        self.assertEqual(parse(dtm.to_outline(data))["nodes"], data["nodes"])
+
+    def test_made_up_ids_avoid_reserved_ones(self):
+        text = "title: T\n---\n- Root\n  - A\n  - A {#a}\n"
+        self.assertEqual([n["id"] for n in dtm.parse_outline(text, reserved={"root", "a"})["nodes"]],
+                         ["root-2", "a-2", "a"])
+
     def test_colours_skip_taken_ones(self):
         text = "title: T\n---\n- R\n  - A {c1}\n  - B\n  - C\n"
         colours = [n["color"] for n in parse(text)["nodes"] if n["parent"] == "r"]
@@ -216,6 +228,19 @@ class DataTest(unittest.TestCase):
         for f in ("notes must be a string", "orig must be an object", "' :: '", "removed must be", "view.positions"):
             self.assertIn(f, found)
 
+    def test_validate_refresh_fields(self):
+        data = parse()
+        data["nodes"][2]["stale"] = True
+        data["removed"] = [{"id": "gone", "label": "Gone", "parent": "root", "into": "a1"}]
+        data["refresh"] = {"at": "2026-11-30", "added": ["a1"], "updated": {"b1": {"text": "old"}}, "dropped": 2}
+        dtm.validate_data(data)
+        data["nodes"][2]["stale"] = "yes"
+        data["removed"][0]["into"] = 3
+        data["refresh"]["added"] = "a1"
+        found = "\n".join(self._problems(data))
+        for f in ("stale must be true or false", "removed must be", "refresh must be"):
+            self.assertIn(f, found)
+
     def test_changes_text_matches_the_page(self):
         fixtures = os.path.join(ROOT, "tests", "fixtures")
         with open(os.path.join(fixtures, "changes.json"), encoding="utf-8") as f:
@@ -241,6 +266,11 @@ class DataTest(unittest.TestCase):
         self.assertEqual(new["removed"], [{"id": "gone", "label": "Gone"}])
         self.assertEqual(new["inbox"], [{"node": "a1", "ask": "why"}])
         self.assertEqual(new["nodes"][2]["orig"], {"label": "Old A1"}, "orig only for fields still edited")
+        old["refresh"] = {"at": "2026-11-30", "since": "2026-11-23", "added": ["a1", "gone"], "moved": {"gone": "root"}}
+        again = parse()
+        again["meta"]["id"] = old["meta"]["id"]
+        dtm.carry_over(old, again)
+        self.assertEqual(again["refresh"], {"at": "2026-11-30", "since": "2026-11-23", "added": ["a1"]})
         other = parse()
         other["meta"]["id"] = "someone-else"
         self.assertFalse(dtm.carry_over(old, other))

@@ -25,7 +25,8 @@
   {"id": "u1", "parent": "light", "label": "Ask the teacher", "text": "About C4 plants", "notes": "Before Friday",
    "kind": "task", "status": "todo", "tags": ["exam", "hard"], "origin": "user"},
   {"id": "u2", "parent": "u1", "label": "Città", "origin": "user"},
-  {"id": "calvin", "parent": "root", "label": "Calvin cycle", "side": "left", "color": 2},
+  {"id": "calvin", "parent": "root", "label": "Calvin cycle", "side": "left", "color": 2,
+   "edited": ["order"], "orig": {"order": ["rubisco", "stroma", "gone-parent"]}},
   {"id": "stroma", "parent": "calvin", "label": "Stroma", "notes": "Fluid around the thylakoids",
    "edited": ["parent"], "orig": {"parent": "light"}},
   {"id": "rubisco", "parent": "calvin", "label": "Rubisco", "kind": "task", "tags": ["enzyme"],
@@ -36,5 +37,5 @@
  "inbox": [],
  "study": {},
  "view": {},
- "removed": [{"id": "glossary", "label": "Glossary"}]
+ "removed": [{"id": "glossary", "label": "Glossary", "parent": "root", "into": "calvin"}]
 }

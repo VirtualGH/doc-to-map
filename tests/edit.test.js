@@ -122,7 +122,12 @@ test('remove takes the subtree, its links, positions, inbox and study, and lists
   assert.deepStrictEqual(res.data.inbox, []);
   assert.deepStrictEqual(res.data.study, {});
   assert.deepStrictEqual(res.data.view.positions, { b1: [3, 3] });
-  assert.deepStrictEqual(res.data.removed, [{ id: 'a2', label: 'A2' }, { id: 'a2x', label: 'A2x' }]);
+  assert.deepStrictEqual(res.data.removed, [{ id: 'a2', label: 'A2', parent: 'a' }, { id: 'a2x', label: 'A2x', parent: 'a2' }]);
+  const renamed = Edit.update(Edit.move(map(), 'a2', 'b'), 'a2', { label: 'Mine now' });
+  assert.deepStrictEqual(Edit.remove(renamed, 'a2').data.removed[0], { id: 'a2', label: 'A2', parent: 'a' },
+    'a refresh needs where the source put it and what it called it');
+  const stale = map(); node(stale, 'b1').stale = true;
+  assert.ok(!('removed' in Edit.remove(stale, 'b1').data), 'a node no longer in the source isn’t listed');
   assert.strictEqual(Edit.remove(map(), 'a1').next, 'a2', 'the first child selects its next sibling');
   assert.strictEqual(Edit.remove(map(), 'b1').next, 'b', 'an only child selects its parent');
   throwsEdit(() => Edit.remove(map(), 'r'), /root/);
@@ -153,6 +158,80 @@ test('move reorders among siblings without marking it as moved', () => {
   assert.deepStrictEqual(ids(d), ['r', 'a', 'a2', 'a2x', 'a1', 'b', 'b1']);
   assert.ok(!('edited' in node(d, 'a2')));
   assert.deepStrictEqual(Edit.move(map(), 'a1', 'a', 0), map());
+});
+
+test('a reorder marks the parent; putting it back clears the mark', () => {
+  const d = Edit.move(map(), 'a2', 'a', 0);
+  assert.deepStrictEqual([node(d, 'a').edited, node(d, 'a').orig], [['order'], { order: ['a1', 'a2'] }]);
+  const back = Edit.move(d, 'a1', 'a', 0);
+  assert.ok(!('edited' in node(back, 'a')) && !('orig' in node(back, 'a')));
+  const mine = Edit.addChild(map(), 'a', { label: 'Mine' }, 0);
+  const moved = Edit.move(mine.data, mine.id, 'a');
+  assert.ok(!('edited' in node(moved, 'a')), 'moving the user’s own item among Claude’s isn’t a reorder');
+  assert.match(Edit.changesText(d), /Reordered by the user:\n- #a "A": changed the order of what's inside\n/);
+});
+
+test('dissolve deletes only the node; its parent takes over what was inside', () => {
+  const d = map();
+  d.nodes.push({ id: 'a2y', parent: 'a2', label: 'A2y', origin: 'user' });
+  const res = Edit.dissolve(d, 'a2');
+  assert.deepStrictEqual(ids(res.data), ['r', 'a', 'a1', 'a2x', 'a2y', 'b', 'b1']);
+  assert.deepStrictEqual([node(res.data, 'a2x').edited, node(res.data, 'a2x').orig], [['parent'], { parent: 'a2' }]);
+  assert.ok(!('edited' in node(res.data, 'a2y')), 'the user’s own item just moves');
+  assert.deepStrictEqual(res.data.removed, [{ id: 'a2', label: 'A2', parent: 'a', into: 'a' }]);
+  assert.deepStrictEqual(res.data.links, [{ id: 'l1', from: 'a2x', to: 'b1', type: 'relates' }], 'the children keep their links');
+  assert.deepStrictEqual(res.data.view.positions, { b1: [3, 3] });
+  assert.deepStrictEqual([res.next, res.count], ['a2x', 2]);
+  assert.match(Edit.changesText(res.data), /- #a2 "A2" \(what was inside is now under #a "A"\)/);
+});
+
+test('dissolve into another node, onto the root, and never into itself', () => {
+  const other = Edit.dissolve(map(), 'a2', 'b');
+  assert.deepStrictEqual(ids(other.data), ['r', 'a', 'a1', 'b', 'b1', 'a2x']);
+  assert.strictEqual(other.data.removed[0].into, 'b');
+  const top = Edit.dissolve(map(), 'b');
+  const b1 = node(top.data, 'b1');
+  assert.strictEqual(b1.parent, 'r');
+  assert.ok(b1.side && b1.color, 'a child that becomes a branch gets a side and a colour');
+  throwsEdit(() => Edit.dissolve(map(), 'a', 'a2x'), /can’t move into/);
+  throwsEdit(() => Edit.dissolve(map(), 'a', 'a'), /can’t move into/);
+  throwsEdit(() => Edit.dissolve(map(), 'r'), /root/);
+  const leaf = Edit.dissolve(map(), 'a1');
+  assert.deepStrictEqual([leaf.count, leaf.next], [0, 'a'], 'a node with nothing inside just goes');
+});
+
+function refreshed() {
+  const d = Edit.update(map(), 'a1', { label: 'My A1' });
+  node(d, 'a1').orig = { label: 'A1 from the new source' };
+  d.nodes.push({ id: 's9', parent: 'b', label: 'Old part', stale: true, notes: 'mine', edited: ['label'], orig: { label: 'Old' }, src: { s: 's1' } });
+  d.refresh = { at: '2026-11-30', since: '2026-11-23', added: ['b1'], conflicts: { a1: { label: 'A1' } }, stale: ['s9'] };
+  return d;
+}
+
+test('resolveConflict: the source’s value clears the edit, mine keeps it; both settle it', () => {
+  const src = Edit.resolveConflict(refreshed(), 'a1', 'label', 'source');
+  assert.strictEqual(node(src, 'a1').label, 'A1 from the new source');
+  assert.ok(!('edited' in node(src, 'a1')) && !('orig' in node(src, 'a1')));
+  assert.ok(!('conflicts' in src.refresh));
+  const mine = Edit.resolveConflict(refreshed(), 'a1', 'label', 'mine');
+  assert.strictEqual(node(mine, 'a1').label, 'My A1');
+  assert.ok(!('conflicts' in mine.refresh));
+  assert.deepStrictEqual(mine.refresh.added, ['b1'], 'the rest of the record stays');
+
+  const moved = Edit.move(map(), 'a2', 'b');
+  node(moved, 'a2').orig.parent = 'a1';
+  moved.refresh = { at: '2026-11-30', conflicts: { a2: { parent: 'a' } } };
+  const back = Edit.resolveConflict(moved, 'a2', 'parent', 'source');
+  assert.strictEqual(node(back, 'a2').parent, 'a1');
+  assert.ok(!('refresh' in back), 'an empty record goes');
+});
+
+test('adopt makes a stale node the user’s own; clearRefresh drops the record', () => {
+  const d = Edit.adopt(refreshed(), 's9');
+  assert.deepStrictEqual(node(d, 's9'), { id: 's9', parent: 'b', label: 'Old part', notes: 'mine', origin: 'user' });
+  assert.ok(!('stale' in d.refresh));
+  throwsEdit(() => Edit.adopt(map(), 'a1'), /Not in source/);
+  assert.ok(!('refresh' in Edit.clearRefresh(refreshed())));
 });
 
 test('setSide, setPosition and resetPositions', () => {

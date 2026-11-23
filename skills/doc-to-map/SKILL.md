@@ -1,7 +1,7 @@
 ---
 name: doc-to-map
 description: Turn a document (md, txt, csv, pdf, docx, xlsx, pptx, image or transcript) or a topic into an interactive mind map saved as one offline HTML file, or a Mermaid mind map for Obsidian. Use when the user asks to map, mind-map, diagram, visualize or outline a document, notes or a topic.
-argument-hint: "<file or topic> [\"focus\"] [out <folder>] [mermaid]"
+argument-hint: "<file or topic> [\"focus\"] [out <folder>] [mermaid] | refresh <map.html>"
 license: MIT
 ---
 
@@ -14,6 +14,7 @@ You write a short outline. The scripts turn it into the page. Never write or edi
 ## Input
 - A file path → map that file. Text in quotes → the focus: what to keep and what to leave out. `out <folder>` → where to write (default: the file's folder). `mermaid` → a Mermaid note instead of the page.
 - A subject but no file ("map the French Revolution") → a **topic map** from your own knowledge: leave out `source:`, and the page says it isn't from a document.
+- `refresh <map.html>`, or the user says a map's source changed → see **Refresh a map from its source**.
 - Nothing → ask for a file or a topic.
 
 ## Read the source
@@ -76,8 +77,9 @@ Run `python3 "<skill>/scripts/build.py" "<outline>"`. It writes `<name>.map.html
 ## The user edits the map in the page
 The page lets the user add, rename, move and delete nodes, set kind, status and tags, and write notes. It marks their work:
 - `origin=user`: a node they added.
-- `edited=label,status,…`: fields they changed on a source or Claude node (`parent` means they moved it).
+- `edited=label,status,…`: fields they changed on a source or Claude node (`parent` means they moved it, `order` that they reordered what's inside).
 - `~ note` lines: their notes.
+- `stale`: a node no longer in the source, kept because it has their work.
 
 These are the user's work. Keep them exactly as they are unless the user asks otherwise.
 
@@ -86,6 +88,23 @@ When the user pastes text that starts with `Changes in the doc-to-map map`, it c
 ## Change an existing map
 `python3 "<skill>/scripts/read.py" "<map.html>" -o "<name>.outline.txt"` writes the map's outline, with every node's id. Edit that file, keep the ids, then build it with `--force` once the user agrees. The build keeps what the outline doesn't hold (the user's layout and deleted nodes). Use `--ids` for just the tree of ids and labels, or `--json` for the raw data.
 `build.py "<map.html>" --force` rebuilds a map with the current page code and keeps its data.
+
+## Refresh a map from its source
+The source changed, and the map should follow it without losing the user's work.
+1. If the map may be open with unsaved changes, ask the user to save it first, unless they said it's saved.
+2. Run `python3 "<skill>/scripts/read.py" "<map.html>" --base -o "<name>.outline.txt"`, then Read that file. It's the map as you last built it, with every id and without the user's work. Its `// source` lines say whether each source changed since the build:
+   - all unchanged → tell the user, and stop unless they want a rebuild anyway (for example with a new focus);
+   - not found → ask where the source is.
+3. Read the source again (see **Read the source**). Edit the outline so it matches the source, following **Write the outline** and **Content rules**:
+   - The same item keeps its `#id`, even if it's reworded or moved. Give it the source's new label, text and place.
+   - A new item gets no `#id`, unless a link points to it.
+   - Delete the lines of items that are no longer in the source.
+   - The `//` lines at the end list items the user deleted and items kept for the user. If one of them is in the source again, give the item that id.
+   - Keep the header's `id:`, `preset:` and `source:` lines. Never write `origin=user`, `edited=` or `~` notes: the user's work stays in the map, and the merge keeps it.
+4. Run `python3 "<skill>/scripts/merge.py" "<map.html>" "<name>.outline.txt"`. It merges, keeps the old map as `<map.html>.bak`, deletes the outline and prints a report.
+   - Exit 1: fix the problems it lists and run it again.
+   - Exit 3: the outline looks like it lost ids (a new item has the label of one that left, or most items left). Add the missing ids and run it again. Use `--force` only if the change is real.
+5. Reply with the report's first lines and its "Needs a look" list. Ask the user to reload the page: it opens on **What changed**, where they settle each item.
 
 ## Output
 Reply with the path of the file you created, plus one line on what the map covers.

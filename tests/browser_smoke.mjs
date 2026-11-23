@@ -345,6 +345,94 @@ async function main() {
     check('a different map is never overwritten', !(await cdp.eval('window.fakeFile.text')).includes('"Third"') &&
       /different map/.test(await cdp.eval('document.getElementById("toast").textContent')));
 
+    // Deleting a node with items inside: keep them under the parent, or delete everything.
+    const ref = path.join(tmp, 'refresh.map.html');
+    python(path.join(SCRIPTS, 'build.py'), path.join(ROOT, 'examples', 'photosynthesis.outline.txt'), '-o', ref, '--keep-outline');
+    await open(cdp, ref);
+    const h2 = () => cdp.eval('document.querySelector("#panel h2").textContent');
+    const panelText = () => cdp.eval('document.getElementById("panel").textContent');
+    const toastNow = () => cdp.eval('document.getElementById("toast").textContent');
+    const clickField = async (name) => { await cdp.eval(`document.querySelector("[data-field=${name}]").click()`); await wait(300); };
+    await click(cdp, 'Photosystems');
+    await press(cdp, 'Delete');
+    check('Delete on a node with items inside asks first', (await h2()) === 'Delete “Photosystems”?' && !!(await find('Photosystems')));
+    await shot(cdp, 'delete-ask');
+    await clickField('keep-inside');
+    let now = await data();
+    const ps2 = now.nodes.find((n) => n.id === 'photosystem-ii');
+    check('Keep what’s inside moves the items up to the parent', !now.nodes.some((n) => n.id === 'photosystems') &&
+      ps2.parent === 'light' && ps2.orig.parent === 'photosystems' &&
+      JSON.stringify(now.removed) === '[{"id":"photosystems","label":"Photosystems","parent":"light","into":"light"}]', JSON.stringify(now.removed));
+    check('the message says where they went', /The 2 items inside are now under “Light reactions”/.test(await toastNow()), await toastNow());
+    await cdp.eval('[...document.querySelectorAll("#toast button")].find((b) => b.textContent === "Undo").click()');
+    await wait(300);
+    check('Undo puts the node and its items back', !!(await find('Photosystems')) && (await find('Photosystem II')).parent === 'photosystems');
+    await click(cdp, 'Photosystems');
+    await press(cdp, 'Delete', ['shift']);
+    check('Shift+Delete keeps what’s inside without asking', !(await find('Photosystems')) && (await find('Photosystem I')).parent === 'light');
+    await press(cdp, 'z', ['ctrl']);
+    await wait(300);
+    check('and Ctrl+Z undoes it', !!(await find('Photosystems')));
+
+    // A refresh: the user's edits, then Claude's fresh outline merged by merge.py.
+    await click(cdp, 'Stroma');
+    await press(cdp, 'F2');
+    await type(cdp, 'Stroma fluid');
+    await press(cdp, 'Enter');
+    await click(cdp, 'Thylakoids');
+    await press(cdp, 'Tab');
+    await type(cdp, 'My sketch');
+    await press(cdp, 'Enter');
+    await wait(300);
+    fs.writeFileSync(ref, await cdp.eval('docToMap.pageText()'), 'utf8');
+    const outline = path.join(tmp, 'refresh.outline.txt');
+    python(path.join(SCRIPTS, 'read.py'), ref, '--base', '-o', outline);
+    let base = fs.readFileSync(outline, 'utf8');
+    check('the base outline has Claude’s label and none of the user’s items', base.includes('- Stroma {#stroma}') && !base.includes('My sketch'));
+    base = base.replace(/^ *- Thylakoids \{#thylakoids\}.*\n/m, '').replace(/^ *-> #thylakoids.*\n/m, '')
+      .replace('- Stroma {#stroma}', '- Stroma (fluid) {#stroma}')
+      .replace('Absorbs light and splits water.', 'Absorbs light at 680 nm and splits water.')
+      .replace(/^( *- Making ATP .*\n)/m, '    - Light harvesting :: Antenna pigments pass the energy on.\n$1');
+    fs.writeFileSync(outline, base, 'utf8');
+    const report = python(path.join(SCRIPTS, 'merge.py'), ref, outline);
+    check('merge.py refreshes the map and says what needs a look', /From the source: 1 new, 1 updated, 0 moved, 0 removed\./.test(report) &&
+      /#thylakoids "Thylakoids": no longer in the source/.test(report) && /#stroma "Stroma fluid": the source changed the label/.test(report), report);
+
+    await open(cdp, ref);
+    const draftMsg = await toastNow();
+    check('a draft from before the refresh warns that restoring it would undo the refresh',
+      /made before Claude refreshed this map/.test(draftMsg) && /Copy for Claude/.test(draftMsg), draftMsg);
+    await cdp.eval('[...document.querySelectorAll("#toast button")].find((b) => b.textContent === "Discard").click()');
+    await wait(300);
+    check('after a refresh the page opens on What changed', (await h2()) === 'What changed' &&
+      (await cdp.eval('!document.getElementById("changes").hidden && document.getElementById("changes").textContent')) === 'What changed · 4');
+    await shot(cdp, 'what-changed');
+    const tags = await cdp.eval('[...document.querySelectorAll(".node")].filter((w) => w.querySelector(".ctag")).map((w) => w.node.id + "=" + w.querySelector(".ctag").textContent).sort().join(" ")');
+    check('changed nodes carry a word tag', tags === 'light-harvesting=New photosystem-ii=Updated stroma=Check thylakoids=Not in source', tags);
+    await click(cdp, 'Stroma fluid');
+    check('the panel explains the conflict', /The source changed the label to “Stroma \(fluid\)”\. Yours is kept\./.test(await panelText()), await panelText());
+    check('the What changed button shows the list is closed', (await cdp.eval('document.getElementById("changes").getAttribute("aria-pressed")')) === 'false');
+    await shot(cdp, 'conflict');
+    await clickField('use-source');
+    const stromaNow = (await data()).nodes.find((n) => n.id === 'stroma');
+    check('Use the source’s takes its label and settles it', stromaNow.label === 'Stroma (fluid)' && !stromaNow.edited && !(await data()).refresh.conflicts,
+      JSON.stringify(stromaNow));
+    await click(cdp, 'Photosystem II');
+    check('an updated node shows its text before', /Updated from the source on/.test(await panelText()) && /Absorbs light and splits water\./.test(await panelText()));
+    await click(cdp, 'Thylakoids');
+    check('a stale node says why it was kept', /No longer in the source\. Kept because it has your changes\./.test(await panelText()));
+    await clickField('adopt');
+    const thyl = (await data()).nodes.find((n) => n.id === 'thylakoids');
+    check('Keep as mine makes it the user’s own', thyl.origin === 'user' && !thyl.stale && !thyl.src, JSON.stringify(thyl));
+    await cdp.eval('document.getElementById("changes").click()');
+    await wait(200);
+    await clickField('mark-seen');
+    check('Mark all as seen clears the record and hides the button', !(await data()).refresh && await cdp.eval('document.getElementById("changes").hidden'));
+    fs.writeFileSync(ref, await cdp.eval('docToMap.pageText()'), 'utf8');
+    const back = JSON.parse(python(path.join(SCRIPTS, 'read.py'), ref, '--json'));
+    check('the saved map keeps those choices', !back.refresh && back.nodes.find((n) => n.id === 'thylakoids').origin === 'user' &&
+      back.nodes.find((n) => n.id === 'stroma').label === 'Stroma (fluid)');
+
     // Phone width.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await open(cdp, page);
