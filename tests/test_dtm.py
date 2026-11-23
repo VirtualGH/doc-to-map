@@ -1,0 +1,291 @@
+"""Tests for the outline format, the data checks, the page and the command-line scripts.
+
+Run from the repo root: python -m unittest discover -s tests
+"""
+import datetime
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "skills", "doc-to-map", "scripts")
+sys.path.insert(0, SCRIPTS)
+import dtm  # noqa: E402
+
+TODAY = datetime.date(2026, 11, 23)
+
+OUTLINE = """title: Test map
+subtitle: For the tests
+source: notes.pdf
+source: slides.pptx
+lang: en
+focus: only the basics
+---
+- Root :: What the map is about.
+  = Kind: test
+  - Branch A {p=2} :: First branch.
+    > A second paragraph.
+    - Item A1 {#a1 kind=task status=todo tags=exam,hard} :: Do this.
+      + first point
+      + second point
+      - Deep A1x {h="Some heading" line=10-12} :: Third level.
+        -> #b1 depends-on :: needs B1
+  - Branch B {left c4 closed}
+    - Item B1 {#b1 src=s2 p=5 origin=claude kind=question} :: A gap.
+      -> #a1
+"""
+
+
+def parse(text=OUTLINE):
+    return dtm.parse_outline(text, today=TODAY)
+
+
+def errors(text):
+    try:
+        parse(text)
+    except dtm.MapError as e:
+        return e.problems
+    raise AssertionError("expected MapError, the outline was accepted")
+
+
+class OutlineTest(unittest.TestCase):
+    def test_structure(self):
+        data = parse()
+        nodes = {n["id"]: n for n in data["nodes"]}
+        self.assertEqual([n["id"] for n in data["nodes"]],
+                         ["root", "branch-a", "a1", "deep-a1x", "branch-b", "b1"])
+        self.assertIsNone(nodes["root"]["parent"])
+        self.assertEqual(nodes["deep-a1x"]["parent"], "a1")
+        self.assertEqual(nodes["branch-a"]["text"], "First branch.\nA second paragraph.")
+        self.assertEqual(nodes["root"]["facts"], [["Kind", "test"]])
+        self.assertEqual(nodes["a1"]["list"], ["first point", "second point"])
+        self.assertEqual(nodes["a1"]["tags"], ["exam", "hard"])
+        self.assertEqual((nodes["a1"]["kind"], nodes["a1"]["status"]), ("task", "todo"))
+        self.assertEqual(nodes["deep-a1x"]["src"], {"heading": "Some heading", "line": "10-12", "s": "s1"})
+        self.assertEqual(nodes["b1"]["src"], {"s": "s2", "page": 5})
+        self.assertEqual(nodes["b1"]["origin"], "claude")
+        self.assertTrue(nodes["branch-b"]["closed"])
+        self.assertEqual((nodes["branch-b"]["side"], nodes["branch-b"]["color"]), ("left", 4))
+        self.assertEqual(data["links"], [
+            {"id": "l1", "from": "deep-a1x", "to": "b1", "type": "depends-on", "label": "needs B1"},
+            {"id": "l2", "from": "b1", "to": "a1", "type": "relates"},
+        ])
+
+    def test_meta(self):
+        meta = parse()["meta"]
+        self.assertEqual(meta["title"], "Test map")
+        self.assertEqual(meta["built"], "2026-11-23")
+        self.assertEqual([s["id"] for s in meta["sources"]], ["s1", "s2"])
+        self.assertEqual(meta["sources"][1]["type"], "pptx")
+        self.assertFalse(meta["topic"])
+        self.assertTrue(meta["credit"])
+        self.assertEqual(meta["focus"], "only the basics")
+
+    def test_round_trip(self):
+        data = parse()
+        again = parse(dtm.to_outline(data))
+        self.assertEqual(again["nodes"], data["nodes"])
+        self.assertEqual(again["links"], data["links"])
+        self.assertEqual(again["meta"], data["meta"])
+
+    def test_round_trip_awkward_text(self):
+        text = ('title: T\nsource: a.md\n---\n'
+                '- Root {h="He said \\"hi\\" {there}"} :: x :: y\n'
+                '  - Label ending in } {#x} :: a\n    >\n    > b\n')
+        data = parse(text)
+        self.assertEqual(data["nodes"][0]["src"]["heading"], 'He said "hi" {there}')
+        self.assertEqual(data["nodes"][0]["text"], "x :: y")
+        self.assertEqual(data["nodes"][1]["label"], "Label ending in }")
+        self.assertEqual(data["nodes"][1]["text"], "a\n\nb")
+        self.assertEqual(parse(dtm.to_outline(data))["nodes"], data["nodes"])
+
+    def test_generated_ids_are_unique_and_ascii(self):
+        text = "title: T\nsource: a.md\n---\n- Città\n  - Città\n  - Città\n  - 光合作用\n"
+        self.assertEqual([n["id"] for n in parse(text)["nodes"]], ["citta", "citta-2", "citta-3", "n"])
+
+    def test_topic_map(self):
+        data = parse("title: The French Revolution\n---\n- French Revolution\n  - Causes\n")
+        self.assertTrue(data["meta"]["topic"])
+        self.assertEqual({n["origin"] for n in data["nodes"]}, {"claude"})
+        self.assertNotIn("origin=", dtm.to_outline(data))
+
+    def test_credit_off(self):
+        data = parse("title: T\ncredit: no\n---\n- Root\n")
+        self.assertFalse(data["meta"]["credit"])
+        self.assertIn("credit: no", dtm.to_outline(data))
+
+    def test_sides_balance_in_order(self):
+        text = "title: T\n---\n- R\n" + "".join(f"  - B{i}\n    - x{i}\n" for i in range(4))
+        sides = [n["side"] for n in parse(text)["nodes"] if n["parent"] == "r"]
+        self.assertEqual(sides, ["right", "right", "left", "left"])
+
+    def test_colours_skip_taken_ones(self):
+        text = "title: T\n---\n- R\n  - A {c1}\n  - B\n  - C\n"
+        colours = [n["color"] for n in parse(text)["nodes"] if n["parent"] == "r"]
+        self.assertEqual(colours, [1, 2, 3])
+
+
+class OutlineErrorTest(unittest.TestCase):
+    def assertProblem(self, text, *fragments):
+        found = "\n".join(errors(text))
+        for f in fragments:
+            self.assertIn(f, found)
+
+    def test_missing_separator(self):
+        self.assertProblem("title: T\n- Root\n", "line 2", "'---'")
+
+    def test_missing_title(self):
+        self.assertProblem("source: a.md\n---\n- Root\n", "title")
+
+    def test_two_roots(self):
+        self.assertProblem("title: T\n---\n- A\n- B\n", "line 4", "one top-level node")
+
+    def test_unknown_attribute_kind_status(self):
+        self.assertProblem("title: T\n---\n- R\n  - A {bold}\n  - B {kind=chapter}\n  - C {status=maybe}\n",
+                           "line 4: unknown attribute 'bold'", "line 5: unknown kind 'chapter'",
+                           "line 6: unknown status 'maybe'")
+
+    def test_bad_links(self):
+        self.assertProblem("title: T\n---\n- R\n  - A {#a}\n    -> #nope\n    -> #a\n  - B\n    -> #a causes\n",
+                           "line 5", "#nope", "line 6: a node can't link to itself",
+                           "line 8: unknown link type 'causes'")
+
+    def test_detail_outside_node_and_unknown_line(self):
+        self.assertProblem("title: T\n---\n+ orphan\n- R\n  * star\n", "line 3", "line 5: unknown line")
+
+    def test_side_only_on_branches(self):
+        self.assertProblem("title: T\n---\n- R {left}\n  - A\n    - A1 {c3}\n", "line 3", "line 5", "only on branches")
+
+    def test_anchor_needs_source(self):
+        self.assertProblem("title: T\n---\n- R {p=3}\n", "line 3", "source")
+
+    def test_unknown_source_and_bad_page(self):
+        self.assertProblem("title: T\nsource: a.pdf\n---\n- R {src=s3}\n  - A {p=zero}\n", "src=s3", "line 5")
+
+    def test_duplicate_id(self):
+        self.assertProblem("title: T\n---\n- R\n  - A {#x}\n  - B {#x}\n", "line 5", "used twice")
+
+    def test_unknown_preset(self):
+        self.assertProblem("title: T\npreset: nope\n---\n- R\n", "Unknown preset 'nope'")
+
+
+class DataTest(unittest.TestCase):
+    def test_validate_accepts_parsed_data(self):
+        dtm.validate_data(parse())
+
+    def test_validate_rejects_bad_data(self):
+        data = parse()
+        data["nodes"][3]["parent"] = "missing"
+        data["nodes"].append({"id": "root", "parent": None, "label": "Again"})
+        data["links"].append({"from": "a1", "to": "nowhere"})
+        found = "\n".join(self._problems(data))
+        for f in ("'missing' doesn't exist", "used twice", "exactly one root", "links[2]"):
+            self.assertIn(f, found)
+
+    def test_validate_rejects_loops(self):
+        data = parse()
+        data["nodes"][1]["parent"] = "a1"
+        self.assertIn("loop", "\n".join(self._problems(data)))
+
+    def test_validate_rejects_other_json(self):
+        self.assertIn("isn't doc-to-map data", self._problems({"nodes": []})[0])
+
+    def _problems(self, data):
+        try:
+            dtm.validate_data(data)
+        except dtm.MapError as e:
+            return e.problems
+        self.fail("expected MapError")
+
+    def test_warnings(self):
+        text = "title: T\n---\n- R\n  - One two three four five six seven eight nine\n" + \
+               "".join(f"  - B{i}\n" for i in range(13))
+        found = "\n".join(dtm.warnings(parse(text)))
+        self.assertIn("9 words", found)
+        self.assertIn("14 children", found)
+
+
+class PageTest(unittest.TestCase):
+    def test_page_round_trip_and_script_safety(self):
+        data = parse("title: A <b>bold</b> & title\n---\n- Root :: </script><script>alert(1)</script>\n")
+        page = dtm.render_page(data)
+        self.assertEqual(dtm.extract_data(page), data)
+        self.assertEqual(page.lower().count("</script>"), 2)
+        self.assertIn("<title>A &lt;b&gt;bold&lt;/b&gt; &amp; title</title>", page)
+        self.assertNotIn("{{", page)
+        self.assertNotIn("/*@", page)
+        self.assertIn("Copyright (c) 2026 Andrea Fantini", page)
+
+    def test_page_without_data_block(self):
+        with self.assertRaises(dtm.MapError):
+            dtm.extract_data("<html></html>")
+
+
+class MermaidTest(unittest.TestCase):
+    def test_labels_are_safe(self):
+        text = "title: T\nsource: a.md\n---\n- Root (main)\n  - [Draft] {status=done}\n  - -dash::icon x\n"
+        note = dtm.to_mermaid(parse(text))
+        self.assertIn("  root((Root main))", note)
+        self.assertIn("    ✅ Draft", note)
+        self.assertIn("    dash:icon x", note)
+        self.assertTrue(note.startswith("Source: a.md · 2026-11-23"))
+
+
+class CliTest(unittest.TestCase):
+    def run_script(self, name, *args):
+        return subprocess.run([sys.executable, os.path.join(SCRIPTS, name), *args],
+                              capture_output=True, text=True, encoding="utf-8")
+
+    def test_build_read_rebuild(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outline = os.path.join(tmp, "notes.outline.txt")
+            with open(outline, "w", encoding="utf-8") as f:
+                f.write(OUTLINE)
+            r = self.run_script("build.py", outline)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            page = os.path.join(tmp, "notes.map.html")
+            self.assertTrue(os.path.exists(page))
+            self.assertFalse(os.path.exists(outline), "the outline should be deleted after a build")
+            self.assertIn("6 nodes, 2 branches, 3 levels, 2 links", r.stdout)
+
+            again = self.run_script("build.py", page)
+            self.assertEqual(again.returncode, 2)
+            self.assertIn("--force", again.stderr)
+            self.assertEqual(self.run_script("build.py", page, "--force").returncode, 0)
+
+            out = os.path.join(tmp, "back.outline.txt")
+            r = self.run_script("read.py", page, "-o", out)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(out, encoding="utf-8") as f:
+                self.assertEqual(dtm.parse_outline(f.read())["nodes"], parse()["nodes"])
+            r = self.run_script("read.py", page, "--json")
+            self.assertEqual(json.loads(r.stdout)["format"], "doc-to-map")
+            r = self.run_script("read.py", page, "--ids")
+            self.assertIn("    a1  Item A1", r.stdout)
+
+    def test_build_reports_problems(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outline = os.path.join(tmp, "bad.outline.txt")
+            with open(outline, "w", encoding="utf-8") as f:
+                f.write("title: T\n---\n- R\n  - A {kind=nope}\n")
+            r = self.run_script("build.py", outline)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("line 4: unknown kind 'nope'", r.stderr)
+            self.assertTrue(os.path.exists(outline), "a failed build keeps the outline")
+
+    def test_mermaid_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outline = os.path.join(tmp, "n.outline.txt")
+            with open(outline, "w", encoding="utf-8") as f:
+                f.write(OUTLINE)
+            r = self.run_script("build.py", outline, "--mermaid", "--keep-outline")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(os.path.exists(os.path.join(tmp, "n.mermaid.md")))
+            self.assertTrue(os.path.exists(outline))
+
+
+if __name__ == "__main__":
+    unittest.main()

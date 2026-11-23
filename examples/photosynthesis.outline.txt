@@ -1,0 +1,45 @@
+title: Photosynthesis
+subtitle: Study notes · biology
+source: photosynthesis.md
+lang: en
+---
+- Photosynthesis :: Plants, algae and some bacteria turn light energy into chemical energy.
+  = Overall: 6 CO2 + 6 H2O + light → C6H12O6 + 6 O2
+  - Where it happens {h="Where it happens"} :: Mostly in leaf cells.
+    - Chloroplasts :: The organelles where photosynthesis happens.
+      - Thylakoids {#thylakoids} :: Stacked membranes (grana) that hold chlorophyll. The light reactions happen here.
+      - Stroma {#stroma} :: The fluid around the thylakoids. The Calvin cycle happens here.
+  - Light reactions {#light h="Light reactions"} :: Light energy becomes chemical energy (ATP and NADPH). Water is split and oxygen is released.
+    -> #thylakoids :: happen in
+    - Photosystems :: Two complexes that absorb light.
+      - Photosystem II :: Absorbs light and splits water.
+        = Best light: 680 nm
+        = Reaction: 2 H2O → 4 H+ + 4 e- + O2
+      - Photosystem I :: Absorbs light and makes NADPH.
+        = Best light: 700 nm
+    - Making ATP :: The electron flow drives ATP production.
+      - Electron transport chain :: Moves the electrons and pumps H+ into the thylakoid.
+      - ATP synthase :: Lets H+ flow back out and makes ATP.
+        = Process: chemiosmosis
+  - Calvin cycle {#calvin h="Calvin cycle"} :: Also called the light-independent reactions. Fixes CO2 into sugar.
+    > Three turns fix 3 CO2 and use 9 ATP and 6 NADPH.
+    -> #light depends-on :: needs ATP and NADPH
+    -> #stroma :: happens in
+    - Carbon fixation :: Rubisco attaches CO2 to RuBP.
+      -> #rubisco
+    - Reduction :: ATP and NADPH turn the product into G3P.
+    - Regeneration :: Most G3P rebuilds RuBP; one in six leaves the cycle to make glucose.
+  - What changes the rate {h="What changes the rate"} :: Each factor speeds it up until another one limits it.
+    - Light intensity :: More light, faster, until another factor limits it.
+    - CO2 concentration :: Same pattern as light.
+    - Temperature :: Enzymes work fastest around 25–35 °C; too hot and they denature.
+    - Water :: A shortage closes the stomata, so less CO2 gets in.
+      -> #stomata
+  - Terms {closed h="Terms"} :: Words to know.
+    - Chlorophyll {kind=term} :: Green pigment that absorbs red and blue light and reflects green.
+    - Stomata {#stomata kind=term} :: Pores in the leaf that let CO2 in and O2 and water vapour out.
+    - Rubisco {#rubisco kind=term} :: The most common enzyme on Earth; fixes CO2 in the Calvin cycle.
+    - Limiting factor {kind=term} :: The factor in shortest supply, which sets the rate.
+  - Exam tip {kind=note h="Exam tip"} :: Don't confuse photosynthesis with respiration.
+    - Respiration differs {kind=note} :: Respiration releases energy from glucose and happens in all living cells, day and night.
+    - Night-time photosynthesis? {kind=question origin=claude} :: The notes don't say whether the Calvin cycle runs in the dark. Worth checking in the textbook.

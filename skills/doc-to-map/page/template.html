@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="{{lang}}">
+<!--
+Map made with doc-to-map {{version}}: {{repo}}
+
+The map's content belongs to whoever wrote it. The page code (style and scripts) is under the MIT License:
+
+MIT License
+
+Copyright (c) 2026 Andrea Fantini
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="generator" content="doc-to-map {{version}}">
+<title>{{title}}</title>
+<style>
+/*@style@*/
+</style>
+
+<div class="app">
+  <header class="top">
+    <div>
+      <p class="eyebrow" id="eyebrow"></p>
+      <h1 id="heading"></h1>
+    </div>
+  </header>
+
+  <div>
+    <div class="tools">
+      <input id="search" type="search" placeholder="Search the map" aria-label="Search the map">
+      <div class="chips" id="chips" role="group" aria-label="Show by status"></div>
+      <div class="spacer"></div>
+      <div class="group">
+        <button class="btn" id="expandAll" type="button">Expand all</button>
+        <button class="btn" id="collapseAll" type="button">Collapse all</button>
+        <button class="btn" id="resetLayout" type="button">Reset layout</button>
+      </div>
+      <div class="group">
+        <button class="btn" id="zoomOut" type="button" aria-label="Zoom out">−</button>
+        <button class="btn" id="zoomFit" type="button">Fit</button>
+        <button class="btn" id="zoomIn" type="button" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+    <p class="result" id="result" role="status"></p>
+    <p class="notice" id="notice"></p>
+  </div>
+
+  <main class="work">
+    <div class="map" id="map" tabindex="0" aria-label="Map. Drag to move it, or use the arrow keys. Plus and minus zoom, 0 fits.">
+      <div class="stage" id="stage">
+        <svg id="edges" width="1" height="1" aria-hidden="true">
+          <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>
+          <g id="treeEdges"></g>
+          <g id="linkEdges"></g>
+        </svg>
+      </div>
+      <div class="titleblock" id="titleblock" aria-hidden="true"></div>
+    </div>
+    <aside class="panel" id="panel" aria-live="polite" aria-label="Details"></aside>
+  </main>
+</div>
+
+<script type="application/json" id="dtm-data">/*@data@*/</script>
+<script>
+/*@script@*/
+</script>
