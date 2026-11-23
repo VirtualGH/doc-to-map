@@ -1,0 +1,463 @@
+/* doc-to-map page edits. Every change to the map data is a pure function that returns new data,
+   checked as a whole before it's used: a change that would break the map throws EditError and
+   leaves the data alone. Also the undo history, the changes text for Claude and the saved page.
+   No DOM here, so node --test can check it. */
+const Edit = (() => {
+  'use strict';
+  const MAX_LABEL = 200;
+  const TRACKED = ['label', 'text', 'kind', 'status', 'tags']; // user changes a refresh must keep
+  const FIELDS = TRACKED.concat(['notes']);
+  const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+  const BAD_LABEL = /(?:^|\s)::(?:\s|$)/;
+  const BROKEN = 'That change would break the map, so it wasn’t made: ';
+
+  class EditError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = 'EditError';
+    }
+  }
+
+  const copy = (x) => JSON.parse(JSON.stringify(x));
+  const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+
+  // id -> node, parent id -> children in order, and the root.
+  function index(data) {
+    const byId = new Map(), kids = new Map();
+    data.nodes.forEach((n) => {
+      byId.set(n.id, n);
+      const p = n.parent == null ? null : n.parent;
+      if (!kids.has(p)) kids.set(p, []);
+      kids.get(p).push(n);
+    });
+    return { byId, kids, root: (kids.get(null) || [])[0] };
+  }
+  const kidsOf = (t, id) => t.kids.get(id) || [];
+
+  function find(t, id) {
+    const n = t.byId.get(id);
+    if (!n) throw new EditError('That item is no longer in the map.');
+    return n;
+  }
+
+  function subtree(t, n) {
+    const out = [];
+    const walk = (m) => { out.push(m); kidsOf(t, m.id).forEach(walk); };
+    walk(n);
+    return out;
+  }
+
+  // Writes the nodes back in document order: each node, then everything inside it.
+  function flatten(data, t) {
+    const out = t.root ? subtree(t, t.root) : [];
+    if (out.length !== data.nodes.length) throw new EditError(BROKEN + 'some items would be cut off from the root.');
+    data.nodes = out;
+  }
+
+  function insertAt(list, n, at) {
+    const i = at == null ? list.length : Math.max(0, Math.min(list.length, at));
+    list.splice(i, 0, n);
+  }
+
+  function labelProblem(label) {
+    if (typeof label !== 'string' || !label.trim()) return 'A label can’t be empty.';
+    if (/[\r\n]/.test(label)) return 'A label must be one line.';
+    if (BAD_LABEL.test(label)) return 'A label can’t contain “ :: ”.';
+    return null;
+  }
+
+  // The same rules as validate_data in dtm.py, so a map the page saves always builds again.
+  function check(data) {
+    const preset = data.preset || {};
+    const kinds = preset.kinds || {}, statuses = preset.statuses || {};
+    const ids = new Set();
+    let roots = 0;
+    data.nodes.forEach((n) => {
+      if (typeof n.id !== 'string' || !ID_RE.test(n.id)) throw new EditError(BROKEN + 'an item has a bad id.');
+      if (ids.has(n.id)) throw new EditError(BROKEN + 'two items would share the id ' + n.id + '.');
+      ids.add(n.id);
+      const bad = labelProblem(n.label);
+      if (bad) throw new EditError(bad);
+      if (n.parent == null) roots++;
+      if (n.kind !== undefined && !Object.prototype.hasOwnProperty.call(kinds, n.kind)) throw new EditError('“' + n.kind + '” isn’t a kind this map knows.');
+      if (n.status !== undefined && !Object.prototype.hasOwnProperty.call(statuses, n.status)) throw new EditError('“' + n.status + '” isn’t a status this map knows.');
+    });
+    if (roots !== 1) throw new EditError(BROKEN + 'a map needs exactly one root.');
+    data.nodes.forEach((n) => {
+      if (n.parent != null && !ids.has(n.parent)) throw new EditError(BROKEN + 'an item would lose its parent.');
+    });
+    const t = index(data);
+    if (subtree(t, t.root).length !== data.nodes.length) throw new EditError(BROKEN + 'items would form a loop.');
+    (data.links || []).forEach((l) => {
+      if (!ids.has(l.from) || !ids.has(l.to)) throw new EditError(BROKEN + 'a link would point nowhere.');
+    });
+    return data;
+  }
+
+  // A field value as typed -> the value stored (undefined = no value).
+  function clean(field, value, preset) {
+    if (value === null || value === undefined) return undefined;
+    if (field === 'label') {
+      const s = String(value).trim();
+      const bad = labelProblem(s);
+      if (bad) throw new EditError(bad);
+      if (s.length > MAX_LABEL) throw new EditError('Keep a label under ' + MAX_LABEL + ' characters, and put the detail in the text.');
+      return s;
+    }
+    if (field === 'text' || field === 'notes') {
+      const s = String(value).replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/\s+$/, '')).join('\n').trim();
+      return s || undefined;
+    }
+    if (field === 'kind' || field === 'status') {
+      const s = String(value).trim();
+      if (!s) return undefined;
+      const table = (preset && preset[field === 'kind' ? 'kinds' : 'statuses']) || {};
+      if (!Object.prototype.hasOwnProperty.call(table, s)) throw new EditError('“' + s + '” isn’t a ' + field + ' this map knows.');
+      return s;
+    }
+    if (field === 'tags') {
+      const list = Array.isArray(value) ? value : String(value).split(',');
+      const out = [];
+      list.forEach((tag) => {
+        const s = String(tag).trim();
+        if (s.includes(',')) throw new EditError('A tag can’t contain a comma.');
+        if (s && !out.some((x) => x.toLowerCase() === s.toLowerCase())) out.push(s);
+      });
+      return out.length ? out : undefined;
+    }
+    throw new EditError('“' + field + '” can’t be edited here.');
+  }
+
+  // On a source or Claude node, the first change to a field keeps its old value in orig and marks
+  // the field edited, so a refresh keeps the change. Changing it back clears both.
+  function track(n, field, before) {
+    const orig = n.orig || {};
+    let edited = n.edited || [];
+    if (!(field in orig) && !edited.includes(field)) {
+      orig[field] = before === undefined ? null : before;
+      edited.push(field);
+    } else if (field in orig && same(orig[field], n[field])) {
+      delete orig[field];
+      edited = edited.filter((k) => k !== field);
+    }
+    if (edited.length) n.edited = edited; else delete n.edited;
+    if (Object.keys(orig).length) n.orig = orig; else delete n.orig;
+  }
+
+  function newId(data) {
+    const used = new Set(data.nodes.map((n) => n.id).concat((data.removed || []).map((r) => r.id)));
+    let k = 1;
+    while (used.has('u' + k)) k++;
+    return 'u' + k;
+  }
+
+  // A new branch goes on the side with fewer items and takes the first free colour.
+  function makeBranch(t, node) {
+    const load = { left: 0, right: 0 }, taken = new Set();
+    kidsOf(t, t.root.id).forEach((b) => {
+      if (b === node) return;
+      load[b.side === 'left' ? 'left' : 'right'] += subtree(t, b).length;
+      if (b.color) taken.add(b.color);
+    });
+    node.side = load.left < load.right ? 'left' : 'right';
+    let c = 1;
+    while (c <= 9 && taken.has(c)) c++;
+    node.color = c <= 9 ? c : (kidsOf(t, t.root.id).length % 9) + 1;
+  }
+
+  function setFields(n, fields, preset) {
+    Object.keys(fields).forEach((key) => {
+      if (!FIELDS.includes(key)) throw new EditError('“' + key + '” can’t be edited here.');
+      const v = clean(key, fields[key], preset);
+      if (v === undefined) delete n[key]; else n[key] = v;
+    });
+  }
+
+  function dropPositions(d, ids) {
+    const pos = d.view && d.view.positions;
+    if (!pos) return;
+    ids.forEach((id) => { delete pos[id]; });
+    if (!Object.keys(pos).length) delete d.view.positions;
+  }
+
+  // ---------------------------------------------------------------- operations
+
+  // -> { data, id } with the new node (origin user) as the parent's child at `at` (default: last).
+  function addChild(data, parentId, fields, at) {
+    const d = copy(data), t = index(d);
+    const p = find(t, parentId);
+    const node = { id: newId(d), parent: p.id, label: '' };
+    setFields(node, Object.assign({ label: '' }, fields || {}), d.preset);
+    node.origin = 'user';
+    if (p === t.root) makeBranch(t, node);
+    const list = kidsOf(t, p.id).slice();
+    insertAt(list, node, at);
+    t.kids.set(p.id, list);
+    t.byId.set(node.id, node);
+    d.nodes.push(node);
+    flatten(d, t);
+    return { data: check(d), id: node.id };
+  }
+
+  // -> { data, id } with the new node right after the given one.
+  function addSibling(data, id, fields) {
+    const t = index(data);
+    const n = find(t, id);
+    if (n.parent == null) throw new EditError('The root has no siblings. Add a child instead.');
+    return addChild(data, n.parent, fields, kidsOf(t, n.parent).indexOf(n) + 1);
+  }
+
+  function update(data, id, patch) {
+    const d = copy(data), t = index(d);
+    const n = find(t, id);
+    Object.keys(patch).forEach((field) => {
+      const value = clean(field, patch[field], d.preset);
+      const before = n[field];
+      if (same(before, value)) return;
+      if (value === undefined) delete n[field]; else n[field] = value;
+      if (n.origin !== 'user' && TRACKED.includes(field)) track(n, field, before);
+    });
+    return check(d);
+  }
+
+  // -> { data, next, count }: the node and everything inside it go, with their links, positions,
+  // inbox entries and study data. Source and Claude nodes are listed in `removed`, so a refresh
+  // doesn't bring them back. `next` is the node to select afterwards.
+  function remove(data, id) {
+    const d = copy(data), t = index(d);
+    const n = find(t, id);
+    if (n === t.root) throw new EditError('The root can’t be deleted.');
+    const gone = subtree(t, n), ids = new Set(gone.map((m) => m.id));
+    const sibs = kidsOf(t, n.parent), i = sibs.indexOf(n);
+    const next = (sibs[i - 1] || sibs[i + 1] || t.byId.get(n.parent)).id;
+    d.nodes = d.nodes.filter((m) => !ids.has(m.id));
+    if (Array.isArray(d.links)) d.links = d.links.filter((l) => !ids.has(l.from) && !ids.has(l.to));
+    if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => !ids.has(x.node));
+    if (d.study) ids.forEach((x) => { delete d.study[x]; });
+    dropPositions(d, ids);
+    if (d.view && Array.isArray(d.view.collapsed)) d.view.collapsed = d.view.collapsed.filter((x) => !ids.has(x));
+    const dropped = gone.filter((m) => m.origin !== 'user').map((m) => ({ id: m.id, label: m.label }));
+    if (dropped.length) d.removed = (d.removed || []).concat(dropped);
+    return { data: check(d), next, count: gone.length };
+  }
+
+  // Moves the node (with everything inside it) under parentId at `at` (default: last).
+  function move(data, id, parentId, at) {
+    const d = copy(data), t = index(d);
+    const n = find(t, id), p = find(t, parentId);
+    if (n === t.root) throw new EditError('The root can’t move.');
+    if (subtree(t, n).includes(p)) throw new EditError('An item can’t move inside itself.');
+    const old = t.byId.get(n.parent);
+    const from = kidsOf(t, old.id).filter((m) => m !== n);
+    t.kids.set(old.id, from);
+    const to = p === old ? from : kidsOf(t, p.id).slice();
+    insertAt(to, n, at);
+    t.kids.set(p.id, to);
+    if (p !== old) {
+      n.parent = p.id;
+      if (n.origin !== 'user') track(n, 'parent', old.id);
+      if (p === t.root) makeBranch(t, n);
+      else if (old === t.root) { delete n.side; delete n.color; }
+      dropPositions(d, [n.id]);
+    }
+    flatten(d, t);
+    return check(d);
+  }
+
+  // Puts a branch on the left or right of the root.
+  function setSide(data, id, side) {
+    const d = copy(data), t = index(d);
+    const n = find(t, id);
+    if (n.parent !== t.root.id) throw new EditError('Only branches (the root’s children) have a side.');
+    n.side = side === 'left' ? 'left' : 'right';
+    dropPositions(d, [n.id]);
+    return check(d);
+  }
+
+  // A node's drag offset on the board, saved in view.positions. [0, 0] clears it.
+  function setPosition(data, id, xy) {
+    const d = copy(data);
+    find(index(d), id);
+    const x = Math.round(Number(xy[0]) || 0), y = Math.round(Number(xy[1]) || 0);
+    if (!d.view || typeof d.view !== 'object') d.view = {};
+    const pos = Object.assign({}, d.view.positions);
+    if (x || y) pos[id] = [x, y]; else delete pos[id];
+    if (Object.keys(pos).length) d.view.positions = pos; else delete d.view.positions;
+    return d;
+  }
+
+  function resetPositions(data) {
+    const d = copy(data);
+    if (d.view) delete d.view.positions;
+    return d;
+  }
+
+  // ---------------------------------------------------------------- history
+
+  // Snapshots of the data as JSON text, each with the node selected there.
+  class History {
+    constructor(text, sel, limit) {
+      this.limit = limit || 200;
+      this.reset(text, sel);
+    }
+    reset(text, sel) {
+      this.list = [{ text, sel }];
+      this.at = 0;
+    }
+    now() { return this.list[this.at]; }
+    canUndo() { return this.at > 0; }
+    canRedo() { return this.at < this.list.length - 1; }
+    // merge: replace the latest step instead of adding one (add + name = one step).
+    // before: the selection to come back to when this step is undone.
+    push(text, sel, opts) {
+      opts = opts || {};
+      this.list.length = this.at + 1;
+      if (opts.merge && this.at > 0) {
+        this.list[this.at] = { text, sel };
+      } else {
+        if (opts.before !== undefined) this.list[this.at].sel = opts.before;
+        this.list.push({ text, sel });
+        if (this.list.length > this.limit) this.list.shift();
+      }
+      this.at = this.list.length - 1;
+    }
+    undo() {
+      if (!this.canUndo()) return null;
+      this.at--;
+      return this.list[this.at];
+    }
+    redo() {
+      if (!this.canRedo()) return null;
+      this.at++;
+      return this.list[this.at];
+    }
+    // Undoes the latest step and forgets it (Esc while naming a new node).
+    drop() {
+      const s = this.undo();
+      this.list.length = this.at + 1;
+      return s;
+    }
+  }
+
+  // ---------------------------------------------------------------- text for Claude
+
+  // What the user changed, as short text. read.py --changes (changes_text in dtm.py) gives the
+  // same text; tests/fixtures/changes.* checks both.
+  function changesText(data, opts) {
+    opts = opts || {};
+    const q = (s) => JSON.stringify(s == null ? '' : String(s));
+    const plain = (v) => {
+      if (v == null || v === '') return 'none';
+      if (Array.isArray(v)) return v.length ? v.join(', ') : 'none';
+      return String(v);
+    };
+    const t = index(data);
+    const ref = (n) => '#' + n.id + ' ' + q(n.label);
+    const refId = (id) => (t.byId.has(id) ? ref(t.byId.get(id)) : '#' + id);
+    const added = [], changed = [], moved = [], notes = [];
+    subtree(t, t.root).forEach((n) => {
+      if (n.origin === 'user') {
+        let line = '- ' + ref(n) + ' under ' + refId(n.parent);
+        if (n.kind) line += ' · kind: ' + n.kind;
+        if (n.status) line += ' · status: ' + n.status;
+        if (n.tags && n.tags.length) line += ' · tags: ' + n.tags.join(', ');
+        added.push(line);
+        if (n.text) added.push('  text: ' + q(n.text));
+        if (n.notes) added.push('  notes: ' + q(n.notes));
+        return;
+      }
+      const orig = n.orig || {}, edited = n.edited || [];
+      const parts = [];
+      edited.forEach((f) => {
+        if (f === 'parent') return;
+        const was = Object.prototype.hasOwnProperty.call(orig, f);
+        if (f === 'label') parts.push('label' + (was ? ' (was ' + q(orig.label) + ')' : ''));
+        else if (f === 'text') parts.push('text: ' + q(n.text) + (was ? ' (was ' + q(orig.text) + ')' : ''));
+        else parts.push(f + ': ' + plain(n[f]) + (was ? ' (was ' + plain(orig[f]) + ')' : ''));
+      });
+      if (parts.length) changed.push('- ' + ref(n) + ': ' + parts.join('; '));
+      if (edited.includes('parent')) {
+        moved.push('- ' + ref(n) + ': now under ' + refId(n.parent) +
+          (orig.parent != null ? ' (was under ' + refId(orig.parent) + ')' : ''));
+      }
+      if (n.notes) notes.push('- ' + ref(n) + ': ' + q(n.notes));
+    });
+    const removed = (data.removed || []).map((r) => '- #' + r.id + ' ' + q(r.label));
+
+    const meta = data.meta || {};
+    const out = ['Changes in the doc-to-map map ' + q(meta.title)];
+    if (opts.file) out.push('File: ' + opts.file);
+    out.push('Map id: ' + (meta.id || ''));
+    if (opts.unsaved) out.push('Not saved yet: these changes are only in the browser, not in the file.');
+    const sections = [['Added by the user', added], ['Changed by the user', changed], ['Moved by the user', moved],
+      ['Removed by the user', removed], ['Notes by the user', notes]];
+    if (sections.some((s) => s[1].length)) {
+      sections.forEach(([title, lines]) => { if (lines.length) out.push('', title + ':', ...lines); });
+    } else {
+      out.push('', 'No changes: the map is as Claude built it.');
+    }
+    return out.join('\n') + '\n';
+  }
+
+  // ---------------------------------------------------------------- the saved page
+
+  const BLOCK_RE = /<script type="application\/json" id="dtm-data">([\s\S]*?)<\/script>/;
+
+  // The data as JSON that is safe inside a <script> element (same as json_block in dtm.py).
+  function blockJson(data) {
+    return JSON.stringify(data, null, 1).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+  }
+
+  function readPage(html) {
+    const m = BLOCK_RE.exec(html);
+    if (!m) return null;
+    try { return JSON.parse(m[1]); } catch (e) { return null; }
+  }
+
+  const escText = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  // The whole page from its static parts (taken from the page at start) and the data.
+  // Keep the order in step with page/template.html.
+  function pageText(parts, data) {
+    return '<!doctype html>\n<html lang="' + escText(parts.lang).replace(/"/g, '&quot;') + '">\n' +
+      parts.charset + '\n' +
+      (parts.comment ? '<!--' + parts.comment + '-->\n' : '') +
+      parts.metas.map((m) => m + '\n').join('') +
+      '<title>' + escText((data.meta && data.meta.title) || '') + '</title>\n' +
+      parts.style + '\n\n' +
+      parts.body + '\n\n' +
+      '<script type="application/json" id="dtm-data">' + blockJson(data) + '<\/script>\n' +
+      parts.script + '\n';
+  }
+
+  // Before overwriting a file: 'ok', 'other' (it holds a different map) or 'changed' (it isn't
+  // what this page opened or last saved). savedText is JSON.stringify of that data.
+  function diskState(html, mapId, savedText, picked) {
+    if (!String(html).trim()) return 'ok';
+    const d = readPage(html);
+    if (!d) return picked ? 'ok' : 'changed';
+    if (!d.meta || d.meta.id !== mapId) return 'other';
+    return JSON.stringify(d) === savedText ? 'ok' : 'changed';
+  }
+
+  // A short hash of a string (cyrb53), to tell versions of the file apart.
+  function hash(str) {
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+  }
+
+  return {
+    EditError, History, TRACKED, FIELDS, MAX_LABEL,
+    copy, check, addChild, addSibling, update, remove, move, setSide, setPosition, resetPositions,
+    changesText, blockJson, readPage, pageText, diskState, hash
+  };
+})();
+
+if (typeof module === 'object' && module.exports) module.exports = Edit;

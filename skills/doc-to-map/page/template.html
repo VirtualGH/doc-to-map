@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="{{lang}}">
+<meta charset="utf-8">
 <!--
 Map made with doc-to-map {{version}}: {{repo}}
 
@@ -27,11 +28,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 -->
-<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="generator" content="doc-to-map {{version}}">
 <title>{{title}}</title>
-<style>
+<style id="dtm-style">
 /*@style@*/
 </style>
 
@@ -40,6 +40,18 @@ SOFTWARE.
     <div>
       <p class="eyebrow" id="eyebrow"></p>
       <h1 id="heading"></h1>
+    </div>
+    <div class="filebar">
+      <span class="savestate" id="saveState" role="status"></span>
+      <div class="group">
+        <button class="btn" id="undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><span aria-hidden="true">↶</span><span class="wide">Undo</span></button>
+        <button class="btn" id="redo" type="button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled><span aria-hidden="true">↷</span><span class="wide">Redo</span></button>
+      </div>
+      <div class="group">
+        <button class="btn" id="save" type="button" title="Save (Ctrl+S)">Save</button>
+        <button class="btn" id="download" type="button" title="Download a copy of this map">Download</button>
+        <button class="btn" id="copyClaude" type="button" title="Copy your changes as text to paste into Claude Code">Copy for Claude</button>
+      </div>
     </div>
   </header>
 
@@ -57,6 +69,7 @@ SOFTWARE.
         <button class="btn" id="zoomOut" type="button" aria-label="Zoom out">−</button>
         <button class="btn" id="zoomFit" type="button">Fit</button>
         <button class="btn" id="zoomIn" type="button" aria-label="Zoom in">+</button>
+        <button class="btn" id="help" type="button" aria-label="Keys and mouse" title="Keys and mouse (?)">?</button>
       </div>
     </div>
     <p class="result" id="result" role="status"></p>
@@ -64,7 +77,7 @@ SOFTWARE.
   </div>
 
   <main class="work">
-    <div class="map" id="map" tabindex="0" aria-label="Map. Drag to move it, or use the arrow keys. Plus and minus zoom, 0 fits.">
+    <div class="map" id="map" tabindex="0" aria-label="Map. Drag to move it, or use the arrow keys. Plus and minus zoom, 0 fits. Enter goes to the selected item.">
       <div class="stage" id="stage">
         <svg id="edges" width="1" height="1" aria-hidden="true">
           <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>
@@ -73,6 +86,7 @@ SOFTWARE.
         </svg>
       </div>
       <div class="titleblock" id="titleblock" aria-hidden="true"></div>
+      <div class="toast" id="toast" role="status" hidden></div>
     </div>
     <aside class="panel" id="panel" aria-live="polite" aria-label="Details"></aside>
   </main>

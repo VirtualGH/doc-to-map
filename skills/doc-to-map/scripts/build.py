@@ -2,6 +2,7 @@
 
 The input is an outline written by Claude (<name>.outline.txt), map data as JSON, or an
 existing .map.html, which is rebuilt with the current page code and keeps its data.
+An outline built over the same map (same id) keeps the page state the outline doesn't hold.
 
 Usage: build.py <input> [-o <output>] [--mermaid] [--force] [--keep-outline]
 """
@@ -67,6 +68,12 @@ def main(argv=None):
     if os.path.exists(out) and not a.force:
         print(f"{out} already exists. Run again with --force to replace it.", file=sys.stderr)
         return 2
+    kept = False
+    if is_outline and not a.mermaid and os.path.exists(out):
+        try:
+            kept = dtm.carry_over(dtm.extract_data(dtm.read_text(out)), data)
+        except (dtm.MapError, OSError, ValueError):
+            pass  # not a map, or unreadable: nothing to keep
     try:
         dtm.write_text(out, dtm.to_mermaid(data) if a.mermaid else dtm.render_page(data))
     except dtm.MapError as e:
@@ -80,6 +87,8 @@ def main(argv=None):
 
     print(out)
     print(dtm.summary(data))
+    if kept:
+        print("Kept the layout, removed items and old values from the map it replaced.")
     for w in dtm.warnings(data):
         print(f"warning: {w}")
     return 0

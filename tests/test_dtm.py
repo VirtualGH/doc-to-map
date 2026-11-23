@@ -122,6 +122,17 @@ class OutlineTest(unittest.TestCase):
         sides = [n["side"] for n in parse(text)["nodes"] if n["parent"] == "r"]
         self.assertEqual(sides, ["right", "right", "left", "left"])
 
+    def test_notes_round_trip(self):
+        text = ("title: T\nsource: a.md\n---\n- Root\n  - A {edited=label,parent origin=source} :: From the source.\n"
+                "    ~ My own note\n    ~\n    ~ second paragraph\n    -> #b\n  - B {#b}\n")
+        data = parse(text)
+        a = data["nodes"][1]
+        self.assertEqual(a["notes"], "My own note\n\nsecond paragraph")
+        self.assertEqual(a["edited"], ["label", "parent"])
+        out = dtm.to_outline(data)
+        self.assertIn("    ~ My own note\n    ~\n    ~ second paragraph\n    -> #b\n", out)
+        self.assertEqual(parse(out)["nodes"], data["nodes"])
+
     def test_colours_skip_taken_ones(self):
         text = "title: T\n---\n- R\n  - A {c1}\n  - B\n  - C\n"
         colours = [n["color"] for n in parse(text)["nodes"] if n["parent"] == "r"]
@@ -190,6 +201,51 @@ class DataTest(unittest.TestCase):
         data["nodes"][1]["parent"] = "a1"
         self.assertIn("loop", "\n".join(self._problems(data)))
 
+    def test_validate_page_fields(self):
+        data = parse()
+        data["nodes"][2].update(notes="mine", orig={"label": "Old"}, edited=["label"])
+        data["removed"] = [{"id": "gone", "label": "Gone"}]
+        data["view"] = {"positions": {"a1": [10, -4.5]}}
+        dtm.validate_data(data)
+        data["nodes"][2]["notes"] = 3
+        data["nodes"][2]["orig"] = ["label"]
+        data["nodes"][3]["label"] = "Ends with ::"
+        data["removed"] = ["gone"]
+        data["view"] = {"positions": {"a1": [True, 2]}}
+        found = "\n".join(self._problems(data))
+        for f in ("notes must be a string", "orig must be an object", "' :: '", "removed must be", "view.positions"):
+            self.assertIn(f, found)
+
+    def test_changes_text_matches_the_page(self):
+        fixtures = os.path.join(ROOT, "tests", "fixtures")
+        with open(os.path.join(fixtures, "changes.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        with open(os.path.join(fixtures, "changes.txt"), encoding="utf-8") as f:
+            want = f.read()
+        dtm.validate_data(data)
+        self.assertEqual(dtm.changes_text(data, file="notes.map.html"), want)
+        self.assertIn("\nMap id: fixture01\nNot saved yet", dtm.changes_text(data, unsaved=True))
+        self.assertTrue(dtm.changes_text(parse()).endswith("\n\nNo changes: the map is as Claude built it.\n"))
+
+    def test_carry_over_keeps_page_state(self):
+        old = parse()
+        old["nodes"][2].update(edited=["label"], orig={"label": "Old A1", "status": None})
+        old["view"] = {"positions": {"a1": [5, 5], "gone": [1, 1]}, "theme": "dark"}
+        old["removed"] = [{"id": "gone", "label": "Gone"}, {"id": "b1", "label": "Back again"}]
+        old["inbox"] = [{"node": "a1", "ask": "why"}, {"node": "gone", "ask": "x"}]
+        new = parse()
+        new["meta"]["id"] = old["meta"]["id"]
+        new["nodes"][2]["edited"] = ["label"]
+        self.assertTrue(dtm.carry_over(old, new))
+        self.assertEqual(new["view"], {"positions": {"a1": [5, 5]}, "theme": "dark"})
+        self.assertEqual(new["removed"], [{"id": "gone", "label": "Gone"}])
+        self.assertEqual(new["inbox"], [{"node": "a1", "ask": "why"}])
+        self.assertEqual(new["nodes"][2]["orig"], {"label": "Old A1"}, "orig only for fields still edited")
+        other = parse()
+        other["meta"]["id"] = "someone-else"
+        self.assertFalse(dtm.carry_over(old, other))
+        self.assertEqual(other["view"], {})
+
     def test_validate_rejects_other_json(self):
         self.assertIn("isn't doc-to-map data", self._problems({"nodes": []})[0])
 
@@ -218,6 +274,10 @@ class PageTest(unittest.TestCase):
         self.assertNotIn("{{", page)
         self.assertNotIn("/*@", page)
         self.assertIn("Copyright (c) 2026 Andrea Fantini", page)
+        self.assertIn('<meta charset="utf-8">', page.encode("utf-8")[:1024].decode("utf-8", "ignore"),
+                      "browsers look for the charset in the first 1024 bytes")
+        self.assertIn("const Edit = ", page)
+        self.assertIn('<style id="dtm-style">', page, "the page finds its own style by this id when it saves")
 
     def test_page_without_data_block(self):
         with self.assertRaises(dtm.MapError):
@@ -265,6 +325,35 @@ class CliTest(unittest.TestCase):
             self.assertEqual(json.loads(r.stdout)["format"], "doc-to-map")
             r = self.run_script("read.py", page, "--ids")
             self.assertIn("    a1  Item A1", r.stdout)
+
+    def test_changes_and_carry_over_through_the_scripts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = os.path.join(tmp, "notes.map.html")
+            data = parse()
+            nodes = {n["id"]: n for n in data["nodes"]}
+            nodes["a1"].update(label="Item A1 renamed", edited=["label"], orig={"label": "Item A1"})
+            data["nodes"].append({"id": "u1", "parent": "b1", "label": "Mine", "notes": "note", "origin": "user"})
+            data["view"] = {"positions": {"a1": [12, -4]}}
+            data["removed"] = [{"id": "c9", "label": "Gone"}]
+            dtm.write_text(page, dtm.render_page(data))
+
+            r = self.run_script("read.py", page, "--changes")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(r.stdout.startswith('Changes in the doc-to-map map "Test map"\nFile: notes.map.html\n'))
+            self.assertIn('- #a1 "Item A1 renamed": label (was "Item A1")', r.stdout)
+            self.assertIn('- #u1 "Mine" under #b1 "Item B1"\n  notes: "note"', r.stdout)
+
+            outline = os.path.join(tmp, "notes.outline.txt")
+            self.assertEqual(self.run_script("read.py", page, "-o", outline).returncode, 0)
+            with open(outline, encoding="utf-8") as f:
+                self.assertIn("~ note", f.read())
+            r = self.run_script("build.py", outline, "--force")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Kept the layout", r.stdout)
+            rebuilt = dtm.extract_data(dtm.read_text(page))
+            self.assertEqual(rebuilt["view"], {"positions": {"a1": [12, -4]}})
+            self.assertEqual(rebuilt["removed"], [{"id": "c9", "label": "Gone"}])
+            self.assertEqual({n["id"]: n for n in rebuilt["nodes"]}["a1"]["orig"], {"label": "Item A1"})
 
     def test_build_reports_problems(self):
         with tempfile.TemporaryDirectory() as tmp:

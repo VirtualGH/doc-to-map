@@ -1,0 +1,23 @@
+Changes in the doc-to-map map "Study \"notes\""
+File: notes.map.html
+Map id: fixture01
+
+Added by the user:
+- #u1 "Ask the teacher" under #light "Light reactions" · kind: task · status: todo · tags: exam, hard
+  text: "About C4 plants"
+  notes: "Before Friday"
+- #u2 "Città" under #u1 "Ask the teacher"
+
+Changed by the user:
+- #light "Light reactions": label (was "Light reaction"); status: done (was none); text: "Light becomes ATP.\nIn the thylakoids." (was "Light becomes energy.")
+- #rubisco "Rubisco": tags: enzyme (was none); kind: task
+
+Moved by the user:
+- #stroma "Stroma": now under #calvin "Calvin cycle" (was under #light "Light reactions")
+- #gone-parent "Moved from nowhere": now under #calvin "Calvin cycle" (was under #glossary)
+
+Removed by the user:
+- #glossary "Glossary"
+
+Notes by the user:
+- #stroma "Stroma": "Fluid around the thylakoids"

@@ -45,7 +45,7 @@ lang: en
 
 - **Header** (`key: value` lines, then `---`): `title` (required); `subtitle`; `source` (the file name; one line per file; none for a topic map); `lang` (the document's language code, default `en`); `focus` (the user's quoted text).
 - **Nodes:** `- Label {attributes} :: text`, indented 2 spaces per level. Exactly one top-level node, the root. Its children are the branches.
-- **Details**, one level deeper than their node: `+ list item`; `= Name: value` (a fact); `> more text` (a new paragraph); `-> #id type :: label` (a link to another node).
+- **Details**, one level deeper than their node: `+ list item`; `= Name: value` (a fact); `> more text` (a new paragraph); `~ note` (the user's own note, written in the page); `-> #id type :: label` (a link to another node).
 - **Attributes** (all optional, separated by spaces; quote values that contain spaces):
   - `#id`: only on nodes that a link points to.
   - `closed`: starts folded.
@@ -73,8 +73,18 @@ Run `python3 "<skill>/scripts/build.py" "<outline>"`. It writes `<name>.map.html
 - If the output already exists, it stops. Ask the user before running it again with `--force`.
 - It prints warnings, such as long labels or crowded nodes. Fix them when that's easy.
 
+## The user edits the map in the page
+The page lets the user add, rename, move and delete nodes, set kind, status and tags, and write notes. It marks their work:
+- `origin=user`: a node they added.
+- `edited=label,status,…`: fields they changed on a source or Claude node (`parent` means they moved it).
+- `~ note` lines: their notes.
+
+These are the user's work. Keep them exactly as they are unless the user asks otherwise.
+
+When the user pastes text that starts with `Changes in the doc-to-map map`, it came from the page's **Copy for Claude** button. For a saved map, `python3 "<skill>/scripts/read.py" "<map.html>" --changes` prints the same text. If the text says `Not saved yet`, ask the user to save the map first (Save in Chrome or Edge; Download in other browsers, then replace the old file) before you change the file.
+
 ## Change an existing map
-`python3 "<skill>/scripts/read.py" "<map.html>" -o "<name>.outline.txt"` writes the map's outline, with every node's id. Edit that file, keep the ids, then build it with `--force` once the user agrees. Use `--ids` for just the tree of ids and labels, or `--json` for the raw data.
+`python3 "<skill>/scripts/read.py" "<map.html>" -o "<name>.outline.txt"` writes the map's outline, with every node's id. Edit that file, keep the ids, then build it with `--force` once the user agrees. The build keeps what the outline doesn't hold (the user's layout and deleted nodes). Use `--ids` for just the tree of ids and labels, or `--json` for the raw data.
 `build.py "<map.html>" --force` rebuilds a map with the current page code and keeps its data.
 
 ## Output

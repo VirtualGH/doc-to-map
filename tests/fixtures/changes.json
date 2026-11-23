@@ -1,0 +1,40 @@
+{
+ "format": "doc-to-map",
+ "version": 1,
+ "meta": {
+  "id": "fixture01",
+  "title": "Study \"notes\"",
+  "lang": "en",
+  "sources": [{"id": "s1", "name": "notes.md", "type": "md"}],
+  "topic": false,
+  "built": "2026-11-23",
+  "credit": true,
+  "generator": "doc-to-map test"
+ },
+ "preset": {
+  "id": "generic",
+  "name": "Generic",
+  "kinds": {"topic": {"label": "Topic"}, "task": {"label": "Task", "badge": "TASK"}},
+  "statuses": {"todo": {"label": "To do", "tone": "todo"}, "done": {"label": "Done", "tone": "done"}}
+ },
+ "nodes": [
+  {"id": "root", "parent": null, "label": "Photosynthesis"},
+  {"id": "light", "parent": "root", "label": "Light reactions", "text": "Light becomes ATP.\nIn the thylakoids.", "status": "done",
+   "edited": ["label", "status", "text"], "orig": {"label": "Light reaction", "status": null, "text": "Light becomes energy."},
+   "side": "right", "color": 1},
+  {"id": "u1", "parent": "light", "label": "Ask the teacher", "text": "About C4 plants", "notes": "Before Friday",
+   "kind": "task", "status": "todo", "tags": ["exam", "hard"], "origin": "user"},
+  {"id": "u2", "parent": "u1", "label": "Città", "origin": "user"},
+  {"id": "calvin", "parent": "root", "label": "Calvin cycle", "side": "left", "color": 2},
+  {"id": "stroma", "parent": "calvin", "label": "Stroma", "notes": "Fluid around the thylakoids",
+   "edited": ["parent"], "orig": {"parent": "light"}},
+  {"id": "rubisco", "parent": "calvin", "label": "Rubisco", "kind": "task", "tags": ["enzyme"],
+   "edited": ["tags", "kind"], "orig": {"tags": null}},
+  {"id": "gone-parent", "parent": "calvin", "label": "Moved from nowhere", "edited": ["parent"], "orig": {"parent": "glossary"}}
+ ],
+ "links": [],
+ "inbox": [],
+ "study": {},
+ "view": {},
+ "removed": [{"id": "glossary", "label": "Glossary"}]
+}

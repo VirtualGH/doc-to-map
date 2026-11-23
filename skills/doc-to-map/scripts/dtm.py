@@ -23,7 +23,7 @@ LINK_TYPES = ("relates", "depends-on", "blocks", "contradicts", "example-of", "s
 ORIGINS = ("source", "user", "claude")
 TONES = ("done", "partial", "todo", "open", "parked", "closed", "risk", "blocked")
 HEADER_KEYS = ("title", "subtitle", "source", "lang", "focus", "preset", "built", "credit", "id")
-NODE_KEYS = ("id", "parent", "label", "text", "list", "facts", "kind", "status", "tags",
+NODE_KEYS = ("id", "parent", "label", "text", "list", "facts", "notes", "kind", "status", "tags",
              "origin", "edited", "src", "side", "color", "closed")
 ANCHORS = {"p": "page", "page": "page", "line": "line", "h": "heading", "heading": "heading",
            "cell": "cell", "region": "region"}
@@ -31,6 +31,7 @@ ANCHOR_ORDER = (("page", "p"), ("line", "line"), ("heading", "h"), ("cell", "cel
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 LANG_RE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*\Z")
 TEXT_SEP = re.compile(r"\s::(?:\s|\Z)")
+BAD_LABEL = re.compile(r"(?:^|\s)::(?:\s|$)")
 DATA_BLOCK = re.compile(r'(<script type="application/json" id="dtm-data">)(.*?)(</script>)', re.S)
 LONG_LABEL_WORDS = 8
 CROWDED = 12
@@ -191,8 +192,11 @@ def _parse_body(lines, start, problems):
         elif s == ">" or s.startswith("> "):
             more = s[2:].strip()
             target["text"] = target["text"] + "\n" + more if target.get("text") else more
+        elif s == "~" or s.startswith("~ "):
+            more = s[2:].strip()
+            target["notes"] = target["notes"] + "\n" + more if "notes" in target else more
         else:
-            problems.append(f"line {lineno}: unknown line. Nodes start with '- '; details with '+ ', '= ', '> ' or '-> '.")
+            problems.append(f"line {lineno}: unknown line. Nodes start with '- '; details with '+ ', '= ', '> ', '~ ' or '-> '.")
     if not roots:
         problems.append("The outline has no nodes. Add the root as '- Label :: text' after the '---' line.")
     return nodes, links
@@ -438,12 +442,15 @@ def validate_data(data):
             problems.append(f"{at}: the id is used twice.")
         ids.add(nid)
         label = n.get("label")
-        if not isinstance(label, str) or not label.strip() or "\n" in label or " :: " in label:
+        if not isinstance(label, str) or not label.strip() or "\n" in label or BAD_LABEL.search(label):
             problems.append(f"{at}: the label must be one line of text, without ' :: '.")
         if n.get("parent") is None:
             roots.append(n)
-        if "text" in n and not isinstance(n["text"], str):
-            problems.append(f"{at}: text must be a string.")
+        for key in ("text", "notes"):
+            if key in n and not isinstance(n[key], str):
+                problems.append(f"{at}: {key} must be a string.")
+        if "orig" in n and not isinstance(n["orig"], dict):
+            problems.append(f"{at}: orig must be an object.")
         for key in ("list", "tags", "edited"):
             if key in n and not (isinstance(n[key], list) and all(isinstance(x, str) for x in n[key])):
                 problems.append(f"{at}: {key} must be a list of strings.")
@@ -482,9 +489,141 @@ def validate_data(data):
             problems.append(f"links[{i}]: 'from' and 'to' must be node ids.")
         elif ln.get("type", "relates") not in LINK_TYPES:
             problems.append(f"links[{i}]: unknown type '{ln.get('type')}'.")
+    removed = data.get("removed", [])
+    if not (isinstance(removed, list) and all(isinstance(r, dict) and isinstance(r.get("id"), str) for r in removed)):
+        problems.append("removed must be a list of {id, label} objects.")
+    view = data.get("view", {})
+    if not isinstance(view, dict):
+        problems.append("view must be an object.")
+    elif "positions" in view and not (isinstance(view["positions"], dict) and all(
+            isinstance(p, list) and len(p) == 2 and all(_is_number(c) for c in p) for p in view["positions"].values())):
+        problems.append("view.positions must map node ids to [x, y].")
     if problems:
         raise MapError(problems)
     return data
+
+
+def _is_number(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def carry_over(old, new):
+    """When a map is rebuilt from its outline over the same map (same meta.id), keeps what the
+    outline doesn't hold: the page's view and positions, the inbox, study data, the removed list,
+    and the old values (orig) of fields that are still marked edited. Returns True if it did."""
+    if not isinstance(old, dict) or (old.get("meta") or {}).get("id") != new["meta"].get("id"):
+        return False
+    ids = {n["id"] for n in new["nodes"]}
+    view = dict(old["view"]) if isinstance(old.get("view"), dict) else {}
+    if isinstance(view.get("positions"), dict):
+        view["positions"] = {k: v for k, v in view["positions"].items() if k in ids}
+        if not view["positions"]:
+            del view["positions"]
+    if isinstance(view.get("collapsed"), list):
+        view["collapsed"] = [k for k in view["collapsed"] if k in ids]
+    new["view"] = view
+    new["inbox"] = [x for x in old.get("inbox") or [] if isinstance(x, dict) and x.get("node") in ids]
+    study = old["study"] if isinstance(old.get("study"), dict) else {}
+    new["study"] = {k: v for k, v in study.items() if k in ids}
+    removed = [r for r in old.get("removed") or [] if isinstance(r, dict) and r.get("id") not in ids]
+    if removed:
+        new["removed"] = removed
+    old_nodes = {n.get("id"): n for n in old.get("nodes") or [] if isinstance(n, dict)}
+    for n in new["nodes"]:
+        orig = (old_nodes.get(n["id"]) or {}).get("orig")
+        if isinstance(orig, dict) and n.get("edited"):
+            kept = {k: v for k, v in orig.items() if k in n["edited"]}
+            if kept:
+                n["orig"] = kept
+    return True
+
+
+def changes_text(data, file=None, unsaved=False):
+    """What the user changed in the page, as short text for Claude. The page's Copy for Claude
+    button (changesText in edit.js) gives the same text; tests/fixtures/changes.* checks both."""
+    def q(s):
+        return json.dumps("" if s is None else str(s), ensure_ascii=False)
+
+    def plain(v):
+        if v is None or v == "":
+            return "none"
+        if isinstance(v, list):
+            return ", ".join(str(x) for x in v) if v else "none"
+        return str(v)
+
+    by_id = {n["id"]: n for n in data["nodes"]}
+    kids = _children(data["nodes"])
+
+    def ref(n):
+        return f"#{n['id']} {q(n['label'])}"
+
+    def ref_id(nid):
+        return ref(by_id[nid]) if nid in by_id else f"#{nid}"
+
+    order = []
+
+    def walk(n):
+        order.append(n)
+        for c in kids.get(n["id"], []):
+            walk(c)
+
+    walk(kids[None][0])
+    added, changed, moved, notes = [], [], [], []
+    for n in order:
+        if n.get("origin") == "user":
+            line = f"- {ref(n)} under {ref_id(n.get('parent'))}"
+            if n.get("kind"):
+                line += f" · kind: {n['kind']}"
+            if n.get("status"):
+                line += f" · status: {n['status']}"
+            if n.get("tags"):
+                line += f" · tags: {', '.join(n['tags'])}"
+            added.append(line)
+            if n.get("text"):
+                added.append(f"  text: {q(n['text'])}")
+            if n.get("notes"):
+                added.append(f"  notes: {q(n['notes'])}")
+            continue
+        orig = n.get("orig") or {}
+        edited = n.get("edited") or []
+        parts = []
+        for f in edited:
+            if f == "parent":
+                continue
+            was = f in orig
+            if f == "label":
+                parts.append("label" + (f" (was {q(orig['label'])})" if was else ""))
+            elif f == "text":
+                parts.append(f"text: {q(n.get('text'))}" + (f" (was {q(orig['text'])})" if was else ""))
+            else:
+                parts.append(f"{f}: {plain(n.get(f))}" + (f" (was {plain(orig[f])})" if was else ""))
+        if parts:
+            changed.append(f"- {ref(n)}: {'; '.join(parts)}")
+        if "parent" in edited:
+            line = f"- {ref(n)}: now under {ref_id(n.get('parent'))}"
+            if orig.get("parent") is not None:
+                line += f" (was under {ref_id(orig['parent'])})"
+            moved.append(line)
+        if n.get("notes"):
+            notes.append(f"- {ref(n)}: {q(n['notes'])}")
+    removed = [f"- #{r.get('id')} {q(r.get('label'))}" for r in data.get("removed") or []]
+
+    meta = data["meta"]
+    out = [f"Changes in the doc-to-map map {q(meta.get('title'))}"]
+    if file:
+        out.append(f"File: {file}")
+    out.append(f"Map id: {meta.get('id', '')}")
+    if unsaved:
+        out.append("Not saved yet: these changes are only in the browser, not in the file.")
+    sections = (("Added by the user", added), ("Changed by the user", changed), ("Moved by the user", moved),
+                ("Removed by the user", removed), ("Notes by the user", notes))
+    if any(lines for _, lines in sections):
+        for title, lines in sections:
+            if lines:
+                out += ["", f"{title}:"] + lines
+    else:
+        out += ["", "No changes: the map is as Claude built it."]
+    return "\n".join(out) + "\n"
 
 
 def warnings(data):
@@ -580,6 +719,8 @@ def to_outline(data, ids=True):
         out.extend(f"{inner}> {t}".rstrip() for t in text_lines[1:])
         out.extend(f"{inner}+ {_one_line(item)}" for item in n.get("list", []))
         out.extend(f"{inner}= {_one_line(k)}: {_one_line(v)}" for k, v in n.get("facts", []))
+        if n.get("notes"):
+            out.extend(f"{inner}~ {t}".rstrip() for t in n["notes"].split("\n"))
         for ln in links_from.get(n["id"], []):
             link = f"{inner}-> #{ln['to']}"
             if ln.get("type", "relates") != "relates" or ln.get("label"):
@@ -666,7 +807,7 @@ def json_block(data):
 
 def render_page(data):
     """Map data -> the whole HTML page. The page code comes from page/ and is never written by Claude."""
-    script = _read_page("core.js") + "\n" + _read_page("app.js")
+    script = "\n".join(_read_page(name) for name in ("core.js", "edit.js", "app.js"))
     style = _read_page("style.css")
     if "</script" in script.lower() or "</style" in style.lower():
         raise MapError(["The page code contains a closing </script> or </style> tag."])

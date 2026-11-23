@@ -2,7 +2,7 @@
 
 A [Claude Code](https://claude.com/claude-code) skill that turns any document into a mind map you can explore, saved as a single offline HTML file.
 
-> **Work in progress.** v0.1 isn't released yet. What works today: maps of any depth from md, txt, csv, pdf, docx, xlsx, pptx and images, plus links between nodes, search, folding, drag and zoom, and a Mermaid export. Next up: editing in the page, refreshing a map from its source without losing your edits, themes and readability work.
+> **Work in progress.** v0.1 isn't released yet. What works today: maps of any depth from md, txt, csv, pdf, docx, xlsx, pptx and images; links between nodes, search, folding, drag and zoom; editing in the page with undo and saving; and a Mermaid export. Next up: refreshing a map from its source without losing your edits, then themes and readability work.
 
 ![A map of study notes on photosynthesis](examples/photosynthesis.png)
 
@@ -11,6 +11,9 @@ A [Claude Code](https://claude.com/claude-code) skill that turns any document in
 - **Any document:** notes, PDFs, Word, Excel, PowerPoint, images and transcripts. If you give no file, Claude maps a topic from its own knowledge and the page says so.
 - **Nothing invented:** every node comes from the source, with its page, heading, line or cell. Anything Claude adds itself, such as a gap or a question, has a dashed border and a label saying it's Claude's.
 - **Built to read:** branches fold, search highlights the matches, links between nodes show on selection, a side panel shows the detail, and the map works on phones.
+- **Yours to edit:** add, rename, move and delete nodes, set a status or tags, and write your own notes, with undo. Press `?` in the map for the keys.
+- **Saves itself:** in Chrome and Edge, Save writes straight back to the file. Other browsers download the updated page. Unsaved changes are kept in the browser, so closing the tab doesn't lose them.
+- **Back to Claude:** **Copy for Claude** copies a short list of what you changed, to paste into Claude Code. Claude keeps your nodes, changes and notes when it updates the map.
 - **Mermaid too:** `mermaid` writes a read-only Mermaid mind map note, which Obsidian displays.
 
 ## Install
@@ -45,7 +48,9 @@ source: lecture3.pdf
 ```
 python -m unittest discover -s tests
 node --test "tests/*.test.js"
+node tests/browser_smoke.mjs
 ```
+The last one edits a map in headless Chrome, Edge or Brave (set `CHROME` to pick one) and checks the saved page. It needs Node 22 or later.
 
 ## Licence
 [MIT](LICENSE) © 2026 Andrea Fantini. The maps you make are yours. Each map carries the MIT notice for the page code inside it.

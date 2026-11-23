@@ -1,0 +1,368 @@
+// Browser smoke test for the map page: builds the example map, opens it in headless Chrome
+// (or Edge/Brave) through the DevTools protocol, edits it with real keys and mouse moves,
+// and checks the data, the saved page, the draft and the save checks.
+// No dependencies: Node 22+ (built-in WebSocket and fetch) and a Chromium browser.
+//
+//   node tests/browser_smoke.mjs [--shots <folder>]
+//
+// CHROME=<path> picks the browser; PYTHON=<command> picks Python (default python3, or python on Windows).
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPTS = path.join(ROOT, 'skills', 'doc-to-map', 'scripts');
+const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const shotsAt = process.argv.indexOf('--shots');
+const SHOTS = shotsAt > 0 ? path.resolve(process.argv[shotsAt + 1]) : null;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function findChrome() {
+  const env = process.env.CHROME;
+  const list = env ? [env] : process.platform === 'win32' ? [
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe'
+  ] : process.platform === 'darwin' ? [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
+  ] : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+  return list.find((p) => fs.existsSync(p));
+}
+
+function python(...args) {
+  const r = spawnSync(PY, args, { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(PY + ' ' + args.join(' ') + ' failed:\n' + r.stderr);
+  return r.stdout;
+}
+
+class Cdp {
+  constructor(ws) {
+    this.ws = ws;
+    this.id = 0;
+    this.pending = new Map();
+    this.errors = [];
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(m.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const p = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(msg.error.message)); else p.resolve(msg.result);
+      } else if (msg.method === 'Page.javascriptDialogOpening') {
+        // The "leave the page?" warning while there are unsaved changes.
+        this.dialogs = (this.dialogs || 0) + 1;
+        this.send('Page.handleJavaScriptDialog', { accept: true });
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        this.errors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text);
+      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+        this.errors.push(msg.params.args.map((a) => a.value ?? a.description).join(' '));
+      }
+    };
+  }
+  send(method, params = {}) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+  }
+  async eval(expression) {
+    const r = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  }
+}
+
+const KEYS = {
+  Tab: 9, Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, F2: 113
+};
+const MOD = { alt: 1, ctrl: 2, shift: 8 };
+
+async function press(cdp, key, mods = []) {
+  const modifiers = mods.reduce((a, m) => a | MOD[m], 0);
+  const vk = KEYS[key] || key.toUpperCase().charCodeAt(0);
+  const code = KEYS[key] ? (key === ' ' ? 'Space' : key) : 'Key' + key.toUpperCase();
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: vk, modifiers });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, modifiers });
+  await wait(60);
+}
+
+async function type(cdp, text) {
+  await cdp.send('Input.insertText', { text });
+  await wait(40);
+}
+
+// The centre of a node's button, by its label.
+async function spot(cdp, label) {
+  const r = await cdp.eval(`(() => {
+    const w = [...document.querySelectorAll('.node')].find((x) => x.node && x.node.raw.label === ${JSON.stringify(label)} && !x.hidden);
+    if (!w) return null;
+    const b = w.querySelector('.sel').getBoundingClientRect();
+    return [b.left + b.width / 2, b.top + b.height / 2];
+  })()`);
+  if (!r) throw new Error('no visible node labelled ' + label);
+  return r;
+}
+
+async function mouse(cdp, type, [x, y], extra = {}) {
+  await cdp.send('Input.dispatchMouseEvent', Object.assign({ type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }, extra));
+}
+
+async function click(cdp, label) {
+  const p = await spot(cdp, label);
+  await mouse(cdp, 'mousePressed', p);
+  await mouse(cdp, 'mouseReleased', p);
+  await wait(300);
+}
+
+async function drag(cdp, fromLabel, toLabel) {
+  const a = await spot(cdp, fromLabel), b = await spot(cdp, toLabel);
+  await mouse(cdp, 'mousePressed', a);
+  for (let i = 1; i <= 12; i++) {
+    await mouse(cdp, 'mouseMoved', [a[0] + (b[0] - a[0]) * i / 12, a[1] + (b[1] - a[1]) * i / 12]);
+    await wait(15);
+  }
+  await mouse(cdp, 'mouseReleased', b);
+  await wait(400);
+}
+
+async function open(cdp, file) {
+  try { await cdp.eval('window.__leaving = true'); } catch (e) { /* no page yet */ }
+  await cdp.send('Page.navigate', { url: pathToFileURL(file).href });
+  for (let i = 0; i < 100; i++) {
+    await wait(100);
+    try { if (await cdp.eval('!window.__leaving && document.readyState === "complete" && !!window.docToMap')) break; } catch (e) { /* still loading */ }
+  }
+  await wait(300);
+}
+
+async function shot(cdp, name) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const r = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(r.data, 'base64'));
+}
+
+const results = [];
+function check(name, ok, detail) {
+  results.push(ok);
+  console.log((ok ? '✔ ' : '✘ ') + name + (ok || detail === undefined ? '' : '\n    ' + detail));
+}
+
+async function main() {
+  const chrome = findChrome();
+  if (!chrome) { console.log('skipped: no Chrome, Edge or Brave found (set CHROME)'); return 0; }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dtm-smoke-'));
+  const page = path.join(tmp, 'photo.map.html');
+  python(path.join(SCRIPTS, 'build.py'), path.join(ROOT, 'examples', 'photosynthesis.outline.txt'), '-o', page, '--keep-outline');
+
+  const profile = path.join(tmp, 'profile');
+  const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile,
+    '--no-first-run', '--no-default-browser-check', '--window-size=1400,900', 'about:blank'], { stdio: 'ignore' });
+  let port = null;
+  for (let i = 0; i < 100 && !port; i++) {
+    await wait(100);
+    try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch (e) { /* not yet */ }
+  }
+  if (!port) throw new Error('the browser did not start');
+  const targets = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
+  const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  const cdp = new Cdp(ws);
+  await cdp.send('Runtime.enable');
+  await cdp.send('Page.enable');
+
+  try {
+    await open(cdp, page);
+    const data = () => cdp.eval('docToMap.data()');
+    const find = async (label) => (await data()).nodes.find((n) => n.label === label);
+    const start = await data();
+    console.log('  ' + (await cdp.eval('navigator.userAgent.match(/(Chrome|Edg)\\/[\\d.]+/g).join(" ")')) +
+      ', save picker: ' + (await cdp.eval('typeof window.showSaveFilePicker')) +
+      (await cdp.eval('!!(navigator.brave)') ? ' (Brave)' : ''));
+    check('the map opens clean', !(await cdp.eval('docToMap.dirty()')) && !(await cdp.eval('document.title')).startsWith('•'));
+
+    // Tab adds a child and names it; one undo takes both back.
+    await click(cdp, 'Light reactions');
+    check('a click selects and shows the panel', (await cdp.eval('document.querySelector("#panel h2").textContent')) === 'Light reactions');
+    await press(cdp, 'Tab');
+    check('Tab opens the name box', await cdp.eval('document.activeElement.classList.contains("rename")'));
+    await type(cdp, 'Ask about C4');
+    await press(cdp, 'Enter');
+    await wait(300);
+    let ask = await find('Ask about C4');
+    check('the new node is the user’s, under its parent', ask && ask.origin === 'user' && ask.parent === 'light', JSON.stringify(ask));
+    check('the page is marked unsaved', (await cdp.eval('document.title')).startsWith('• ') && (await cdp.eval('document.getElementById("saveState").textContent')) === 'Unsaved changes');
+    await press(cdp, 'z', ['ctrl']);
+    await wait(300);
+    check('one Ctrl+Z removes the added and named node', !(await find('Ask about C4')) && (await data()).nodes.length === start.nodes.length);
+    await press(cdp, 'y', ['ctrl']);
+    await wait(300);
+    check('Ctrl+Y brings it back', !!(await find('Ask about C4')));
+
+    // Enter adds a sibling; Esc while naming takes it back.
+    await click(cdp, 'Ask about C4');
+    const count = (await data()).nodes.length;
+    await press(cdp, 'Enter');
+    await press(cdp, 'Escape');
+    await wait(300);
+    check('Esc on a new node removes it', (await data()).nodes.length === count && await cdp.eval('document.activeElement.classList.contains("sel")'));
+
+    // F2 renames a source node: it's marked edited with the old label.
+    await click(cdp, 'Light reactions');
+    await press(cdp, 'F2');
+    await type(cdp, 'Light stage');
+    await press(cdp, 'Enter');
+    await wait(300);
+    const light = (await data()).nodes.find((n) => n.id === 'light');
+    check('F2 renames and records the old label', light.label === 'Light stage' && light.edited.includes('label') && light.orig.label === 'Light reactions', JSON.stringify(light));
+
+    // Delete, then Undo from the message.
+    await click(cdp, 'Ask about C4');
+    await press(cdp, 'Delete');
+    await wait(300);
+    const toastText = await cdp.eval('document.getElementById("toast").textContent');
+    check('Delete removes the node and offers Undo', !(await find('Ask about C4')) && toastText === 'Deleted “Ask about C4”.Undo', toastText);
+    await cdp.eval('[...document.querySelectorAll("#toast button")].find((b) => b.textContent === "Undo").click()');
+    await wait(300);
+    check('Undo in the message brings it back', !!(await find('Ask about C4')));
+
+    // Drag a source node onto another: it moves there and is marked moved.
+    await drag(cdp, 'Stroma', 'Calvin cycle');
+    const stroma = await find('Stroma');
+    check('dropping a node on another moves it there', stroma.parent === 'calvin' && stroma.edited.includes('parent') && stroma.orig.parent === 'chloroplasts', JSON.stringify(stroma));
+    // Drag outward onto the empty board: it stays where it was dropped (an offset), no move.
+    const before = await spot(cdp, 'Water');
+    const out = (await cdp.eval('[...document.querySelectorAll(".node")].find((x) => x.node.raw.label === "Water").node.dir')) === 'left' ? -1 : 1;
+    await mouse(cdp, 'mousePressed', before);
+    for (let i = 1; i <= 6; i++) { await mouse(cdp, 'mouseMoved', [before[0] + out * i * 20, before[1] + i * 2]); await wait(15); }
+    await mouse(cdp, 'mouseReleased', [before[0] + out * 120, before[1] + 12]);
+    await wait(400);
+    const pos = (await data()).view.positions || {};
+    check('dropping on the board keeps an offset in view.positions', Array.isArray(pos.water) && pos.water[0] * out > 60 && (await find('Water')).parent === 'what-changes-the-rate', JSON.stringify(pos));
+
+    // Alt+Up reorders among siblings.
+    await click(cdp, 'Reduction');
+    await press(cdp, 'ArrowUp', ['alt']);
+    await wait(300);
+    const calvinKids = (await data()).nodes.filter((n) => n.parent === 'calvin').map((n) => n.label);
+    check('Alt+Up moves a node up among its siblings', calvinKids[0] === 'Reduction', calvinKids.join(', '));
+
+    // The panel form: notes, status and tags.
+    await click(cdp, 'Chloroplasts');
+    await cdp.eval('document.querySelector("[data-field=edit]").click()');
+    await wait(100);
+    check('Edit shows the form with the label focused', await cdp.eval('document.activeElement.dataset.field === "label"'));
+    await cdp.eval('document.querySelector("[data-field=notes]").focus()');
+    await type(cdp, 'Look at the diagram on page 2');
+    await press(cdp, 'Tab');
+    await cdp.eval('(() => { const s = document.querySelector("[data-field=status]"); s.value = "done"; s.dispatchEvent(new Event("change")); })()');
+    await cdp.eval('document.querySelector("[data-field=tags]").focus()');
+    await type(cdp, 'exam, Exam, cells');
+    await press(cdp, 'Tab');
+    await wait(300);
+    const chloro = await find('Chloroplasts');
+    check('the form saves notes, status and tags', chloro.notes === 'Look at the diagram on page 2' && chloro.status === 'done' &&
+      JSON.stringify(chloro.tags) === '["exam","cells"]' && JSON.stringify(chloro.edited) === '["status","tags"]', JSON.stringify(chloro));
+    check('the form shows the cleaned value', (await cdp.eval('document.querySelector("[data-field=tags]").value')) === 'exam, cells');
+    await shot(cdp, 'edit-form');
+    await cdp.eval('document.querySelector("[data-field=done]").click()');
+    await wait(100);
+    check('Done goes back to reading, with the notes shown', await cdp.eval('!!document.querySelector("#panel .notes") && /You changed the status and tags/.test(document.getElementById("panel").textContent)'));
+
+    await click(cdp, 'Chloroplasts');
+    await press(cdp, '?');
+    check('? shows the keys in the panel', (await cdp.eval('document.querySelector("#panel h2").textContent')) === 'Keys and mouse');
+    await shot(cdp, 'help');
+    await press(cdp, '?');
+    check('? again goes back to the item', (await cdp.eval('document.querySelector("#panel h2").textContent')) === 'Chloroplasts');
+
+    // Copy for Claude and the saved page.
+    const changes = await cdp.eval('docToMap.changes()');
+    check('the changes text lists every kind of change', ['Added by the user:', '"Ask about C4" under #light', 'label (was "Light reactions")',
+      'now under #calvin "Calvin cycle" (was under #chloroplasts', 'Notes by the user:', 'Not saved yet'].every((s) => changes.includes(s)), changes);
+    const saved = path.join(tmp, 'saved.map.html');
+    fs.writeFileSync(saved, await cdp.eval('docToMap.pageText()'), 'utf8');
+    const fromPy = python(path.join(SCRIPTS, 'read.py'), saved, '--changes');
+    const fromPage = changes.replace('File: photo.map.html', 'File: saved.map.html').replace(/Not saved yet[^\n]*\n/, '');
+    check('read.py --changes reads the saved page the same way', fromPy.replace(/\r\n/g, '\n') === fromPage, fromPy + '\n---\n' + fromPage);
+    const edited = await data();
+    python(path.join(SCRIPTS, 'build.py'), saved, '-o', path.join(tmp, 'rebuilt.map.html'));
+    check('build.py rebuilds the saved page', fs.existsSync(path.join(tmp, 'rebuilt.map.html')));
+
+    // The saved page opens with the edits, clean, and saves itself to the same text.
+    await open(cdp, saved);
+    check('leaving with unsaved changes asks first', cdp.dialogs === 1);
+    check('the saved page opens with the edits and clean', JSON.stringify(await data()) === JSON.stringify(edited) && !(await cdp.eval('docToMap.dirty()')));
+    check('saving an unchanged page gives the same file', (await cdp.eval('docToMap.pageText()')) === fs.readFileSync(saved, 'utf8'));
+    await shot(cdp, 'saved-page');
+
+    // The draft: reopening the original file restores the unsaved changes; Discard drops them.
+    await open(cdp, page);
+    const restoredMsg = await cdp.eval('document.getElementById("toast").textContent');
+    check('reopening restores the draft', JSON.stringify(await data()) === JSON.stringify(edited) && /Restored your unsaved changes/.test(restoredMsg), restoredMsg);
+    await cdp.eval('[...document.querySelectorAll("#toast button")].find((b) => b.textContent === "Discard").click()');
+    await wait(300);
+    check('Discard goes back to the file', JSON.stringify(await data()) === JSON.stringify(start) && !(await cdp.eval('docToMap.dirty()')));
+    await open(cdp, page);
+    check('a discarded draft stays gone', !(await cdp.eval('document.getElementById("toast").textContent')));
+
+    // Save through a fake File System Access handle: the page checks the file before writing.
+    await cdp.eval(`(() => {
+      window.fakeFile = { text: ${JSON.stringify(fs.readFileSync(page, 'utf8'))} };
+      const h = { name: 'photo.map.html', queryPermission: async () => 'granted', requestPermission: async () => 'granted',
+        getFile: async () => ({ text: async () => window.fakeFile.text }),
+        createWritable: async () => { let buf = ''; return { write: async (t) => { buf += t; }, close: async () => { window.fakeFile.text = buf; } }; } };
+      window.showSaveFilePicker = async () => h;
+    })()`);
+    await click(cdp, 'Calvin cycle');
+    await press(cdp, 'Tab');
+    await type(cdp, 'Saved node');
+    await press(cdp, 'Enter');
+    await press(cdp, 's', ['ctrl']);
+    await wait(400);
+    const written = await cdp.eval('window.fakeFile.text');
+    check('Ctrl+S writes the page with the new data', written.includes('"Saved node"') && !(await cdp.eval('docToMap.dirty()')) &&
+      /Saved to photo.map.html/.test(await cdp.eval('document.getElementById("toast").textContent')));
+    await cdp.eval('window.fakeFile.text = window.fakeFile.text.replace("Saved node", "Changed elsewhere")');
+    await press(cdp, 'Tab');
+    await type(cdp, 'Second');
+    await press(cdp, 'Enter');
+    await press(cdp, 's', ['ctrl']);
+    await wait(300);
+    check('a file changed on disk is not overwritten', (await cdp.eval('window.fakeFile.text')).includes('Changed elsewhere') &&
+      /changed since you opened it/.test(await cdp.eval('document.getElementById("toast").textContent')));
+    await cdp.eval('[...document.querySelectorAll("#toast button")].find((b) => b.textContent === "Save anyway").click()');
+    await wait(300);
+    check('Save anyway overwrites it', (await cdp.eval('window.fakeFile.text')).includes('"Second"'));
+    await cdp.eval('window.fakeFile.text = window.fakeFile.text.replace(/"id": "[0-9a-f]{16}"/, \'"id": "another-map"\')');
+    await press(cdp, 'Tab');
+    await type(cdp, 'Third');
+    await press(cdp, 'Enter');
+    await press(cdp, 's', ['ctrl']);
+    await wait(300);
+    check('a different map is never overwritten', !(await cdp.eval('window.fakeFile.text')).includes('"Third"') &&
+      /different map/.test(await cdp.eval('document.getElementById("toast").textContent')));
+
+    // Phone width.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await open(cdp, page);
+    const overflow = await cdp.eval('document.documentElement.scrollWidth - window.innerWidth');
+    check('no sideways scroll at 390px', overflow <= 0, 'overflow ' + overflow + 'px');
+    await shot(cdp, 'phone');
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+
+    check('no errors in the console', cdp.errors.length === 0, cdp.errors.join('\n'));
+  } finally {
+    ws.close();
+    proc.kill();
+    await wait(300);
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* the browser may still hold the profile */ }
+  }
+  const failed = results.filter((ok) => !ok).length;
+  console.log(failed ? failed + ' of ' + results.length + ' checks failed' : 'all ' + results.length + ' checks passed');
+  return failed ? 1 : 0;
+}
+
+main().then((code) => process.exit(code), (e) => { console.error(e); process.exit(1); });
