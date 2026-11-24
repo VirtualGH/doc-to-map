@@ -354,6 +354,32 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(new["inbox"], [{"node": "ps", "ask": "how"}])
         self.assertEqual(new["study"], {"ps": {"seen": 2}})
 
+    def test_all_around_offsets_and_angles_follow_the_nodes(self):
+        data = build()
+        data["view"] = {"layout": "around", "around": {
+            "positions": {"ps": [5, 5], "stroma": [1, 2]}, "angles": {"light": 30, "terms": 200, "calvin": 120}}}
+        self.assertStable(data)
+        # The source moves Terms under Calvin and Photosystem under Terms.
+        text = replace(base_text(data), "  - Terms {#terms left c3}\n", "    - Terms {#terms}\n")
+        text = replace(text, "    - ATP {#atp}\n    - NADPH {#nadph}\n", "      - ATP {#atp}\n      - NADPH {#nadph}\n")
+        text = replace(text, "    - Photosystem {#ps} :: Absorbs light.\n", "")
+        text += "      - Photosystem {#ps} :: Absorbs light.\n"
+        new, _ = refresh(data, text)
+        self.assertEqual(node(new, "terms")["parent"], "calvin")
+        self.assertEqual(new["view"], {"layout": "around", "around": {
+            "positions": {"stroma": [1, 2]}, "angles": {"light": 30, "calvin": 120}}})
+        self.assertStable(new)
+
+    def test_a_layout_line_switches_the_layout(self):
+        data = build()
+        data["view"] = {"layout": "around", "around": {"angles": {"light": 30}}}
+        self.assertNotIn("layout:", base_text(data), "the base leaves the layout to the user")
+        new, _ = refresh(data, replace(base_text(data), "\n---\n", "\nlayout: sides\n---\n"))
+        self.assertEqual(new["view"], {"layout": "sides", "around": {"angles": {"light": 30}}})
+        new, _ = refresh(new, replace(base_text(new), "\n---\n", "\nlayout: around\n---\n"))
+        self.assertEqual(new["view"]["layout"], "around")
+        self.assertStable(new)
+
     def test_branches_keep_their_side_and_colour(self):
         data = build()
         node(data, "light")["side"], node(data, "light")["color"] = "left", 7

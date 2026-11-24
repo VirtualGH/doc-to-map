@@ -20,10 +20,11 @@ PRESET_DIR = os.path.join(SKILL_DIR, "presets")
 
 FORMAT = "doc-to-map"
 SCHEMA = 1
+LAYOUTS = ("sides", "around")  # view.layout; LAYOUTS in edit.js
 LINK_TYPES = ("relates", "depends-on", "blocks", "contradicts", "example-of", "supports")
 ORIGINS = ("source", "user", "claude")
 TONES = ("done", "partial", "todo", "open", "parked", "closed", "risk", "blocked")
-HEADER_KEYS = ("title", "subtitle", "source", "lang", "focus", "preset", "built", "credit", "id")
+HEADER_KEYS = ("title", "subtitle", "source", "lang", "focus", "layout", "preset", "built", "credit", "id")
 NODE_KEYS = ("id", "parent", "label", "text", "list", "facts", "notes", "kind", "status", "tags",
              "origin", "edited", "src", "side", "color", "closed", "stale")
 CONTENT = ("label", "text", "kind", "status", "tags", "list", "facts")  # what a refresh reports as updated
@@ -91,6 +92,9 @@ def parse_outline(text, today=None, reserved=()):
     if not LANG_RE.match(lang):
         problems.append(f"lang '{lang}' isn't a language code such as en, it or pt-BR.")
     built = header.get("built") or (today or datetime.date.today()).isoformat()
+    layout = header.get("layout", "").lower()
+    if layout and layout not in LAYOUTS:
+        problems.append(f"layout '{header['layout']}' isn't one of: {', '.join(LAYOUTS)}.")
     meta = {
         "id": header.get("id") or uuid.uuid4().hex[:16],
         "title": title,
@@ -123,7 +127,8 @@ def parse_outline(text, today=None, reserved=()):
             o["origin"] = "claude"
         out_nodes.append(o)
     data = {"format": FORMAT, "version": SCHEMA, "meta": meta, "preset": preset,
-            "nodes": out_nodes, "links": out_links, "inbox": [], "study": {}, "view": {}}
+            "nodes": out_nodes, "links": out_links, "inbox": [], "study": {},
+            "view": {"layout": layout} if layout else {}}
     fill_defaults(data)
     return data
 
@@ -511,9 +516,20 @@ def validate_data(data):
     view = data.get("view", {})
     if not isinstance(view, dict):
         problems.append("view must be an object.")
-    elif "positions" in view and not (isinstance(view["positions"], dict) and all(
-            isinstance(p, list) and len(p) == 2 and all(_is_number(c) for c in p) for p in view["positions"].values())):
-        problems.append("view.positions must map node ids to [x, y].")
+    else:
+        if "positions" in view and not _offsets_ok(view["positions"]):
+            problems.append("view.positions must map node ids to [x, y].")
+        if view.get("layout", "sides") not in LAYOUTS:
+            problems.append(f"view.layout must be one of: {', '.join(LAYOUTS)}.")
+        around = view.get("around", {})
+        if not isinstance(around, dict):
+            problems.append("view.around must be an object.")
+        else:
+            if "positions" in around and not _offsets_ok(around["positions"]):
+                problems.append("view.around.positions must map node ids to [x, y].")
+            if "angles" in around and not (isinstance(around["angles"], dict)
+                                           and all(_is_number(a) for a in around["angles"].values())):
+                problems.append("view.around.angles must map branch ids to degrees.")
     if problems:
         raise MapError(problems)
     return data
@@ -523,6 +539,47 @@ def _is_number(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
+def _offsets_ok(pos):
+    return isinstance(pos, dict) and all(
+        isinstance(p, list) and len(p) == 2 and all(_is_number(c) for c in p) for p in pos.values())
+
+
+def trim_view(view, ids, keep_offset, branches):
+    """The page's view for a new set of nodes: folds for nodes in `ids`, drag offsets (in both
+    layouts) for nodes in `ids` where keep_offset(id) holds, and All around angles only for
+    `branches` (the root's children)."""
+    view = dict(view) if isinstance(view, dict) else {}
+
+    def offsets(holder):
+        if isinstance(holder.get("positions"), dict):
+            holder["positions"] = {k: v for k, v in holder["positions"].items() if k in ids and keep_offset(k)}
+            if not holder["positions"]:
+                del holder["positions"]
+
+    offsets(view)
+    if isinstance(view.get("around"), dict):
+        around = dict(view["around"])
+        offsets(around)
+        if isinstance(around.get("angles"), dict):
+            around["angles"] = {k: v for k, v in around["angles"].items() if k in branches}
+            if not around["angles"]:
+                del around["angles"]
+        if around:
+            view["around"] = around
+        else:
+            del view["around"]
+    if isinstance(view.get("collapsed"), list):
+        view["collapsed"] = [k for k in view["collapsed"] if k in ids]
+    return view
+
+
+def keep_layout(view, outline_view):
+    """A rebuilt or refreshed map's view: the page's `view`, with the layout of the outline's
+    `layout:` line (parsed into `outline_view`) if it has one. Without one, the layout stays."""
+    layout = (outline_view or {}).get("layout")
+    return dict(view, layout=layout) if layout else view
+
+
 def carry_over(old, new):
     """When a map is rebuilt from its outline over the same map (same meta.id), keeps what the
     outline doesn't hold: the page's view and positions, the inbox, study data, the removed list,
@@ -530,14 +587,9 @@ def carry_over(old, new):
     if not isinstance(old, dict) or (old.get("meta") or {}).get("id") != new["meta"].get("id"):
         return False
     ids = {n["id"] for n in new["nodes"]}
-    view = dict(old["view"]) if isinstance(old.get("view"), dict) else {}
-    if isinstance(view.get("positions"), dict):
-        view["positions"] = {k: v for k, v in view["positions"].items() if k in ids}
-        if not view["positions"]:
-            del view["positions"]
-    if isinstance(view.get("collapsed"), list):
-        view["collapsed"] = [k for k in view["collapsed"] if k in ids]
-    new["view"] = view
+    root = next((n["id"] for n in new["nodes"] if n.get("parent") is None), None)
+    branches = {n["id"] for n in new["nodes"] if root is not None and n.get("parent") == root}
+    new["view"] = keep_layout(trim_view(old.get("view"), ids, lambda k: True, branches), new.get("view"))
     new["inbox"] = [x for x in old.get("inbox") or [] if isinstance(x, dict) and x.get("node") in ids]
     study = old["study"] if isinstance(old.get("study"), dict) else {}
     new["study"] = {k: v for k, v in study.items() if k in ids}
@@ -897,6 +949,8 @@ def to_outline(data, ids=True):
     out.append(f"lang: {meta.get('lang', 'en')}")
     if meta.get("focus"):
         out.append(f"focus: {meta['focus']}")
+    if (data.get("view") or {}).get("layout"):
+        out.append(f"layout: {data['view']['layout']}")
     out.append(f"preset: {data['preset']['id']}")
     out.append(f"built: {meta.get('built', '')}")
     if meta.get("credit") is False:

@@ -1,7 +1,7 @@
 ---
 name: doc-to-map
 description: Turn a document (md, txt, csv, pdf, docx, xlsx, pptx, image or transcript) or a topic into an interactive mind map saved as one offline HTML file, or a Mermaid mind map for Obsidian. Use when the user asks to map, mind-map, diagram, visualize or outline a document, notes or a topic.
-argument-hint: "<file or topic> [\"focus\"] [out <folder>] [mermaid] | refresh <map.html>"
+argument-hint: "<file or topic> [\"focus\"] [out <folder>] [around] [mermaid] | refresh <map.html>"
 license: MIT
 ---
 
@@ -12,7 +12,7 @@ You write a short outline. The scripts turn it into the page. Never write or edi
 **Scripts:** in `scripts/` inside this skill's base directory (`<skill>` below). Run them with `python3`, or on Windows with `py -3` (or `python`). They need only the standard library.
 
 ## Input
-- A file path → map that file. Text in quotes → the focus: what to keep and what to leave out. `out <folder>` → where to write (default: the file's folder). `mermaid` → a Mermaid note instead of the page.
+- A file path → map that file. Text in quotes → the focus: what to keep and what to leave out. `out <folder>` → where to write (default: the file's folder). `around`, or the user wants the branches all around the centre → `layout: around` in the header; otherwise the map opens with branches left and right, and the user can switch in the page. `mermaid` → a Mermaid note instead of the page.
 - A subject but no file ("map the French Revolution") → a **topic map** from your own knowledge: leave out `source:`, and the page says it isn't from a document.
 - `refresh <map.html>`, or the user says a map's source changed → see **Refresh a map from its source**.
 - Nothing → ask for a file or a topic.
@@ -44,7 +44,7 @@ lang: en
     - Rubisco {kind=term} :: The enzyme that fixes CO2.
 ```
 
-- **Header** (`key: value` lines, then `---`): `title` (required); `subtitle`; `source` (the file name; one line per file; none for a topic map); `lang` (the document's language code, default `en`); `focus` (the user's quoted text).
+- **Header** (`key: value` lines, then `---`): `title` (required); `subtitle`; `source` (the file name; one line per file; none for a topic map); `lang` (the document's language code, default `en`); `focus` (the user's quoted text); `layout` (`around` or `sides`; only when asked for).
 - **Nodes:** `- Label {attributes} :: text`, indented 2 spaces per level. Exactly one top-level node, the root. Its children are the branches.
 - **Details**, one level deeper than their node: `+ list item`; `= Name: value` (a fact); `> more text` (a new paragraph); `~ note` (the user's own note, written in the page); `-> #id type :: label` (a link to another node).
 - **Attributes** (all optional, separated by spaces; quote values that contain spaces):
@@ -86,7 +86,7 @@ These are the user's work. Keep them exactly as they are unless the user asks ot
 When the user pastes text that starts with `Changes in the doc-to-map map`, it came from the page's **Copy for Claude** button. For a saved map, `python3 "<skill>/scripts/read.py" "<map.html>" --changes` prints the same text. If the text says `Not saved yet`, ask the user to save the map first (Save in Chrome or Edge; Download in other browsers, then replace the old file) before you change the file.
 
 ## Change an existing map
-`python3 "<skill>/scripts/read.py" "<map.html>" -o "<name>.outline.txt"` writes the map's outline, with every node's id. Edit that file, keep the ids, then build it with `--force` once the user agrees. The build keeps what the outline doesn't hold (the user's layout and deleted nodes). Use `--ids` for just the tree of ids and labels, or `--json` for the raw data.
+`python3 "<skill>/scripts/read.py" "<map.html>" -o "<name>.outline.txt"` writes the map's outline, with every node's id. Edit that file, keep the ids, then build it with `--force` once the user agrees. The build keeps what the outline doesn't hold (where the user moved things, folds and deleted nodes). A `layout:` line sets the layout: write `around` or `sides` when the user asks to switch; without the line the layout stays. Use `--ids` for just the tree of ids and labels, or `--json` for the raw data.
 `build.py "<map.html>" --force` rebuilds a map with the current page code and keeps its data.
 
 ## Refresh a map from its source
@@ -100,7 +100,7 @@ The source changed, and the map should follow it without losing the user's work.
    - A new item gets no `#id`, unless a link points to it.
    - Delete the lines of items that are no longer in the source.
    - The `//` lines at the end list items the user deleted and items kept for the user. If one of them is in the source again, give the item that id.
-   - Keep the header's `id:`, `preset:` and `source:` lines. Never write `origin=user`, `edited=` or `~` notes: the user's work stays in the map, and the merge keeps it.
+   - Keep the header's `id:`, `preset:` and `source:` lines. Add `layout:` only if the user asks for another layout; without it the map keeps the one they picked. Never write `origin=user`, `edited=` or `~` notes: the user's work stays in the map, and the merge keeps it.
 4. Run `python3 "<skill>/scripts/merge.py" "<map.html>" "<name>.outline.txt"`. It merges, keeps the old map as `<map.html>.bak`, deletes the outline and prints a report.
    - Exit 1: fix the problems it lists and run it again.
    - Exit 3: the outline looks like it lost ids (a new item has the label of one that left, or most items left). Add the missing ids and run it again. Use `--force` only if the change is real.

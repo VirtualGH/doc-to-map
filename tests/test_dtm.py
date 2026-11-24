@@ -117,6 +117,16 @@ class OutlineTest(unittest.TestCase):
         self.assertFalse(data["meta"]["credit"])
         self.assertIn("credit: no", dtm.to_outline(data))
 
+    def test_layout_line(self):
+        data = parse(OUTLINE.replace("focus: only the basics\n", "focus: only the basics\nlayout: Around\n"))
+        self.assertEqual(data["view"], {"layout": "around"})
+        dtm.validate_data(data)
+        text = dtm.to_outline(data)
+        self.assertIn("\nlayout: around\n", text)
+        self.assertEqual(parse(text)["view"], data["view"])
+        self.assertEqual(parse()["view"], {})
+        self.assertNotIn("layout:", dtm.to_outline(parse()), "Two sides is the default")
+
     def test_sides_balance_in_order(self):
         text = "title: T\n---\n- R\n" + "".join(f"  - B{i}\n    - x{i}\n" for i in range(4))
         sides = [n["side"] for n in parse(text)["nodes"] if n["parent"] == "r"]
@@ -194,6 +204,9 @@ class OutlineErrorTest(unittest.TestCase):
     def test_unknown_preset(self):
         self.assertProblem("title: T\npreset: nope\n---\n- R\n", "Unknown preset 'nope'")
 
+    def test_unknown_layout(self):
+        self.assertProblem("title: T\nlayout: spiral\n---\n- R\n", "layout 'spiral' isn't one of: sides, around")
+
 
 class DataTest(unittest.TestCase):
     def test_validate_accepts_parsed_data(self):
@@ -227,6 +240,51 @@ class DataTest(unittest.TestCase):
         found = "\n".join(self._problems(data))
         for f in ("notes must be a string", "orig must be an object", "' :: '", "removed must be", "view.positions"):
             self.assertIn(f, found)
+
+    def test_validate_layout_fields(self):
+        data = parse()
+        data["view"] = {"layout": "around", "positions": {"a1": [1, 2]},
+                        "around": {"positions": {"a1": [3, 4]}, "angles": {"branch-a": 30, "branch-b": 212.5}}}
+        dtm.validate_data(data)
+        data["view"] = {"layout": "spiral", "around": {"positions": {"a1": [3]}, "angles": {"branch-a": "north"}}}
+        found = "\n".join(self._problems(data))
+        for f in ("view.layout must be one of: sides, around", "view.around.positions", "view.around.angles"):
+            self.assertIn(f, found)
+        data["view"] = {"around": []}
+        self.assertIn("view.around must be an object", "\n".join(self._problems(data)))
+
+    def test_carry_over_trims_all_around(self):
+        old = parse()
+        old["view"] = {"layout": "around", "around": {"positions": {"a1": [3, 4], "gone": [1, 1]},
+                                                      "angles": {"branch-a": 30, "branch-b": 200, "gone": 9}}}
+        new = parse(OUTLINE.replace("  - Branch B {left c4 closed}\n    - Item B1",
+                                    "    - Branch B {#branch-b}\n    - Item B1"))
+        new["meta"]["id"] = old["meta"]["id"]
+        self.assertTrue(dtm.carry_over(old, new))
+        self.assertEqual(new["view"], {"layout": "around", "around": {"positions": {"a1": [3, 4]},
+                                                                      "angles": {"branch-a": 30}}},
+                         "branch-b is no longer a branch, so it has no angle")
+        old["view"] = {"around": {"angles": {"gone": 9}}}
+        again = parse()
+        again["meta"]["id"] = old["meta"]["id"]
+        dtm.carry_over(old, again)
+        self.assertEqual(again["view"], {}, "an emptied part of the view goes")
+
+    def test_carry_over_takes_the_outlines_layout(self):
+        old = parse()
+        old["view"] = {"layout": "around", "around": {"angles": {"branch-a": 30}}}
+
+        def rebuilt(line):
+            new = parse(OUTLINE.replace("lang: en\n", "lang: en\n" + line))
+            new["meta"]["id"] = old["meta"]["id"]
+            self.assertTrue(dtm.carry_over(old, new))
+            return new["view"]
+
+        self.assertEqual(rebuilt(""), old["view"], "without a layout line the layout stays")
+        self.assertEqual(rebuilt("layout: sides\n"), {"layout": "sides", "around": {"angles": {"branch-a": 30}}},
+                         "the line switches back; the angles wait in case the user switches again")
+        old["view"] = {"positions": {"a1": [5, 5]}}
+        self.assertEqual(rebuilt("layout: around\n"), {"layout": "around", "positions": {"a1": [5, 5]}})
 
     def test_validate_refresh_fields(self):
         data = parse()
@@ -379,7 +437,7 @@ class CliTest(unittest.TestCase):
                 self.assertIn("~ note", f.read())
             r = self.run_script("build.py", outline, "--force")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("Kept the layout", r.stdout)
+            self.assertIn("Kept the page state", r.stdout)
             rebuilt = dtm.extract_data(dtm.read_text(page))
             self.assertEqual(rebuilt["view"], {"positions": {"a1": [12, -4]}})
             self.assertEqual(rebuilt["removed"], [{"id": "c9", "label": "Gone"}])

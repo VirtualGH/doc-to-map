@@ -2,7 +2,7 @@
 
 A [Claude Code](https://claude.com/claude-code) skill that turns any document into a mind map you can explore, saved as a single offline HTML file.
 
-> **Work in progress.** v0.1 isn't released yet. What works today: maps of any depth from md, txt, csv, pdf, docx, xlsx, pptx and images; links between nodes, search, folding, drag and zoom; editing in the page with undo and saving; refreshing a map from its source without losing your edits; and a Mermaid export. Next up: labelled links and focus mode, then themes and readability work.
+> **Work in progress.** v0.1 isn't released yet. What works today: maps of any depth from md, txt, csv, pdf, docx, xlsx, pptx and images; links between nodes, search, folding, drag and zoom; two layouts (left and right, or all around); editing in the page with undo and saving; refreshing a map from its source without losing your edits; and a Mermaid export. Next up: labelled links and focus mode, then themes and readability work.
 
 ![A map of study notes on photosynthesis](examples/photosynthesis.png)
 
@@ -11,6 +11,7 @@ A [Claude Code](https://claude.com/claude-code) skill that turns any document in
 - **Any document:** notes, PDFs, Word, Excel, PowerPoint, images and transcripts. If you give no file, Claude maps a topic from its own knowledge and the page says so.
 - **Nothing invented:** every node comes from the source, with its page, heading, line or cell. Anything Claude adds itself, such as a gap or a question, has a dashed border and a label saying it's Claude's.
 - **Built to read:** branches fold, search highlights the matches, links between nodes show on selection, a side panel shows the detail, and the map works on phones.
+- **Two layouts:** Two sides puts the branches left and right of the centre; All around spreads them all around it, each growing outward. Drag a branch around the centre to turn it, and the map remembers it. Add `around` when you ask for a map and it opens that way.
 - **Yours to edit:** add, rename, move and delete nodes (or delete one and keep what's inside it), set a status or tags, and write your own notes, with undo. Press `?` in the map for the keys.
 - **Saves itself:** in Chrome and Edge, Save writes straight back to the file. Other browsers download the updated page. Unsaved changes are kept in the browser, so closing the tab doesn't lose them.
 - **Back to Claude:** **Copy for Claude** copies a short list of what you changed, to paste into Claude Code. Claude keeps your nodes, changes and notes when it updates the map.
@@ -26,6 +27,7 @@ You need Python 3.8 or later. The scripts use only the standard library.
 ```
 /doc-to-map notes.pdf
 /doc-to-map report.docx "only the budget and the risks" out maps
+/doc-to-map lecture.pptx around
 /doc-to-map lecture.pptx mermaid
 /doc-to-map "the French Revolution"
 /doc-to-map refresh notes.map.html

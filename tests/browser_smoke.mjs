@@ -433,12 +433,84 @@ async function main() {
     check('the saved map keeps those choices', !back.refresh && back.nodes.find((n) => n.id === 'thylakoids').origin === 'user' &&
       back.nodes.find((n) => n.id === 'stroma').label === 'Stroma (fluid)');
 
+    // All around: the layout menu, keys, dragging a branch round, and saving.
+    const around = path.join(tmp, 'around.map.html');
+    python(path.join(SCRIPTS, 'build.py'), path.join(ROOT, 'examples', 'photosynthesis.outline.txt'), '-o', around, '--keep-outline');
+    await open(cdp, around);
+    const pickLayout = async (v) => {
+      await cdp.eval(`(() => { const s = document.getElementById('layoutPick'); s.value = '${v}'; s.dispatchEvent(new Event('change')); })()`);
+      await wait(400);
+    };
+    const overlapsOnPage = () => cdp.eval(`(() => {
+      const b = [...document.querySelectorAll('.node')].filter((w) => !w.hidden).map((w) => w.getBoundingClientRect());
+      let n = 0;
+      for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) {
+        if (b[i].left < b[j].right - 1 && b[j].left < b[i].right - 1 && b[i].top < b[j].bottom - 1 && b[j].top < b[i].bottom - 1) n++;
+      }
+      return n;
+    })()`);
+    const centreOf = (label) => cdp.eval(`(() => {
+      const w = [...document.querySelectorAll('.node')].find((x) => x.node && x.node.raw.label === ${JSON.stringify(label)});
+      const r = w.querySelector('.sel').getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    })()`);
+    const angleTo = ([x, y], [cx, cy]) => (Math.round(Math.atan2(x - cx, -(y - cy)) * 180 / Math.PI) + 360) % 360;
+    const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+    await pickLayout('around');
+    check('the layout menu switches to All around, saved in the map', (await data()).view.layout === 'around' && await cdp.eval('docToMap.dirty()'));
+    await cdp.eval('document.getElementById("expandAll").click()');
+    await wait(400);
+    check('All around: no two items overlap, all open', (await overlapsOnPage()) === 0, (await overlapsOnPage()) + ' overlaps');
+    const rootAt = await centreOf('Photosynthesis');
+    const top = await cdp.eval(`(() => {
+      const r = [...document.querySelectorAll('.node.d0')][0].getBoundingClientRect();
+      return [...document.querySelectorAll('.node.d1')].filter((w) => { const b = w.getBoundingClientRect(); return b.bottom < r.top && b.right > r.left && b.left < r.right; }).length;
+    })()`);
+    check('a branch sits right above the root', top >= 1, top + ' branches above it');
+    await click(cdp, 'Photosynthesis');
+    await press(cdp, 'ArrowUp');
+    const up = await cdp.eval('(() => { const n = document.activeElement.closest(".node").node; return { id: n.id, angle: n.angle, grow: n.grow }; })()');
+    check('Up from the root goes to the branch above it', up.grow === 'up', JSON.stringify(up));
+    await press(cdp, 'ArrowRight', ['alt']);
+    check('Alt+Right turns that branch 15° clockwise', ((await data()).view.around.angles || {})[up.id] === (up.angle + 15) % 360, JSON.stringify((await data()).view.around));
+    const calvinAt = await centreOf('Calvin cycle');
+    const dropAt = [rootAt[0] - 250, rootAt[1] + 140];
+    const hitNode = await cdp.eval(`!!document.elementFromPoint(${dropAt[0]}, ${dropAt[1]}).closest('.node')`);
+    await mouse(cdp, 'mousePressed', calvinAt);
+    for (let i = 1; i <= 12; i++) {
+      await mouse(cdp, 'mouseMoved', [calvinAt[0] + (dropAt[0] - calvinAt[0]) * i / 12, calvinAt[1] + (dropAt[1] - calvinAt[1]) * i / 12]);
+      await wait(15);
+    }
+    await mouse(cdp, 'mouseReleased', dropAt);
+    await wait(400);
+    const calvinAngle = ((await data()).view.around.angles || {}).calvin;
+    check('dragging a branch round the root turns it to where it was dropped', !hitNode && calvinAngle !== undefined &&
+      turn(calvinAngle, angleTo(dropAt, rootAt)) <= 12, calvinAngle + ' vs ' + angleTo(dropAt, rootAt));
+    check('it moves there with no overlaps', (await overlapsOnPage()) === 0 && turn(angleTo(await centreOf('Calvin cycle'), await centreOf('Photosynthesis')), calvinAngle) <= 25);
+    await shot(cdp, 'around');
+    await drag(cdp, 'Calvin cycle', 'Photosynthesis');
+    check('dropping it on the root lets the layout place it again', !((await data()).view.around.angles || {}).calvin);
+    const aroundText = await cdp.eval('docToMap.pageText()');
+    fs.writeFileSync(around, aroundText, 'utf8');
+    const savedAround = JSON.parse(python(path.join(SCRIPTS, 'read.py'), around, '--json'));
+    check('the saved map keeps the layout and the pinned angle', savedAround.view.layout === 'around' && savedAround.view.around.angles[up.id] === (up.angle + 15) % 360);
+    await open(cdp, around);
+    check('it opens again in All around', (await cdp.eval('document.getElementById("layoutPick").value')) === 'around' && (await overlapsOnPage()) === 0);
+    await pickLayout('sides');
+    const sidesView = (await data()).view;
+    check('Two sides again: the angle is kept for next time', !sidesView.layout && sidesView.around.angles[up.id] === (up.angle + 15) % 360);
+
     // Phone width.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await open(cdp, page);
     const overflow = await cdp.eval('document.documentElement.scrollWidth - window.innerWidth');
     check('no sideways scroll at 390px', overflow <= 0, 'overflow ' + overflow + 'px');
     await shot(cdp, 'phone');
+    await open(cdp, around);
+    await pickLayout('around');
+    const overflowAround = await cdp.eval('document.documentElement.scrollWidth - window.innerWidth');
+    check('All around: no sideways scroll at 390px', overflowAround <= 0 && (await overlapsOnPage()) === 0, 'overflow ' + overflowAround + 'px');
+    await shot(cdp, 'phone-around');
     await cdp.send('Emulation.clearDeviceMetricsOverride');
 
     check('no errors in the console', cdp.errors.length === 0, cdp.errors.join('\n'));

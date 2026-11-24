@@ -244,6 +244,49 @@ test('setSide, setPosition and resetPositions', () => {
   assert.ok(!('positions' in Edit.resetPositions(map()).view));
 });
 
+test('setLayout switches between Two sides and All around, and back to the default', () => {
+  const d = Edit.setLayout(map(), 'around');
+  assert.strictEqual(d.view.layout, 'around');
+  assert.deepStrictEqual(d.view.positions, map().view.positions, 'Two sides offsets stay');
+  assert.ok(!('layout' in Edit.setLayout(d, 'sides').view));
+  throwsEdit(() => Edit.setLayout(map(), 'spiral'), /layout/);
+});
+
+test('setAngle pins a branch, keeps it in 0..359, clears its offset; null unpins', () => {
+  let d = Edit.setLayout(map(), 'around');
+  d = Edit.setPosition(d, 'a', [30, 40]);
+  d = Edit.setPosition(d, 'a1', [5, 5]);
+  assert.deepStrictEqual(d.view.around.positions, { a: [30, 40], a1: [5, 5] });
+  assert.deepStrictEqual(d.view.positions, map().view.positions, 'All around offsets go in their own place');
+  d = Edit.setAngle(d, 'a', -15);
+  assert.deepStrictEqual(d.view.around.angles, { a: 345 });
+  assert.deepStrictEqual(d.view.around.positions, { a1: [5, 5] }, 'the branch loses its offset, its items keep theirs');
+  assert.strictEqual(Edit.setAngle(d, 'b', 372.4).view.around.angles.b, 12);
+  d = Edit.setAngle(d, 'a', null);
+  assert.ok(!('angles' in d.view.around));
+  throwsEdit(() => Edit.setAngle(d, 'a1', 90), /branches/);
+});
+
+test('resetPositions clears only the layout in use', () => {
+  let d = Edit.setLayout(map(), 'around');
+  d = Edit.setAngle(Edit.setPosition(d, 'a1', [5, 5]), 'b', 200);
+  const around = Edit.resetPositions(d);
+  assert.ok(!('around' in around.view));
+  assert.deepStrictEqual(around.view.positions, map().view.positions);
+  const sides = Edit.resetPositions(Edit.setLayout(d, 'sides'));
+  assert.ok(!('positions' in sides.view));
+  assert.deepStrictEqual(sides.view.around, d.view.around);
+});
+
+test('moving or removing a node drops its All around offset and angle', () => {
+  let d = Edit.setLayout(map(), 'around');
+  d = Edit.setAngle(Edit.setAngle(d, 'a', 30), 'b', 200);
+  d = Edit.setPosition(d, 'b1', [1, 2]);
+  const moved = Edit.move(d, 'b', 'a');
+  assert.deepStrictEqual(moved.view.around.angles, { a: 30 }, 'b is no longer a branch');
+  assert.ok(!('around' in Edit.remove(Edit.setAngle(d, 'a', null), 'b').data.view), 'b and b1 went with it');
+});
+
 test('check refuses broken data', () => {
   const two = map(); two.nodes.push({ id: 'z', parent: null, label: 'Z' });
   throwsEdit(() => Edit.check(two), /one root/);

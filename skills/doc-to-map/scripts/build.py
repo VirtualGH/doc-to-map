@@ -90,7 +90,7 @@ def main(argv=None):
     print(out)
     print(dtm.summary(data))
     if kept:
-        print("Kept the layout, removed items and old values from the map it replaced.")
+        print("Kept the page state (moved items, folds, removed items, old values) from the map it replaced.")
     for w in dtm.warnings(data):
         print(f"warning: {w}")
     return 0

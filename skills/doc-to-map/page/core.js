@@ -1,4 +1,4 @@
-/* doc-to-map page core: the tree and its layout. No DOM here, so node --test can check it. */
+/* doc-to-map page core: the tree and its layouts. No DOM here, so node --test can check it. */
 const Core = (() => {
   'use strict';
   const ROW = 36;        // height of one item row
@@ -6,13 +6,21 @@ const Core = (() => {
   const GROUP_GAP = 16;  // extra space around a node whose children are shown
   const GAP_ROOT = 56;   // root edge to the branch column
   const GAP_COL = 40;    // one column to the next
+  // "All around"
+  const GAP_RING = 48;   // root edge to a branch, at least
+  const BLOCK_GAP = 8;   // half the space kept between two branches' blocks
+  const INDENT = 26;     // one level in a list block
+  const STEP = 6;        // how far a block moves out each time it doesn't fit
+  const VERTICAL = 30;   // within this many degrees of 12 or 6 o'clock, a branch is a list
+  const TURNS = [0, -6, 6, -12, 12, -18, 18]; // turns a branch may take to come closer
+  const TURN = 4;        // what one degree of turn costs, in pixels further out
 
   // Flat node list (each with a parent id) -> linked tree, in document order.
   function buildTree(data) {
     const byId = new Map();
     const all = data.nodes.map((raw) => ({
       raw, id: raw.id, kids: [], parent: null, depth: 0, branch: null, side: 'right', color: 1,
-      open: !raw.closed, w: 0, h: 0, tx: 0, ty: 0, cx: 0, cy: 0, ox: 0, oy: 0, dir: 'right'
+      open: !raw.closed, w: 0, h: 0, tx: 0, ty: 0, cx: 0, cy: 0, ox: 0, oy: 0, dir: 'right', grow: 'right', angle: null
     }));
     all.forEach((n) => byId.set(n.id, n));
     let root = null;
@@ -42,10 +50,22 @@ const Core = (() => {
   const rowH = (n) => Math.max(n.h + 6, n.depth === 1 ? BRANCH_ROW : ROW);
   const gapBetween = (a, b) => (showsKids(a) || showsKids(b) ? GROUP_GAP : 0);
 
+  // The node and its shown descendants, in document order.
+  function shownIn(n, out) {
+    out = out || [];
+    out.push(n);
+    if (showsKids(n)) n.kids.forEach((c) => shownIn(c, out));
+    return out;
+  }
+
   function shift(n, dy) {
     n.ty += dy;
     if (showsKids(n)) n.kids.forEach((c) => shift(c, dy));
   }
+
+  // How far a parent leans from the middle of its children: toward the last one (> 0) or the
+  // first (< 0). Zero in Two sides; in All around it follows the branch's angle, so blocks fan out.
+  let lean = 0;
 
   // Stacks sibling subtrees from y0 down; returns the height used.
   function stack(list, y0) {
@@ -57,47 +77,357 @@ const Core = (() => {
     return y - y0;
   }
 
-  // A node sits in the middle of its shown children.
+  // A node sits in the middle of its shown children (moved by `lean`).
   function place(n, y0) {
     const own = rowH(n);
     if (!showsKids(n)) { n.ty = y0 + own / 2; return own; }
     let used = stack(n.kids, y0);
     if (used < own) { n.kids.forEach((c) => shift(c, (own - used) / 2)); used = own; }
-    n.ty = (n.kids[0].ty + n.kids[n.kids.length - 1].ty) / 2;
+    const first = n.kids[0].ty, last = n.kids[n.kids.length - 1].ty, mid = (first + last) / 2;
+    n.ty = lean >= 0 ? mid + lean * (last - mid) : mid - lean * (first - mid);
     return used;
   }
 
-  // Sets tx (left edge) and ty (vertical centre) of every shown node; root centre at 0,0.
-  // Each depth is a column on its side. User offsets (ox, oy) move a node with its subtree.
-  function layout(tree, narrow) {
+  // Columns going right (or left) from x = 0, one per depth; the first node's facing side sits
+  // at x = 0. Sets dir and tx of every shown node in the list.
+  function columns(list, side, depth0) {
+    const colW = [];
+    const widths = (n) => {
+      colW[n.depth] = Math.max(colW[n.depth] || 0, n.w);
+      if (showsKids(n)) n.kids.forEach(widths);
+    };
+    list.forEach(widths);
+    const colX = [];
+    colX[depth0] = 0;
+    for (let d = depth0 + 1; d < colW.length; d++) colX[d] = colX[d - 1] + colW[d - 1] + GAP_COL;
+    const setX = (n) => {
+      n.dir = side;
+      n.grow = side;
+      n.tx = side === 'right' ? colX[n.depth] : -colX[n.depth] - n.w;
+      if (showsKids(n)) n.kids.forEach(setX);
+    };
+    list.forEach(setX);
+  }
+
+  // ---------------------------------------------------------------- Two sides
+
+  // Each depth is a column on its side.
+  function layoutSides(tree, narrow) {
     const root = tree.root;
-    root.tx = -root.w / 2;
-    root.ty = 0;
     const branches = root.kids;
     const sides = narrow ? { right: branches } : {
       left: branches.filter((b) => b.side === 'left'),
       right: branches.filter((b) => b.side !== 'left')
     };
+    lean = 0;
     Object.keys(sides).forEach((side) => {
       const list = sides[side];
       if (!list.length) return;
-      const colW = [];
-      const widths = (n) => {
-        colW[n.depth] = Math.max(colW[n.depth] || 0, n.w);
-        if (showsKids(n)) n.kids.forEach(widths);
-      };
-      list.forEach(widths);
-      const colX = [0, root.w / 2 + GAP_ROOT];
-      for (let d = 2; d < colW.length; d++) colX[d] = colX[d - 1] + colW[d - 1] + GAP_COL;
       const height = stack(list, 0);
       list.forEach((b) => shift(b, -height / 2));
-      const setX = (n) => {
-        n.dir = side;
-        n.tx = side === 'right' ? colX[n.depth] : -colX[n.depth] - n.w;
-        if (showsKids(n)) n.kids.forEach(setX);
-      };
-      list.forEach(setX);
+      columns(list, side, 1);
+      const out = root.w / 2 + GAP_ROOT;
+      list.forEach((b) => shownIn(b).forEach((n) => { n.tx += side === 'right' ? out : -out; }));
     });
+  }
+
+  // ---------------------------------------------------------------- All around
+
+  const norm = (a) => ((a % 360) + 360) % 360;
+  const rad = (a) => (a * Math.PI) / 180;
+  // Degrees clockwise from 12 o'clock -> a unit vector on the screen (y goes down).
+  const unit = (a) => [Math.sin(rad(a)), -Math.cos(rad(a))];
+
+  // How a branch at angle a grows: a list up or down near 12 and 6 o'clock, else columns.
+  function growOf(a) {
+    a = norm(a);
+    if (a < VERTICAL || a > 360 - VERTICAL) return 'up';
+    if (Math.abs(a - 180) < VERTICAL) return 'down';
+    return a < 180 ? 'right' : 'left';
+  }
+
+  // The branches' angles. Pinned ones keep theirs; the others share the gaps between them,
+  // in document order, each by the size of its face. With no pins the first is at 12 o'clock.
+  function spread(branches, faces, pinned) {
+    const n = branches.length, out = new Array(n), pins = [];
+    branches.forEach((b, i) => {
+      const a = pinned ? pinned[b.id] : undefined;
+      if (typeof a === 'number' && isFinite(a)) { out[i] = norm(a); pins.push(i); }
+    });
+    const sum = (list) => list.reduce((s, x) => s + x, 0);
+    if (!pins.length) {
+      const total = sum(faces) || 1;
+      let acc = 0;
+      faces.forEach((f, i) => { out[i] = norm(((acc + f / 2 - faces[0] / 2) / total) * 360); acc += f; });
+      return out;
+    }
+    pins.forEach((pi, k) => {
+      const pj = pins[(k + 1) % pins.length];
+      const run = [];
+      for (let i = (pi + 1) % n; i !== pj; i = (i + 1) % n) run.push(i);
+      if (!run.length) return;
+      const gap = norm(out[pj] - out[pi]) || 360;
+      const total = faces[pi] / 2 + sum(run.map((i) => faces[i])) + faces[pj] / 2;
+      let acc = faces[pi] / 2;
+      run.forEach((i) => { out[i] = norm(out[pi] + ((acc + faces[i] / 2) / total) * gap); acc += faces[i]; });
+    });
+    return out;
+  }
+
+  // Lays one branch out around (0, 0), the middle of its side that faces the root.
+  function block(b, grow, a) {
+    const nodes = shownIn(b);
+    if (grow === 'right' || grow === 'left') {
+      lean = Math.cos(rad(a)); // upper blocks spread up, lower ones down
+      stack([b], 0);
+      lean = 0;
+      columns([b], grow, 1);
+      const y = b.ty;
+      nodes.forEach((n) => { n.ty -= y; });
+      return;
+    }
+    // A list: the branch, then each shown item on its own row, indented by depth. A list that
+    // leans left is mirrored sideways; one going up is mirrored upward, so it reads outward too.
+    const mirror = norm(a) > 180;
+    let y = 0;
+    nodes.forEach((n) => {
+      const h = n === b ? n.h : rowH(n);
+      const indent = (n.depth - 1) * INDENT;
+      n.tx = mirror ? b.w / 2 - indent - n.w : indent - b.w / 2;
+      n.ty = n === b ? n.h / 2 : y + h / 2;
+      n.dir = mirror ? 'left' : 'right';
+      n.grow = grow;
+      y += n === b ? n.h + 8 : h;
+    });
+    if (grow === 'up') nodes.forEach((n) => { n.ty = -n.ty; });
+    // The list as a whole sits in the middle of the ray, so it reaches out as far on each side.
+    let lo = Infinity, hi = -Infinity;
+    nodes.forEach((n) => { lo = Math.min(lo, n.tx); hi = Math.max(hi, n.tx + n.w); });
+    const mid = (lo + hi) / 2;
+    nodes.forEach((n) => { n.tx -= mid; });
+  }
+
+  // The middle of a branch's side that faces the root (facing() in app.js).
+  function facing(b) {
+    if (b.grow === 'left') return [b.tx + b.w, b.ty];
+    if (b.grow === 'down') return [b.tx + b.w / 2, b.ty - b.h / 2];
+    if (b.grow === 'up') return [b.tx + b.w / 2, b.ty + b.h / 2];
+    return [b.tx, b.ty];
+  }
+
+  // Boxes that stand for a block: each node, joined to its parent (which also covers the line
+  // between them), with a margin.
+  function hull(b) {
+    const m = BLOCK_GAP;
+    const box = (n) => [n.tx, n.ty - n.h / 2, n.tx + n.w, n.ty + n.h / 2];
+    return shownIn(b).map((n) => {
+      const r = box(n);
+      if (n !== b) {
+        const p = box(n.parent);
+        r[0] = Math.min(r[0], p[0]); r[1] = Math.min(r[1], p[1]);
+        r[2] = Math.max(r[2], p[2]); r[3] = Math.max(r[3], p[3]);
+      }
+      return [r[0] - m, r[1] - m, r[2] + m, r[3] + m];
+    });
+  }
+
+  function outline(rects) {
+    const o = [Infinity, Infinity, -Infinity, -Infinity];
+    rects.forEach((r) => { o[0] = Math.min(o[0], r[0]); o[1] = Math.min(o[1], r[1]); o[2] = Math.max(o[2], r[2]); o[3] = Math.max(o[3], r[3]); });
+    return o;
+  }
+
+  const meets = (a, b, dx, dy) => a[0] + dx < b[2] && b[0] < a[2] + dx && a[1] + dy < b[3] && b[1] < a[3] + dy;
+
+  // The width a block shows the root at angle a: its boxes seen across the ray.
+  function face(b, a) {
+    block(b, growOf(a), a);
+    const [ux, uy] = unit(a);
+    let lo = Infinity, hi = -Infinity;
+    hull(b).forEach((r) => [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]].forEach(([x, y]) => {
+      const s = x * -uy + y * ux;
+      lo = Math.min(lo, s);
+      hi = Math.max(hi, s);
+    }));
+    return Math.max(hi - lo, 60);
+  }
+
+  // Each branch's wedge of the circle: [start, size] in degrees. Two neighbours split the turn
+  // between their angles by the size of their faces.
+  function wedges(angles, faces) {
+    const n = angles.length, out = angles.map(() => [0, 360]);
+    if (n < 2) return angles.map((a) => [norm(a - 180), 360]);
+    const order = angles.map((a, i) => i).sort((i, j) => angles[i] - angles[j]);
+    const cut = order.map((i, k) => {
+      const j = order[(k + 1) % n];
+      const gap = norm(angles[j] - angles[i]) || (n === 1 ? 360 : 0);
+      return norm(angles[i] + (gap * faces[i]) / (faces[i] + faces[j]));
+    });
+    order.forEach((i, k) => {
+      const start = cut[(k - 1 + n) % n], end = cut[k];
+      out[i] = [start, norm(end - start)];
+    });
+    return out;
+  }
+
+  // Is every corner of the boxes (moved by dx, dy) inside the wedge, as seen from the root's middle?
+  function inside(rects, dx, dy, w) {
+    return rects.every((r) => [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]].every(([x, y]) => {
+      const a = (Math.atan2(x + dx, -(y + dy)) * 180) / Math.PI;
+      return norm(a - w[0]) <= w[1];
+    }));
+  }
+
+  // Does the segment s = [x1, y1, x2, y2] cross the box moved by (dx, dy)? (Liang-Barsky clipping.)
+  function crosses(s, box, dx, dy) {
+    const vx = s[2] - s[0], vy = s[3] - s[1];
+    const p = [-vx, vx, -vy, vy];
+    const q = [s[0] - box[0] - dx, box[2] + dx - s[0], s[1] - box[1] - dy, box[3] + dy - s[1]];
+    let t0 = 0, t1 = 1;
+    for (let i = 0; i < 4; i++) {
+      if (p[i] === 0) { if (q[i] < 0) return false; continue; }
+      const t = q[i] / p[i];
+      if (p[i] < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; }
+    }
+    return true;
+  }
+
+  const GROW_VEC = { right: [1, 0], left: [-1, 0], down: [0, 1], up: [0, -1] };
+
+  // The line from the root's edge into a branch's facing side at (x3, y3), as the page draws it
+  // (drawSpoke in app.js), cut into eight segments. The root's middle is at (0, 0).
+  function spoke(root, x3, y3, grow) {
+    const len = Math.hypot(x3, y3) || 1, vx = x3 / len, vy = y3 / len, r0 = reach(root, vx, vy);
+    const x0 = vx * r0, y0 = vy * r0;
+    const k = Math.hypot(x3 - x0, y3 - y0) * 0.45, g = GROW_VEC[grow];
+    const x1 = x0 + vx * k, y1 = y0 + vy * k, x2 = x3 - g[0] * k, y2 = y3 - g[1] * k;
+    const at = (t) => {
+      const s = 1 - t;
+      return [s * s * s * x0 + 3 * s * s * t * x1 + 3 * s * t * t * x2 + t * t * t * x3,
+        s * s * s * y0 + 3 * s * s * t * y1 + 3 * s * t * t * y2 + t * t * t * y3];
+    };
+    const out = [];
+    let a = at(0);
+    for (let i = 1; i <= 8; i++) {
+      const b = at(i / 8);
+      out.push([a[0], a[1], b[0], b[1]]);
+      a = b;
+    }
+    return out;
+  }
+
+  // From the root's middle to its edge, going along (ux, uy).
+  function reach(root, ux, uy) {
+    const x = Math.abs(ux) > 1e-9 ? root.w / 2 / Math.abs(ux) : Infinity;
+    const y = Math.abs(uy) > 1e-9 ? root.h / 2 / Math.abs(uy) : Infinity;
+    return Math.min(x, y);
+  }
+
+  // Branches all around the root; each one's items grow outward, away from it.
+  // 1. Each branch gets a wedge of the circle, and its block moves out along its ray until it
+  //    fits inside: blocks don't meet and the lines from the root stay clear of other blocks.
+  // 2. Wedges leave room near the root, so each block then moves back in along its ray as far
+  //    as it can while blocks still don't meet and no line from the root crosses a block.
+  function layoutAround(tree, pinned) {
+    const root = tree.root;
+    const branches = root.kids;
+    if (!branches.length) return;
+    // The face each block shows the root decides its share of the circle: guess it from
+    // columns, then work it out again with the real shapes and angles.
+    let faces = branches.map((b) => face(b, 90));
+    let angles = spread(branches, faces, pinned);
+    faces = branches.map((b, i) => face(b, angles[i]));
+    angles = spread(branches, faces, pinned);
+    faces = branches.map((b, i) => face(b, angles[i]));
+    const room = wedges(angles, faces);
+    const rootBox = [root.tx - BLOCK_GAP, root.ty - root.h / 2 - BLOCK_GAP, root.tx + root.w + BLOCK_GAP, root.ty + root.h / 2 + BLOCK_GAP];
+
+    // A block's shape at angle a, laid out around (0, 0) on its ray.
+    const shape = (b, a) => {
+      block(b, growOf(a), a);
+      const rects = hull(b), [ux, uy] = unit(a);
+      return { a, rects, all: outline(rects), ux, uy, f: facing(b), grow: b.grow, start: reach(root, ux, uy) + GAP_RING };
+    };
+    const blocks = branches.map((b, i) => Object.assign({ b, base: angles[i], pin: !!(pinned && typeof pinned[b.id] === 'number' && isFinite(pinned[b.id])) }, shape(b, angles[i])));
+    const move = (B, S, r) => {
+      Object.assign(B, S);
+      const dx = r * B.ux, dy = r * B.uy;
+      B.r = r;
+      B.at = B.rects.map((q) => [q[0] + dx, q[1] + dy, q[2] + dx, q[3] + dy]);
+      B.box = [B.all[0] + dx, B.all[1] + dy, B.all[2] + dx, B.all[3] + dy];
+      B.line = spoke(root, B.f[0] + dx, B.f[1] + dy, B.grow);
+    };
+    const lineHits = (line, C) => line.some((s) => crosses(s, C.box, 0, 0) && C.at.some((q) => crosses(s, q, 0, 0)));
+    // Is shape S at r clear of the root and of the blocks in `others`? With lines, also of
+    // their lines from the root, and its own line of them.
+    const clear = (S, r, others, lines) => {
+      const dx = r * S.ux, dy = r * S.uy;
+      const box = [S.all[0] + dx, S.all[1] + dy, S.all[2] + dx, S.all[3] + dy];
+      if (meets(box, rootBox, 0, 0) && S.rects.some((q) => meets(q, rootBox, dx, dy))) return false;
+      for (const C of others) {
+        if (meets(box, C.box, 0, 0) && S.rects.some((q) => meets(q, C.box, dx, dy) && C.at.some((t) => meets(q, t, dx, dy)))) return false;
+      }
+      if (!lines) return true;
+      const line = spoke(root, S.f[0] + dx, S.f[1] + dy, S.grow);
+      for (const C of others) {
+        if (lineHits(line, C)) return false;
+        if (C.line.some((t) => crosses(t, S.all, dx, dy) && S.rects.some((q) => crosses(t, q, dx, dy)))) return false;
+      }
+      return true;
+    };
+    // Steps get longer far from the root, where a few pixels don't show.
+    const step = (r) => STEP + r * 0.02;
+
+    // 1. In its wedge, clear of the blocks placed before it.
+    blocks.forEach((B, i) => {
+      const done = blocks.slice(0, i);
+      let r = B.start, k = 0;
+      while (k < 1500 && !(inside(B.rects, r * B.ux, r * B.uy, room[i]) && clear(B, r, done, false))) { r += step(r); k++; }
+      if (k === 1500) { r = B.start; k = 0; while (k < 4000 && !clear(B, r, done, false)) { r += step(r); k++; } }
+      move(B, {}, r);
+    });
+    // 2. Back in toward the root, a few rounds. A branch the user didn't pin may also turn a
+    //    little, if that lets it come closer; each degree counts as TURN pixels further out.
+    const off = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+    for (let round = 0; round < 3; round++) {
+      let moved = false;
+      blocks.forEach((B) => {
+        const others = blocks.filter((C) => C !== B);
+        let score = B.r + TURN * off(B.a, B.base), best = null;
+        (B.pin ? [0] : TURNS).forEach((d) => {
+          const a = norm(B.base + d), u = unit(a), cost = TURN * Math.abs(d);
+          if (reach(root, u[0], u[1]) + GAP_RING + cost >= score - 0.5) return;
+          const S = shape(B.b, a);
+          for (let r = S.start; r + cost < score - 0.5; r += step(r)) {
+            if (clear(S, r, others, true)) { score = r + cost; best = [S, r]; break; }
+          }
+        });
+        if (best) { move(B, best[0], best[1]); moved = true; }
+      });
+      if (!moved) break;
+    }
+    blocks.forEach((B) => {
+      B.b.angle = Math.round(B.a);
+      block(B.b, growOf(B.a), B.a);
+      const dx = B.r * B.ux, dy = B.r * B.uy;
+      shownIn(B.b).forEach((n) => { n.tx += dx; n.ty += dy; });
+    });
+  }
+
+  // ---------------------------------------------------------------- both
+
+  // Sets tx (left edge) and ty (vertical centre) of every shown node; root centre at 0,0.
+  // opts.mode: 'sides' (default) or 'around'; opts.angles: pinned branch angles for 'around'.
+  // User offsets (ox, oy) move a node with its subtree.
+  function layout(tree, narrow, opts) {
+    opts = opts || {};
+    const root = tree.root;
+    root.tx = -root.w / 2;
+    root.ty = 0;
+    root.dir = 'right';
+    root.grow = null;
+    if (opts.mode === 'around') layoutAround(tree, opts.angles);
+    else layoutSides(tree, narrow);
 
     const shown = [];
     const offsets = (n, ax, ay) => {
@@ -119,6 +449,9 @@ const Core = (() => {
     return { shown, bounds: { minX, minY, W: Math.max(1, maxX - minX), H: Math.max(1, maxY - minY) } };
   }
 
+  // Degrees clockwise from 12 o'clock of the vector (dx, dy) on the screen.
+  const angleOf = (dx, dy) => norm(Math.round((Math.atan2(dx, -dy) * 180) / Math.PI));
+
   // The lower-case text that search looks in.
   function hay(raw) {
     const facts = (raw.facts || []).reduce((acc, f) => acc.concat(f), []);
@@ -126,7 +459,7 @@ const Core = (() => {
       .filter(Boolean).join(' ').toLowerCase();
   }
 
-  return { buildTree, layout, visible, showsKids, hay };
+  return { buildTree, layout, visible, showsKids, hay, growOf, angleOf, INDENT };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = Core;

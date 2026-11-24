@@ -49,6 +49,8 @@ h1 { margin: 0; font-size: 26px; line-height: 1.2; font-weight: 700; text-wrap: 
 .btn:hover { border-color: var(--accent); }
 .btn:disabled { opacity: .45; cursor: default; }
 .btn:disabled:hover { border-color: var(--line); }
+select.btn { padding: 0 4px 0 8px; }
+select.btn option { background: var(--surface); color: var(--ink); }
 .btn.small { height: 30px; padding: 0 9px; font-size: 13.5px; }
 .btn.danger:hover { border-color: var(--open); }
 .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }

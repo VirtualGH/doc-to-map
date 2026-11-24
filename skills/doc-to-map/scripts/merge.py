@@ -425,14 +425,9 @@ class _Merge:
                 used.add(ln["id"])
 
         meta = dict(self.fresh["meta"], id=old["meta"]["id"], built=self.today)
-        view = dict(old["view"]) if isinstance(old.get("view"), dict) else {}
-        if isinstance(view.get("positions"), dict):
-            view["positions"] = {k: v for k, v in view["positions"].items()
-                                 if k in ids and (self.O.get(k) or {}).get("parent") == self.tp[k]}
-            if not view["positions"]:
-                del view["positions"]
-        if isinstance(view.get("collapsed"), list):
-            view["collapsed"] = [k for k in view["collapsed"] if k in ids]
+        view = dtm.trim_view(old.get("view"), ids, lambda k: (self.O.get(k) or {}).get("parent") == self.tp[k],
+                             {k for k in ids if self.tp.get(k) == self.root})
+        view = dtm.keep_layout(view, self.fresh.get("view"))
         data = dict(old)
         data.update(meta=meta, preset=old["preset"], nodes=nodes, links=links + user_links, view=view,
                     inbox=[x for x in old.get("inbox") or [] if isinstance(x, dict) and x.get("node") in ids],

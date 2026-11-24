@@ -60,6 +60,8 @@
       ['Arrows', 'Go to the next item. Esc goes back to the board.'],
       ['Alt+arrows', 'Move the item: up and down among its siblings, left and right toward or away from the centre.'],
       ['Drag', 'Drop an item on another to move it there, or on the board to place it.'],
+      ['Layout', 'Two sides puts the branches left and right of the centre; All around spreads them all around it.'],
+      ['All around', 'Drag a branch around the centre to turn it, or press Alt+← and Alt+→. Drop it on the centre to let the layout place it again.'],
       ['Ctrl+Z, Ctrl+Y', 'Undo, redo.'],
       ['Ctrl+S', 'Save.'],
       ['On the board', 'Arrows pan, + and − zoom, 0 fits.'],
@@ -242,6 +244,8 @@
   const openState = new Map(); // node id -> open; the fold state isn't saved
   let selectedId = null, editing = false, copyText = null, helpOpen = false, changesOpen = false, askDelete = null;
   const byId = (id) => (tree && tree.byId.get(id)) || null;
+  const aroundMode = () => !!(data.view && data.view.layout === 'around');
+  const layoutPick = $('layoutPick');
 
   if (window.innerWidth < NARROW) {
     const rootId = (FILE.nodes.find((n) => n.parent == null) || {}).id;
@@ -256,7 +260,9 @@
     root = tree.root;
     nodes = tree.nodes;
     items = nodes.filter((n) => n.depth > 0);
-    const positions = (data.view && data.view.positions) || {};
+    const v = data.view || {};
+    const positions = (aroundMode() ? v.around && v.around.positions : v.positions) || {};
+    layoutPick.value = aroundMode() ? 'around' : 'sides';
     nodes.forEach((n) => {
       if (n.depth > 0 && openState.has(n.id)) n.open = openState.get(n.id);
       const p = positions[n.id];
@@ -386,7 +392,9 @@
       n.el.hidden = !vis;
       if (n.path) n.path.style.display = vis ? '' : 'none';
     });
-    const res = Core.layout(tree, window.innerWidth < NARROW);
+    const around = aroundMode() ? data.view.around || {} : null;
+    const res = Core.layout(tree, window.innerWidth < NARROW,
+      around ? { mode: 'around', angles: around.angles } : { mode: 'sides' });
     shown = res.shown;
     bounds = res.bounds;
     shown.forEach((n) => n.el.classList.toggle('left', n.depth > 0 && n.dir === 'left'));
@@ -413,7 +421,47 @@
     raf = requestAnimationFrame(tick);
   }
 
+  // All around: the middle of a branch's side that faces the root, where it is now.
+  function facing(n) {
+    if (n.grow === 'left') return [n.cx + n.w, n.cy];
+    if (n.grow === 'down') return [n.cx + n.w / 2, n.cy - n.h / 2];
+    if (n.grow === 'up') return [n.cx + n.w / 2, n.cy + n.h / 2];
+    return [n.cx, n.cy];
+  }
+  const GROW = { right: [1, 0], left: [-1, 0], down: [0, 1], up: [0, -1] };
+
+  // All around: a curve from the root's edge into the branch's facing side.
+  function drawSpoke(n) {
+    const p = n.parent;
+    const [x2, y2] = facing(n);
+    const px = p.cx + p.w / 2, py = p.cy;
+    const len = Math.hypot(x2 - px, y2 - py) || 1;
+    const ux = (x2 - px) / len, uy = (y2 - py) / len;
+    const out = Math.min(Math.abs(ux) > 1e-6 ? p.w / 2 / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? p.h / 2 / Math.abs(uy) : Infinity);
+    const x1 = px + ux * out, y1 = py + uy * out;
+    const k = Math.hypot(x2 - x1, y2 - y1) * 0.45;
+    const g = GROW[n.grow] || GROW.right;
+    n.path.setAttribute('d', 'M' + x1 + ' ' + y1 + ' C' + (x1 + ux * k) + ' ' + (y1 + uy * k) + ' ' +
+      (x2 - g[0] * k) + ' ' + (y2 - g[1] * k) + ' ' + x2 + ' ' + y2);
+  }
+
+  // A list going up or down: a spine from the parent, then a short tick into the item.
+  function drawSpine(n) {
+    const p = n.parent, mirror = n.dir === 'left', down = n.grow === 'down';
+    const sx = mirror ? p.cx + p.w - Core.INDENT / 2 : p.cx + Core.INDENT / 2;
+    const sy = down ? p.cy + p.h / 2 : p.cy - p.h / 2;
+    const ex = mirror ? n.cx + n.w : n.cx, ey = n.cy;
+    const r = Math.min(CORNER / 2, Math.abs(ey - sy), Math.abs(ex - sx));
+    const vy = Math.sign(ey - sy), hx = Math.sign(ex - sx);
+    n.path.setAttribute('d', 'M' + sx + ' ' + sy + ' V' + (ey - vy * r) +
+      ' Q' + sx + ' ' + ey + ' ' + (sx + hx * r) + ' ' + ey + ' H' + ex);
+  }
+
   function drawEdge(n) {
+    if (aroundMode()) {
+      if (n.depth === 1) { drawSpoke(n); return; }
+      if (n.grow === 'down' || n.grow === 'up') { drawSpine(n); return; }
+    }
     const p = n.parent;
     const toRight = n.cx + n.w / 2 >= p.cx + p.w / 2;
     const x1 = toRight ? p.cx + p.w : p.cx;
@@ -682,6 +730,13 @@
   // A branch moved toward the root goes to the root's other side.
   function moveByKey(n, key) {
     if (n.depth === 0) return;
+    if (aroundMode() && n.depth === 1 && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+      // All around: a branch turns around the root, 15° at a time.
+      const next = attempt(() => Edit.setAngle(data, n.id, n.angle + (key === 'ArrowRight' ? 15 : -15)));
+      if (next) commit(next);
+      focusNode(n.id);
+      return;
+    }
     const p = n.parent, i = p.kids.indexOf(n);
     if (key === 'ArrowUp' || key === 'ArrowDown') {
       const j = key === 'ArrowUp' ? i - 1 : i + 1;
@@ -703,6 +758,14 @@
     let next;
     if (target && target !== n.parent) {
       moveTo(n, target.id);
+      return;
+    }
+    if (aroundMode() && n.depth === 1) {
+      // All around: a branch dropped on the board turns to where it was dropped; on the root,
+      // it goes back to where the layout puts it.
+      const angle = target ? null : Core.angleOf(n.cx + n.w / 2 - (root.cx + root.w / 2), n.cy - root.cy);
+      next = attempt(() => Edit.setAngle(data, n.id, angle));
+      if (!next || !commit(next)) render(true);
       return;
     }
     // Dropped on its own parent: back in place. Dropped on the board: it stays where it is.
@@ -872,7 +935,50 @@
     zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-e.deltaY * 0.0015));
   }, { passive: false });
 
+  const KEY_VEC = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+  const GROW_KEY = { right: 'ArrowRight', left: 'ArrowLeft', down: 'ArrowDown', up: 'ArrowUp' };
+  const BACK = { ArrowUp: 'ArrowDown', ArrowDown: 'ArrowUp', ArrowLeft: 'ArrowRight', ArrowRight: 'ArrowLeft' };
+
+  // The shown node among `list` nearest to n in the key's direction.
+  function nearest(n, list, key) {
+    const [vx, vy] = KEY_VEC[key];
+    let best = null, score = Infinity;
+    list.forEach((m) => {
+      if (m === n || m.el.hidden) return;
+      const dx = m.cx + m.w / 2 - (n.cx + n.w / 2), dy = m.cy - n.cy;
+      const along = dx * vx + dy * vy;
+      if (along <= 1) return;
+      const s = along + 2 * Math.abs(dx * vy - dy * vx);
+      if (s < score) { best = m; score = s; }
+    });
+    return best;
+  }
+
+  // All around: from the root, an arrow goes to the branch that way. On a node, the way its
+  // items grow goes in, the opposite way goes back, and the other two go to the nearest node
+  // (a branch, or one at the same depth in the same branch).
+  function navigateAround(n, key) {
+    if (n.depth === 0) {
+      const b = nearest(n, n.kids, key);
+      if (b) focusNode(b.id);
+      return;
+    }
+    const list = n.grow === 'down' || n.grow === 'up';
+    const into = n.depth === 1 || !list ? GROW_KEY[n.grow] : n.dir === 'left' ? 'ArrowLeft' : 'ArrowRight';
+    if (key === into) {
+      if (!n.kids.length) return;
+      if (!n.open) toggle(n);
+      focusNode(n.kids[0].id);
+    } else if (key === BACK[into]) {
+      focusNode(n.parent.id);
+    } else {
+      const m = nearest(n, n.depth === 1 ? root.kids : shown.filter((x) => x.depth === n.depth && x.branch === n.branch), key);
+      if (m) focusNode(m.id);
+    }
+  }
+
   function navigate(n, key) {
+    if (aroundMode()) { navigateAround(n, key); return; }
     if (key === 'ArrowUp' || key === 'ArrowDown') {
       if (n.depth === 0) return;
       const down = key === 'ArrowDown';
@@ -1763,6 +1869,13 @@
   $('zoomOut').addEventListener('click', () => zoomCentre(1 / 1.15));
   $('zoomFit').addEventListener('click', fit);
   $('resetLayout').addEventListener('click', resetLayout);
+  layoutPick.addEventListener('change', () => {
+    const next = attempt(() => Edit.setLayout(data, layoutPick.value));
+    if (!next) { layoutPick.value = aroundMode() ? 'around' : 'sides'; return; }
+    commit(next);
+    autoFit = true;
+    fit();
+  });
   $('undo').addEventListener('click', undo);
   $('redo').addEventListener('click', redo);
   $('save').addEventListener('click', () => save(false));

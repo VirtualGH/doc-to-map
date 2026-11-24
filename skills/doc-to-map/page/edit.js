@@ -209,11 +209,36 @@ const Edit = (() => {
     });
   }
 
+  // The page's view: Two sides keeps its offsets in view.positions; All around keeps its own
+  // offsets and the branch angles in view.around, so switching never mixes them.
+  const LAYOUTS = ['sides', 'around'];
+  const aroundOn = (d) => !!(d.view && d.view.layout === 'around');
+
+  function viewOf(d) {
+    if (!d.view || typeof d.view !== 'object') d.view = {};
+    return d.view;
+  }
+
+  // Drops empty parts of the view, so a map that's back to the default saves as it was.
+  function tidyView(d) {
+    const v = d.view;
+    if (!v) return d;
+    if (v.positions && !Object.keys(v.positions).length) delete v.positions;
+    if (v.around) {
+      ['positions', 'angles'].forEach((k) => { if (v.around[k] && !Object.keys(v.around[k]).length) delete v.around[k]; });
+      if (!Object.keys(v.around).length) delete v.around;
+    }
+    return d;
+  }
+
+  // Offsets in both layouts, and branch angles.
   function dropPositions(d, ids) {
-    const pos = d.view && d.view.positions;
-    if (!pos) return;
-    ids.forEach((id) => { delete pos[id]; });
-    if (!Object.keys(pos).length) delete d.view.positions;
+    const v = d.view;
+    if (!v) return;
+    [v.positions, v.around && v.around.positions, v.around && v.around.angles].forEach((store) => {
+      if (store) ids.forEach((id) => { delete store[id]; });
+    });
+    tidyView(d);
   }
 
   // ---------------------------------------------------------------- operations
@@ -403,21 +428,58 @@ const Edit = (() => {
     return check(d);
   }
 
-  // A node's drag offset on the board, saved in view.positions. [0, 0] clears it.
+  // A node's drag offset on the board, saved with the layout in use. [0, 0] clears it.
   function setPosition(data, id, xy) {
     const d = copy(data);
     find(index(d), id);
     const x = Math.round(Number(xy[0]) || 0), y = Math.round(Number(xy[1]) || 0);
-    if (!d.view || typeof d.view !== 'object') d.view = {};
-    const pos = Object.assign({}, d.view.positions);
+    const v = viewOf(d);
+    let pos;
+    if (aroundOn(d)) {
+      v.around = Object.assign({}, v.around);
+      pos = v.around.positions = Object.assign({}, v.around.positions);
+    } else {
+      pos = v.positions = Object.assign({}, v.positions);
+    }
     if (x || y) pos[id] = [x, y]; else delete pos[id];
-    if (Object.keys(pos).length) d.view.positions = pos; else delete d.view.positions;
+    return tidyView(d);
+  }
+
+  // Clears the offsets of the layout in use (and, in All around, the branch angles).
+  function resetPositions(data) {
+    const d = copy(data);
+    if (!d.view) return d;
+    if (aroundOn(d)) delete d.view.around; else delete d.view.positions;
     return d;
   }
 
-  function resetPositions(data) {
+  // 'sides' (the default, left and right of the root) or 'around' (branches all around it).
+  function setLayout(data, layout) {
+    if (!LAYOUTS.includes(layout)) throw new EditError('“' + layout + '” isn’t a layout this map knows.');
     const d = copy(data);
-    if (d.view) delete d.view.positions;
+    const v = viewOf(d);
+    if (layout === 'sides') delete v.layout; else v.layout = layout;
+    if (!Object.keys(v).length) delete d.view;
+    return d;
+  }
+
+  // All around: pins a branch at an angle (degrees clockwise from 12 o'clock), or with null lets
+  // the layout choose again. Either way its own offset goes.
+  function setAngle(data, id, angle) {
+    const d = copy(data), t = index(d);
+    const n = find(t, id);
+    if (n.parent !== t.root.id) throw new EditError('Only branches (the root’s children) turn around the root.');
+    const v = viewOf(d);
+    v.around = Object.assign({}, v.around);
+    const angles = v.around.angles = Object.assign({}, v.around.angles);
+    if (angle === null || angle === undefined) delete angles[id];
+    else angles[id] = ((Math.round(Number(angle) || 0) % 360) + 360) % 360;
+    if (v.around.positions) {
+      v.around.positions = Object.assign({}, v.around.positions);
+      delete v.around.positions[id];
+    }
+    tidyView(d);
+    if (!Object.keys(v).length) delete d.view;
     return d;
   }
 
@@ -587,7 +649,7 @@ const Edit = (() => {
   return {
     EditError, History, TRACKED, FIELDS, MAX_LABEL,
     copy, check, addChild, addSibling, update, remove, dissolve, move, setSide, setPosition, resetPositions,
-    clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash
+    setLayout, setAngle, LAYOUTS, clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash
   };
 })();
 
