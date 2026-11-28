@@ -267,6 +267,32 @@ test('setAngle pins a branch, keeps it in 0..359, clears its offset; null unpins
   throwsEdit(() => Edit.setAngle(d, 'a1', 90), /branches/);
 });
 
+test('setColor gives a node its own colour; null gives back its parent’s; the root has none', () => {
+  const Core = require('../skills/doc-to-map/page/core.js');
+  let d = Edit.setColor(map(), 'a2', 5);
+  assert.strictEqual(node(d, 'a2').color, 5);
+  assert.strictEqual(node(d, 'a2').edited, undefined, 'a colour isn’t a tracked edit: a refresh keeps it anyway');
+  const t = Core.buildTree(d);
+  assert.deepStrictEqual(['a', 'a1', 'a2', 'a2x'].map((id) => t.byId.get(id).color), [1, 1, 5, 5], 'what’s inside takes it');
+  d = Edit.setColor(d, 'a', 3);
+  assert.deepStrictEqual(['a', 'a1', 'a2', 'a2x'].map((id) => Core.buildTree(d).byId.get(id).color), [3, 3, 5, 5]);
+  d = Edit.setColor(d, 'a2', null);
+  assert.ok(!('color' in node(d, 'a2')));
+  assert.strictEqual(Core.buildTree(d).byId.get('a2x').color, 3);
+  throwsEdit(() => Edit.setColor(d, 'r', 2), /root/);
+  throwsEdit(() => Edit.setColor(d, 'a', null), /branch always has a colour/);
+  throwsEdit(() => Edit.setColor(d, 'a1', 10), /1 to 9/);
+  throwsEdit(() => Edit.check(Object.assign(map(), { nodes: map().nodes.map((n) => (n.id === 'r' ? Object.assign({}, n, { color: 1 }) : n)) })), /bad colour/);
+});
+
+test('an item that becomes a branch keeps its own colour; a branch that becomes an item loses its', () => {
+  let d = Edit.setColor(map(), 'a2', 7);
+  d = Edit.move(d, 'a2', 'r');
+  assert.strictEqual(node(d, 'a2').color, 7);
+  d = Edit.move(d, 'b', 'a');
+  assert.ok(!('color' in node(d, 'b')), 'it takes its new branch’s colour');
+});
+
 test('resetPositions clears only the layout in use', () => {
   let d = Edit.setLayout(map(), 'around');
   d = Edit.setAngle(Edit.setPosition(d, 'a1', [5, 5]), 'b', 200);
@@ -296,6 +322,64 @@ test('check refuses broken data', () => {
   throwsEdit(() => Edit.check(dup), /share the id/);
   const link = map(); link.links.push({ id: 'l2', from: 'a1', to: 'gone' });
   throwsEdit(() => Edit.check(link), /link/);
+  const twice = map(); twice.links.push({ id: 'l1', from: 'a1', to: 'b' });
+  throwsEdit(() => Edit.check(twice), /share an id/);
+  const self = map(); self.links.push({ id: 'l2', from: 'a1', to: 'a1' });
+  throwsEdit(() => Edit.check(self), /own item/);
+  const kind = map(); kind.links.push({ id: 'l2', from: 'a1', to: 'b', type: 'causes' });
+  throwsEdit(() => Edit.check(kind), /“causes” isn’t a link type/);
+});
+
+test('addLink adds the user’s link; refusals', () => {
+  const before = map();
+  const { data, id } = Edit.addLink(before, 'a1', 'b', 'depends-on', '  needs B ');
+  assert.strictEqual(id, 'ul1');
+  assert.deepStrictEqual(data.links[1], { id: 'ul1', from: 'a1', to: 'b', type: 'depends-on', label: 'needs B', origin: 'user' });
+  assert.deepStrictEqual(before, map(), 'the input is never changed');
+  assert.strictEqual(Edit.addLink(data, 'b', 'a1', 'depends-on').id, 'ul2', 'the other way round is another link');
+  assert.deepStrictEqual(Edit.addLink(map(), 'a1', 'b').data.links[1].type, 'relates', 'relates is the default');
+  throwsEdit(() => Edit.addLink(map(), 'a1', 'a1'), /itself/);
+  throwsEdit(() => Edit.addLink(map(), 'a1', 'gone'), /no longer in the map/);
+  throwsEdit(() => Edit.addLink(map(), 'a1', 'b', 'causes'), /isn’t a link type/);
+  throwsEdit(() => Edit.addLink(map(), 'a1', 'b', 'relates', 'two\nlines'), /one line/);
+  throwsEdit(() => Edit.addLink(map(), 'a1', 'b', 'relates', 'x'.repeat(81)), /under 80/);
+  throwsEdit(() => Edit.addLink(data, 'a1', 'b', 'depends-on'), /already have that link/);
+  throwsEdit(() => Edit.addLink(map(), 'b1', 'a2x', 'relates'), /already have that link/, 'relates has no direction');
+  assert.ok(Edit.addLink(map(), 'b1', 'a2x', 'supports'), 'another type is another link');
+});
+
+test('updateLink changes the user’s link; Claude’s link becomes the user’s and the original is kept out', () => {
+  const mine = Edit.addLink(map(), 'a1', 'b', 'relates').data;
+  const relabelled = Edit.updateLink(mine, 'ul1', { label: 'see B', type: 'supports' });
+  assert.deepStrictEqual(relabelled.links[1], { id: 'ul1', from: 'a1', to: 'b', type: 'supports', label: 'see B', origin: 'user' });
+  assert.ok(!relabelled.removedLinks, 'the user’s own link leaves no trace');
+  const turned = Edit.updateLink(relabelled, 'ul1', { reverse: true, label: '' });
+  assert.deepStrictEqual(turned.links[1], { id: 'ul1', from: 'b', to: 'a1', type: 'supports', origin: 'user' });
+
+  const claude = Edit.updateLink(map(), 'l1', { type: 'blocks' });
+  assert.deepStrictEqual(claude.links, [{ id: 'l1', from: 'a2x', to: 'b1', type: 'blocks', origin: 'user' }]);
+  assert.deepStrictEqual(claude.removedLinks, [{ from: 'a2x', to: 'b1', type: 'relates' }]);
+  assert.deepStrictEqual(Edit.updateLink(map(), 'l1', { type: 'relates', label: '' }), map(), 'no change, no trace');
+  const both = Edit.addLink(Edit.addLink(map(), 'a1', 'b', 'blocks').data, 'b', 'a1', 'blocks').data;
+  throwsEdit(() => Edit.updateLink(both, 'ul1', { reverse: true }), /already have that link/);
+  throwsEdit(() => Edit.updateLink(map(), 'nope', { label: 'x' }), /no longer in the map/);
+});
+
+test('removeLink and acceptLink; removing a node drops its link records', () => {
+  const d = map();
+  d.links.push({ id: 'l2', from: 'a1', to: 'b1', type: 'contradicts', suggested: true });
+  const gone = Edit.removeLink(d, 'l1');
+  assert.deepStrictEqual(gone.links.map((l) => l.id), ['l2']);
+  assert.deepStrictEqual(gone.removedLinks, [{ from: 'a2x', to: 'b1', type: 'relates' }]);
+  const rejected = Edit.removeLink(gone, 'l2');
+  assert.deepStrictEqual(rejected.removedLinks[1], { from: 'a1', to: 'b1', type: 'contradicts', suggested: true });
+  const accepted = Edit.acceptLink(d, 'l2');
+  assert.deepStrictEqual(accepted.links[1], { id: 'l2', from: 'a1', to: 'b1', type: 'contradicts', origin: 'user' });
+  throwsEdit(() => Edit.acceptLink(d, 'l1'), /Only Claude’s suggestions/);
+  const mine = Edit.addLink(map(), 'a1', 'b').data;
+  assert.ok(!Edit.removeLink(mine, 'ul1').removedLinks, 'the user’s own link just goes');
+  assert.deepStrictEqual(Edit.remove(rejected, 'b').data.removedLinks, undefined, 'b1 went, and its records with it');
+  assert.deepStrictEqual(Edit.dissolve(rejected, 'a2x').data.removedLinks, [{ from: 'a1', to: 'b1', type: 'contradicts', suggested: true }]);
 });
 
 test('history: undo, redo, merge, drop and the limit', () => {

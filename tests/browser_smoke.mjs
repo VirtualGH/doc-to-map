@@ -267,6 +267,25 @@ async function main() {
       JSON.stringify(chloro.tags) === '["exam","cells"]' && JSON.stringify(chloro.edited) === '["status","tags"]', JSON.stringify(chloro));
     check('the form shows the cleaned value', (await cdp.eval('document.querySelector("[data-field=tags]").value')) === 'exam, cells');
     await shot(cdp, 'edit-form');
+
+    // Colour: the item and what's inside it take it; Like its parent gives back its parent's.
+    const colourOf = (label, parent) => cdp.eval(`(() => { const n = [...document.querySelectorAll('.node')].find((x) => x.node.raw.label === ${JSON.stringify(label)}).node;
+      return (${parent ? 'n.parent' : 'n'}).el.style.getPropertyValue('--c'); })()`);
+    await cdp.eval('document.querySelector("[data-field=colour-6]").click()');
+    await wait(300);
+    check('a swatch gives an item its colour, and what’s inside takes it', (await find('Chloroplasts')).color === 6 &&
+      (await colourOf('Chloroplasts')) === 'var(--b6)' && (await colourOf('Thylakoids')) === 'var(--b6)' &&
+      await cdp.eval('document.querySelector("[data-field=colour-6]").getAttribute("aria-pressed") === "true"'));
+    await shot(cdp, 'colour');
+    await cdp.eval('document.querySelector("[data-field=colour-parent]").click()');
+    await wait(300);
+    check('Like its parent gives the item its parent’s colour again', !('color' in await find('Chloroplasts')) &&
+      (await colourOf('Chloroplasts')) === (await colourOf('Chloroplasts', true)) && (await colourOf('Thylakoids')) !== 'var(--b6)');
+    await cdp.eval('document.getElementById("undo").click()');
+    await wait(300);
+    check('Undo brings the colour back', (await find('Chloroplasts')).color === 6 && (await colourOf('Thylakoids')) === 'var(--b6)');
+    await cdp.eval('document.getElementById("redo").click()');
+    await wait(300);
     await cdp.eval('document.querySelector("[data-field=done]").click()');
     await wait(100);
     check('Done goes back to reading, with the notes shown', await cdp.eval('!!document.querySelector("#panel .notes") && /You changed the status and tags/.test(document.getElementById("panel").textContent)'));
@@ -474,8 +493,21 @@ async function main() {
     await press(cdp, 'ArrowRight', ['alt']);
     check('Alt+Right turns that branch 15° clockwise', ((await data()).view.around.angles || {})[up.id] === (up.angle + 15) % 360, JSON.stringify((await data()).view.around));
     const calvinAt = await centreOf('Calvin cycle');
-    const dropAt = [rootAt[0] - 250, rootAt[1] + 140];
-    const hitNode = await cdp.eval(`!!document.elementFromPoint(${dropAt[0]}, ${dropAt[1]}).closest('.node')`);
+    // An empty spot of the map on a ring round the root, well away from where the branch is.
+    const freeSpot = await cdp.eval(`(() => {
+      const [cx, cy] = ${JSON.stringify(rootAt)}, from = ${angleTo(calvinAt, rootAt)};
+      for (const r of [290, 250, 330]) for (let k = 0; k < 36; k++) {
+        const a = (from + 180 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 10 + 360) % 360;
+        if (Math.abs(((a - from + 540) % 360) - 180) < 60) continue;
+        const x = cx + r * Math.sin(a * Math.PI / 180), y = cy - r * Math.cos(a * Math.PI / 180);
+        if (x < 20 || y < 20 || x > innerWidth - 20 || y > innerHeight - 20) continue;
+        const el = document.elementFromPoint(x, y);
+        if (el && !el.closest('.node') && el.closest('#map')) return [Math.round(x), Math.round(y)];
+      }
+      return null;
+    })()`);
+    const hitNode = !freeSpot, dropAt = freeSpot || [rootAt[0] - 250, rootAt[1] + 140];
+    check('an empty spot of the map to drop the branch on', !hitNode);
     await mouse(cdp, 'mousePressed', calvinAt);
     for (let i = 1; i <= 12; i++) {
       await mouse(cdp, 'mouseMoved', [calvinAt[0] + (dropAt[0] - calvinAt[0]) * i / 12, calvinAt[1] + (dropAt[1] - calvinAt[1]) * i / 12]);
@@ -499,6 +531,103 @@ async function main() {
     await pickLayout('sides');
     const sidesView = (await data()).view;
     check('Two sides again: the angle is kept for next time', !sidesView.layout && sidesView.around.angles[up.id] === (up.angle + 15) % 360);
+
+    // Links: add one by picking on the map, change it, delete it; a suggestion; focus mode.
+    const linksPage = path.join(tmp, 'links.map.html');
+    python(path.join(SCRIPTS, 'build.py'), path.join(ROOT, 'examples', 'photosynthesis.outline.txt'), '-o', linksPage, '--keep-outline');
+    await open(cdp, linksPage);
+    const linkOf = async (from, to) => (await data()).links.find((l) => l.from === from && l.to === to);
+    const field = (name) => `document.querySelector('[data-field="${name}"]')`;
+    const setField = (name, value, ev = 'change') => cdp.eval(`(() => { const c = ${field(name)}; c.value = ${JSON.stringify(value)}; c.dispatchEvent(new Event('${ev}')); })()`);
+    const pressField = async (name) => { await cdp.eval(`${field(name)}.click()`); await wait(300); };
+    // What the link labels on the map say right now.
+    const labelOf = () => cdp.eval(`[...document.querySelectorAll('#linkEdges text.xlabel')].map((t) => t.textContent)`);
+    await click(cdp, 'Light reactions');
+    await press(cdp, 'l');
+    check('L opens the link form, and the map waits for a pick', (await h2()) === 'Link from “Light reactions”' &&
+      await cdp.eval('document.getElementById("map").classList.contains("picking")'));
+    await click(cdp, 'Temperature');
+    await shot(cdp, 'link-form');
+    check('clicking an item picks it, without selecting it', (await cdp.eval(`${field('link-to')}.value`)) === 'temperature' &&
+      (await h2()) === 'Link from “Light reactions”');
+    await setField('link-type', 'contradicts');
+    await setField('link-label', 'more heat, more light?', 'input');
+    await pressField('link-add');
+    let made = await linkOf('light', 'temperature');
+    check('Add makes the user’s link, with its type and label', made && made.origin === 'user' && made.type === 'contradicts' &&
+      made.label === 'more heat, more light?' && /Linked “Light reactions” to “Temperature”/.test(await toastNow()), JSON.stringify(made));
+    check('the linked item gets a ring, and the label shows', await cdp.eval(`[...document.querySelectorAll('.node.linked')].map((w) => w.node.raw.label).includes('Temperature')`) &&
+      (await labelOf()).includes('≠ more heat, more light?'), JSON.stringify(await labelOf()));
+    await click(cdp, 'Exam tip');
+    check('away from it, only the ≠ mark of a contradiction shows', (await labelOf()).includes('≠') && !(await labelOf()).some((t) => t.includes('more heat')));
+    // The pointer over a link shows its label.
+    const mid = await cdp.eval(`(() => {
+      const o = [...document.querySelectorAll('#linkEdges path.xhit')][1];
+      const p = o.getPointAtLength(o.getTotalLength() / 2), m = o.getScreenCTM();
+      return [p.x * m.a + p.y * m.c + m.e, p.x * m.b + p.y * m.d + m.f];
+    })()`);
+    await mouse(cdp, 'mouseMoved', mid, { buttons: 0 });
+    await wait(200);
+    check('the pointer over a link shows its label', (await labelOf()).includes('needs ATP and NADPH'), JSON.stringify(await labelOf()));
+    await mouse(cdp, 'mouseMoved', [5, 5], { buttons: 0 });
+    // Edit mode: label, direction, delete and undo.
+    await click(cdp, 'Light reactions');
+    await pressField('edit');
+    await cdp.eval('document.getElementById("panel").scrollTop = 1e6');
+    await shot(cdp, 'link-edit');
+    await setField('link-label-' + made.id, 'heat');
+    await pressField('link-reverse-' + made.id);
+    made = (await data()).links.find((l) => l.id === made.id);
+    check('Edit changes the label and turns the link round', made.label === 'heat' && made.from === 'temperature' && made.to === 'light', JSON.stringify(made));
+    await pressField('link-delete-' + made.id);
+    check('× deletes it, with Undo in the message', !(await data()).links.some((l) => l.id === made.id) && /Deleted the link/.test(await toastNow()));
+    await cdp.eval('[...document.querySelectorAll("#toast button")].find((b) => b.textContent === "Undo").click()');
+    await wait(300);
+    check('Undo brings it back', (await data()).links.some((l) => l.id === made.id));
+    await pressField('done');
+    // Claude's suggestion: Accept, undo, Reject.
+    await click(cdp, 'Temperature');
+    check('a suggestion says it’s Claude’s, with Accept and Reject', /Suggested by Claude/.test(await panelText()));
+    const sug = (await data()).links.find((l) => l.suggested);
+    await pressField('accept-' + sug.id);
+    const acc = (await data()).links.find((l) => l.id === sug.id);
+    check('Accept makes it the user’s link', acc.origin === 'user' && !acc.suggested, JSON.stringify(acc));
+    await press(cdp, 'z', ['ctrl']);
+    await wait(300);
+    await pressField('reject-' + sug.id);
+    const rej = await data();
+    check('Reject removes it and remembers it', !rej.links.some((l) => l.id === sug.id) &&
+      JSON.stringify(rej.removedLinks) === JSON.stringify([{ from: 'temperature', to: 'rubisco', type: 'relates', suggested: true }]), JSON.stringify(rej.removedLinks));
+    // Focus mode.
+    await click(cdp, 'Calvin cycle');
+    await press(cdp, 'f');
+    await wait(400);
+    const dimmed = () => cdp.eval(`[...document.querySelectorAll('.node')].filter((w) => !w.hidden && w.classList.contains('dim')).map((w) => w.node.raw.label)`);
+    let dim = await dimmed();
+    check('F focuses: the rest dims, and linked items unfold and stay lit', dim.includes('Exam tip') && !dim.includes('Reduction') &&
+      !dim.includes('Rubisco') && !dim.includes('Stroma') && dim.includes('Thylakoids') && !(await cdp.eval(`[...document.querySelectorAll('.node')].find((w) => w.node.raw.label === 'Rubisco').hidden`)) &&
+      /Focus on “Calvin cycle”/.test(await cdp.eval('document.getElementById("result").textContent')), JSON.stringify(dim));
+    await shot(cdp, 'focus');
+    await click(cdp, 'Exam tip');
+    dim = await dimmed();
+    check('focus follows the selection', !dim.includes('Exam tip') && dim.includes('Reduction'), JSON.stringify(dim));
+    await press(cdp, 'Escape');
+    await press(cdp, 'Escape');
+    await wait(300);
+    check('Esc on the board leaves focus mode', (await dimmed()).length === 0 && !(await cdp.eval('document.getElementById("result").textContent')));
+    // What Claude gets, and the saved file.
+    const linkText = await cdp.eval('docToMap.changes()');
+    check('Copy for Claude lists the links added and removed', linkText.includes('Links added by the user:\n- #temperature "Temperature" -> #light "Light reactions" · contradicts · "heat"') &&
+      linkText.includes('- #temperature "Temperature" -> #rubisco "Rubisco" · relates (Claude\'s suggestion)'), linkText);
+    fs.writeFileSync(linksPage, await cdp.eval('docToMap.pageText()'), 'utf8');
+    const linkOutline = python(path.join(SCRIPTS, 'read.py'), linksPage);
+    const baseLinks = python(path.join(SCRIPTS, 'read.py'), linksPage, '--base');
+    check('read.py shows the user’s link, and the base remembers the rejected suggestion',
+      linkOutline.includes('-> #light contradicts user :: heat') && !baseLinks.includes('-> #light contradicts') &&
+      baseLinks.includes('// suggestion rejected by the user: #temperature -> #rubisco relates'), linkOutline + '\n---\n' + baseLinks);
+    await pickLayout('around');
+    check('All around: every link has a path', await cdp.eval(`[...document.querySelectorAll('#linkEdges path.xlink')].every((p) => p.style.display === 'none' || /^M[-\\d.]+ [-\\d.]+ C/.test(p.getAttribute('d')))`));
+    await shot(cdp, 'links-around');
 
     // Phone width.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });

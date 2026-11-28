@@ -22,6 +22,9 @@ FORMAT = "doc-to-map"
 SCHEMA = 1
 LAYOUTS = ("sides", "around")  # view.layout; LAYOUTS in edit.js
 LINK_TYPES = ("relates", "depends-on", "blocks", "contradicts", "example-of", "supports")
+UNDIRECTED = ("relates", "contradicts")  # no arrow: B -> A is the same link as A -> B
+LINK_FLAGS = ("user", "suggested")  # outline words after a link's type: origin user, or Claude's suggestion
+LONG_LINK_LABEL = 80
 ORIGINS = ("source", "user", "claude")
 TONES = ("done", "partial", "todo", "open", "parked", "closed", "risk", "blocked")
 HEADER_KEYS = ("title", "subtitle", "source", "lang", "focus", "layout", "preset", "built", "credit", "id")
@@ -285,14 +288,29 @@ def _parse_attrs(spec, lineno, node, problems):
 def _parse_link(rest, source, lineno, links, problems):
     spec, _, label = rest.partition("::")
     toks = spec.split()
-    if not toks or len(toks) > 2:
-        problems.append(f"line {lineno}: write a link as '-> #id type :: label' (type and label are optional).")
+    flags = [t for t in toks[1:] if t in LINK_FLAGS]
+    words = [t for t in toks[1:] if t not in LINK_FLAGS]
+    if not toks or len(words) > 1 or len(flags) > 1:
+        problems.append(f"line {lineno}: write a link as '-> #id type :: label', or '-> #id type suggested :: label' "
+                        "for your own suggestion (type and label are optional).")
         return
-    link = {"_from": source, "to": toks[0].lstrip("#"), "type": toks[1] if len(toks) > 1 else "relates",
-            "_line": lineno}
+    link = {"_from": source, "to": toks[0].lstrip("#"), "type": words[0] if words else "relates", "_line": lineno}
+    if flags:
+        link["_flag"] = flags[0]
     if label.strip():
         link["label"] = label.strip()
     links.append(link)
+
+
+def same_link(a, b):
+    """Two links that say the same thing: the same ends and type, either way round for the types
+    without a direction. sameLink in edit.js."""
+    ta, tb = a.get("type", "relates"), b.get("type", "relates")
+    if ta != tb:
+        return False
+    if a.get("from") == b.get("from") and a.get("to") == b.get("to"):
+        return True
+    return ta in UNDIRECTED and a.get("from") == b.get("to") and a.get("to") == b.get("from")
 
 
 def _slug(label):
@@ -346,8 +364,10 @@ def _check_node(nd, preset, topic, source_ids, problems):
             problems.append(f"{at}: origin must be one of: {', '.join(ORIGINS)}.")
         elif topic and nd["origin"] == "source":
             problems.append(f"{at}: this map has no source, so nothing in it can be origin=source.")
-    if ("side" in nd or "color" in nd) and _depth(nd) != 1:
-        problems.append(f"{at}: left, right and c1..c9 go only on branches (the root's children).")
+    if "side" in nd and _depth(nd) != 1:
+        problems.append(f"{at}: left and right go only on branches (the root's children).")
+    if "color" in nd and _depth(nd) == 0:
+        problems.append(f"{at}: the root has no colour; c1..c9 go on branches and items.")
     src = nd.get("src")
     if src:
         if not source_ids:
@@ -372,6 +392,13 @@ def _resolve_links(links, ids, problems):
         link = {"id": f"l{k}", "from": frm, "to": ln["to"], "type": ln["type"]}
         if ln.get("label"):
             link["label"] = ln["label"]
+        if ln.get("_flag") == "user":
+            link["origin"] = "user"
+        elif ln.get("_flag") == "suggested":
+            link["suggested"] = True
+        twin = next((j for j, o in enumerate(out) if same_link(o, link)), None)
+        if twin is not None:
+            problems.append(f"{at}: the same link is already on line {links[twin]['_line']}.")
         out.append(link)
     return out
 
@@ -423,6 +450,14 @@ def fill_defaults(data):
         if "color" not in b:
             b["color"] = free[k % len(free)]
             k += 1
+    links = [ln for ln in data.get("links") or [] if isinstance(ln, dict)]
+    used, k = {ln.get("id") for ln in links}, 1
+    for ln in links:
+        if "id" not in ln:
+            while f"l{k}" in used:
+                k += 1
+            ln["id"] = f"l{k}"
+            used.add(ln["id"])
     return data
 
 
@@ -479,6 +514,8 @@ def validate_data(data):
             problems.append(f"{at}: side must be left or right.")
         if "color" in n and not (isinstance(n["color"], int) and 1 <= n["color"] <= 9):
             problems.append(f"{at}: color must be 1 to 9.")
+        elif "color" in n and n.get("parent") is None:
+            problems.append(f"{at}: the root has no colour.")
         if "src" in n and not isinstance(n["src"], dict):
             problems.append(f"{at}: src must be an object.")
         if "stale" in n and not isinstance(n["stale"], bool):
@@ -498,11 +535,30 @@ def validate_data(data):
                 todo.extend(c["id"] for c in kids.get(nid, []))
         if len(seen) != len(nodes):
             problems.append("Some nodes can't be reached from the root: their parents form a loop.")
+    link_ids = set()
     for i, ln in enumerate(data.get("links") or []):
         if not isinstance(ln, dict) or ln.get("from") not in ids or ln.get("to") not in ids:
             problems.append(f"links[{i}]: 'from' and 'to' must be node ids.")
-        elif ln.get("type", "relates") not in LINK_TYPES:
+            continue
+        if ln["from"] == ln["to"]:
+            problems.append(f"links[{i}]: a link can't point back to its own node.")
+        if ln.get("type", "relates") not in LINK_TYPES:
             problems.append(f"links[{i}]: unknown type '{ln.get('type')}'.")
+        if "id" in ln:
+            if not isinstance(ln["id"], str) or not ID_RE.match(ln["id"]) or ln["id"] in link_ids:
+                problems.append(f"links[{i}]: the id must be unique, with only letters, digits, '-' and '_'.")
+            link_ids.add(ln["id"])
+        if "label" in ln and not (isinstance(ln["label"], str) and "\n" not in ln["label"]):
+            problems.append(f"links[{i}]: the label must be one line of text.")
+        if ln.get("origin", "user") != "user":
+            problems.append(f"links[{i}]: origin can only be 'user' (Claude's links have none).")
+        if "suggested" in ln and ln["suggested"] is not True:
+            problems.append(f"links[{i}]: suggested can only be true.")
+    removed_links = data.get("removedLinks", [])
+    if not (isinstance(removed_links, list) and all(
+            isinstance(r, dict) and isinstance(r.get("from"), str) and isinstance(r.get("to"), str)
+            and r.get("type", "relates") in LINK_TYPES for r in removed_links)):
+        problems.append("removedLinks must be a list of {from, to, type} objects.")
     removed = data.get("removed", [])
     if not (isinstance(removed, list) and all(isinstance(r, dict) and isinstance(r.get("id"), str) and all(
             r.get(k) is None or isinstance(r[k], str) for k in ("parent", "into")) for r in removed)):
@@ -580,6 +636,11 @@ def keep_layout(view, outline_view):
     return dict(view, layout=layout) if layout else view
 
 
+def trim_removed_links(entries, ids):
+    """The links the user deleted (or suggestions they rejected) whose two ends are still in the map."""
+    return [r for r in entries or [] if isinstance(r, dict) and r.get("from") in ids and r.get("to") in ids]
+
+
 def carry_over(old, new):
     """When a map is rebuilt from its outline over the same map (same meta.id), keeps what the
     outline doesn't hold: the page's view and positions, the inbox, study data, the removed list,
@@ -596,6 +657,9 @@ def carry_over(old, new):
     removed = [r for r in old.get("removed") or [] if isinstance(r, dict) and r.get("id") not in ids]
     if removed:
         new["removed"] = removed
+    removed_links = trim_removed_links(old.get("removedLinks"), ids)
+    if removed_links:
+        new["removedLinks"] = removed_links
     old_nodes = {n.get("id"): n for n in old.get("nodes") or [] if isinstance(n, dict)}
     for n in new["nodes"]:
         orig = (old_nodes.get(n["id"]) or {}).get("orig")
@@ -703,6 +767,14 @@ def changes_text(data, file=None, unsaved=False):
             line += f" (what was inside is now under {ref_id(r['into'])})"
         removed.append(line)
 
+    def link_line(ln):
+        line = f"- {ref_id(ln.get('from'))} -> {ref_id(ln.get('to'))} · {ln.get('type', 'relates')}"
+        return line + (f" · {q(ln['label'])}" if ln.get("label") else "")
+
+    links_added = [link_line(ln) for ln in data.get("links") or [] if ln.get("origin") == "user"]
+    links_removed = [link_line(r) + (" (Claude's suggestion)" if r.get("suggested") else "")
+                     for r in data.get("removedLinks") or []]
+
     meta = data["meta"]
     out = [f"Changes in the doc-to-map map {q(meta.get('title'))}"]
     if file:
@@ -711,7 +783,8 @@ def changes_text(data, file=None, unsaved=False):
     if unsaved:
         out.append("Not saved yet: these changes are only in the browser, not in the file.")
     sections = (("Added by the user", added), ("Changed by the user", changed), ("Moved by the user", moved),
-                ("Reordered by the user", reordered), ("Removed by the user", removed), ("Notes by the user", notes))
+                ("Reordered by the user", reordered), ("Removed by the user", removed), ("Notes by the user", notes),
+                ("Links added by the user", links_added), ("Links removed by the user", links_removed))
     if any(lines for _, lines in sections):
         for title, lines in sections:
             if lines:
@@ -819,6 +892,7 @@ def base_data(data):
             continue
         m = {"id": nid, "parent": b.parent[nid], "label": b.value(n, "label")}
         for key in NODE_KEYS[3:]:
+            # An item's own colour is the user's work; a branch's colour is part of what was built.
             if key in ("notes", "edited", "stale") or (key in ("side", "color") and m["parent"] != b.root):
                 continue
             v = b.value(n, key) if key in TRACKED else n.get(key)
@@ -842,7 +916,8 @@ def base_data(data):
 def base_outline(data, source_states=()):
     """The outline of the base, with every id. After the header, one comment per source on whether
     it changed; after the tree, one comment per node the user deleted or kept out of the source,
-    so a refresh can give the same item the same id."""
+    so a refresh can give the same item the same id, and one per link the user deleted or
+    suggestion they rejected, so Claude doesn't add it again."""
     head, _, body = to_outline(base_data(data)).partition("\n---\n")
     head_lines = [head] + [f"// source {name}: {state}" for name, state in source_states]
     tail = []
@@ -856,6 +931,9 @@ def base_outline(data, source_states=()):
         if n.get("stale"):
             tail.append(f"// kept for the user, not in the source: #{n['id']} "
                         f"{json.dumps(b.value(n, 'label'), ensure_ascii=False)}")
+    for r in data.get("removedLinks") or []:
+        what = "suggestion rejected by the user" if r.get("suggested") else "link deleted by the user"
+        tail.append(f"// {what}: #{r.get('from')} -> #{r.get('to')} {r.get('type', 'relates')}")
     return "\n".join(head_lines) + "\n---\n" + body + "".join(t + "\n" for t in tail)
 
 
@@ -916,6 +994,9 @@ def warnings(data):
         count = len(kids.get(n["id"], []))
         if count > CROWDED:
             out.append(f"'{n['label']}' has {count} children; consider splitting it into groups.")
+    for ln in data.get("links") or []:
+        if len(ln.get("label") or "") > LONG_LINK_LABEL:
+            out.append(f"The link label '{ln['label']}' is long; link labels read best in a few words.")
     return out
 
 
@@ -926,8 +1007,10 @@ def summary(data):
         return max([d] + [depth(c["id"], d + 1) for c in kids.get(nid, [])])
 
     root = kids[None][0]
+    links = data.get("links") or []
+    suggested = sum(1 for ln in links if ln.get("suggested"))
     return (f"{len(data['nodes'])} nodes, {len(kids.get(root['id'], []))} branches, "
-            f"{depth(root['id'])} levels, {len(data.get('links') or [])} links")
+            f"{depth(root['id'])} levels, {len(links)} links" + (f" ({suggested} suggested)" if suggested else ""))
 
 
 # ---------------------------------------------------------------- data -> outline
@@ -967,11 +1050,10 @@ def to_outline(data, ids=True):
     def walk(n, depth):
         pad = "  " * depth
         attrs = [f"#{n['id']}"] if ids else []
-        if depth == 1:
-            if n.get("side"):
-                attrs.append(n["side"])
-            if n.get("color"):
-                attrs.append(f"c{n['color']}")
+        if depth == 1 and n.get("side"):
+            attrs.append(n["side"])
+        if depth >= 1 and n.get("color"):
+            attrs.append(f"c{n['color']}")
         for flag in ("closed", "stale"):
             if n.get(flag):
                 attrs.append(flag)
@@ -1005,8 +1087,11 @@ def to_outline(data, ids=True):
             out.extend(f"{inner}~ {t}".rstrip() for t in n["notes"].split("\n"))
         for ln in links_from.get(n["id"], []):
             link = f"{inner}-> #{ln['to']}"
-            if ln.get("type", "relates") != "relates" or ln.get("label"):
+            flag = "user" if ln.get("origin") == "user" else "suggested" if ln.get("suggested") else ""
+            if ln.get("type", "relates") != "relates" or ln.get("label") or flag:
                 link += f" {ln.get('type', 'relates')}"
+            if flag:
+                link += f" {flag}"
             if ln.get("label"):
                 link += f" :: {ln['label']}"
             out.append(link)

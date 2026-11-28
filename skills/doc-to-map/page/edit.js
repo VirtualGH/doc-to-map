@@ -10,6 +10,10 @@ const Edit = (() => {
   const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
   const BAD_LABEL = /(?:^|\s)::(?:\s|$)/;
   const BROKEN = 'That change would break the map, so it wasn’t made: ';
+  const LINK_TYPES = ['relates', 'depends-on', 'blocks', 'contradicts', 'example-of', 'supports']; // LINK_TYPES in dtm.py
+  const UNDIRECTED = ['relates', 'contradicts']; // no arrow: B -> A is the same link as A -> B
+  const MAX_LINK_LABEL = 80;
+  const COLORS = 9; // the branch palette, --b1 to --b9 in style.css
 
   class EditError extends Error {
     constructor(message) {
@@ -81,6 +85,7 @@ const Edit = (() => {
       if (n.parent == null) roots++;
       if (n.kind !== undefined && !Object.prototype.hasOwnProperty.call(kinds, n.kind)) throw new EditError('“' + n.kind + '” isn’t a kind this map knows.');
       if (n.status !== undefined && !Object.prototype.hasOwnProperty.call(statuses, n.status)) throw new EditError('“' + n.status + '” isn’t a status this map knows.');
+      if (n.color !== undefined && (n.parent == null || !Number.isInteger(n.color) || n.color < 1 || n.color > COLORS)) throw new EditError(BROKEN + 'an item would have a bad colour.');
     });
     if (roots !== 1) throw new EditError(BROKEN + 'a map needs exactly one root.');
     data.nodes.forEach((n) => {
@@ -88,10 +93,75 @@ const Edit = (() => {
     });
     const t = index(data);
     if (subtree(t, t.root).length !== data.nodes.length) throw new EditError(BROKEN + 'items would form a loop.');
+    const linkIds = new Set();
     (data.links || []).forEach((l) => {
+      if (typeof l.id !== 'string' || linkIds.has(l.id)) throw new EditError(BROKEN + 'two links would share an id.');
+      linkIds.add(l.id);
       if (!ids.has(l.from) || !ids.has(l.to)) throw new EditError(BROKEN + 'a link would point nowhere.');
+      if (l.from === l.to) throw new EditError(BROKEN + 'a link would point back to its own item.');
+      if (!LINK_TYPES.includes(typeOf(l))) throw new EditError('“' + l.type + '” isn’t a link type this map knows.');
     });
     return data;
+  }
+
+  // ---------------------------------------------------------------- links
+
+  const typeOf = (l) => l.type || 'relates';
+
+  // Two links that say the same thing: the same ends and type, either way round for the types
+  // without a direction.
+  function sameLink(a, b) {
+    if (typeOf(a) !== typeOf(b)) return false;
+    if (a.from === b.from && a.to === b.to) return true;
+    return UNDIRECTED.includes(typeOf(a)) && a.from === b.to && a.to === b.from;
+  }
+
+  function linkLabel(value) {
+    if (value === null || value === undefined) return undefined;
+    const s = String(value).trim();
+    if (!s) return undefined;
+    if (/[\r\n]/.test(s)) throw new EditError('A link label must be one line.');
+    if (s.length > MAX_LINK_LABEL) throw new EditError('Keep a link label under ' + MAX_LINK_LABEL + ' characters.');
+    return s;
+  }
+
+  function linkType(value) {
+    const s = value === null || value === undefined || value === '' ? 'relates' : String(value);
+    if (!LINK_TYPES.includes(s)) throw new EditError('“' + s + '” isn’t a link type this map knows.');
+    return s;
+  }
+
+  function findLink(d, id) {
+    const l = (d.links || []).find((x) => x.id === id);
+    if (!l) throw new EditError('That link is no longer in the map.');
+    return l;
+  }
+
+  function newLinkId(d) {
+    const used = new Set((d.links || []).map((l) => l.id));
+    let k = 1;
+    while (used.has('ul' + k)) k++;
+    return 'ul' + k;
+  }
+
+  // Claude's link (or suggestion) that the user deleted or changed goes into removedLinks, so a
+  // refresh doesn't bring it back. The user's own links just go.
+  function forget(d, l) {
+    if (l.origin === 'user') return;
+    const r = { from: l.from, to: l.to, type: typeOf(l) };
+    if (l.suggested) r.suggested = true;
+    const list = (d.removedLinks || []).slice();
+    if (!list.some((x) => sameLink(x, r))) list.push(r);
+    d.removedLinks = list;
+  }
+
+  // The links of nodes that go, and their removedLinks entries (those nodes can't come back).
+  function dropLinks(d, gone) {
+    if (Array.isArray(d.links)) d.links = d.links.filter((l) => !gone.has(l.from) && !gone.has(l.to));
+    if (Array.isArray(d.removedLinks)) {
+      d.removedLinks = d.removedLinks.filter((r) => !gone.has(r.from) && !gone.has(r.to));
+      if (!d.removedLinks.length) delete d.removedLinks;
+    }
   }
 
   // A field value as typed -> the value stored (undefined = no value).
@@ -187,7 +257,8 @@ const Edit = (() => {
     return 'u' + k;
   }
 
-  // A new branch goes on the side with fewer items and takes the first free colour.
+  // A new branch goes on the side with fewer items and takes the first free colour (an item
+  // that becomes a branch keeps a colour the user gave it).
   function makeBranch(t, node) {
     const load = { left: 0, right: 0 }, taken = new Set();
     kidsOf(t, t.root.id).forEach((b) => {
@@ -196,6 +267,7 @@ const Edit = (() => {
       if (b.color) taken.add(b.color);
     });
     node.side = load.left < load.right ? 'left' : 'right';
+    if (node.color) return;
     let c = 1;
     while (c <= 9 && taken.has(c)) c++;
     node.color = c <= 9 ? c : (kidsOf(t, t.root.id).length % 9) + 1;
@@ -292,7 +364,7 @@ const Edit = (() => {
     const sibs = kidsOf(t, n.parent), i = sibs.indexOf(n);
     const next = (sibs[i - 1] || sibs[i + 1] || t.byId.get(n.parent)).id;
     d.nodes = d.nodes.filter((m) => !ids.has(m.id));
-    if (Array.isArray(d.links)) d.links = d.links.filter((l) => !ids.has(l.from) && !ids.has(l.to));
+    dropLinks(d, ids);
     if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => !ids.has(x.node));
     if (d.study) ids.forEach((x) => { delete d.study[x]; });
     dropPositions(d, ids);
@@ -329,7 +401,7 @@ const Edit = (() => {
       else { delete c.side; delete c.color; }
     });
     d.nodes = d.nodes.filter((m) => m !== n);
-    if (Array.isArray(d.links)) d.links = d.links.filter((l) => l.from !== n.id && l.to !== n.id);
+    dropLinks(d, new Set([n.id]));
     if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => x.node !== n.id);
     if (d.study) delete d.study[n.id];
     dropPositions(d, inside.map((c) => c.id).concat([n.id]));
@@ -428,6 +500,23 @@ const Edit = (() => {
     return check(d);
   }
 
+  // A node's own colour (1 to 9, the branch palette); null gives it back its parent's. What's
+  // inside it follows, unless it has a colour of its own. A branch always has one.
+  function setColor(data, id, color) {
+    const d = copy(data), t = index(d);
+    const n = find(t, id);
+    if (n === t.root) throw new EditError('The root has no colour of its own.');
+    if (color === null || color === undefined || color === '') {
+      if (n.parent === t.root.id) throw new EditError('A branch always has a colour. Pick another one.');
+      delete n.color;
+    } else {
+      const c = Number(color);
+      if (!Number.isInteger(c) || c < 1 || c > COLORS) throw new EditError('A colour is a number from 1 to ' + COLORS + '.');
+      n.color = c;
+    }
+    return check(d);
+  }
+
   // A node's drag offset on the board, saved with the layout in use. [0, 0] clears it.
   function setPosition(data, id, xy) {
     const d = copy(data);
@@ -481,6 +570,63 @@ const Edit = (() => {
     tidyView(d);
     if (!Object.keys(v).length) delete d.view;
     return d;
+  }
+
+  // -> { data, id }: the user's own link from one item to another.
+  function addLink(data, from, to, type, label) {
+    const d = copy(data), t = index(d);
+    find(t, from);
+    find(t, to);
+    if (from === to) throw new EditError('An item can’t link to itself.');
+    const link = { id: newLinkId(d), from, to, type: linkType(type) };
+    const text = linkLabel(label);
+    if (text) link.label = text;
+    link.origin = 'user';
+    d.links = (d.links || []).slice();
+    if (d.links.some((l) => sameLink(l, link))) throw new EditError('Those two items already have that link.');
+    d.links.push(link);
+    return { data: check(d), id: link.id };
+  }
+
+  // Changes a link's type or label, or turns it round (reverse: true). Claude's link becomes the
+  // user's, and the original is kept out of later refreshes.
+  function updateLink(data, id, patch) {
+    const d = copy(data);
+    const l = findLink(d, id);
+    const next = Object.assign({}, l);
+    if (own(patch, 'type')) next.type = linkType(patch.type);
+    if (own(patch, 'label')) {
+      const text = linkLabel(patch.label);
+      if (text) next.label = text; else delete next.label;
+    }
+    if (patch.reverse) { next.from = l.to; next.to = l.from; }
+    if (same(next, l)) return d;
+    if (d.links.some((x) => x !== l && sameLink(x, next))) throw new EditError('Those two items already have that link.');
+    if (l.origin !== 'user') {
+      forget(d, l);
+      next.origin = 'user';
+      delete next.suggested;
+    }
+    d.links = d.links.map((x) => (x === l ? next : x));
+    return check(d);
+  }
+
+  function removeLink(data, id) {
+    const d = copy(data);
+    const l = findLink(d, id);
+    d.links = d.links.filter((x) => x !== l);
+    forget(d, l);
+    return check(d);
+  }
+
+  // Claude's suggestion becomes the user's own link. (Rejecting it is removeLink.)
+  function acceptLink(data, id) {
+    const d = copy(data);
+    const l = findLink(d, id);
+    if (!l.suggested) throw new EditError('Only Claude’s suggestions can be accepted.');
+    delete l.suggested;
+    l.origin = 'user';
+    return check(d);
   }
 
   // ---------------------------------------------------------------- history
@@ -576,6 +722,9 @@ const Edit = (() => {
     });
     const removed = (data.removed || []).map((r) => '- #' + r.id + ' ' + q(r.label) +
       (r.into ? ' (what was inside is now under ' + refId(r.into) + ')' : ''));
+    const linkLine = (l) => '- ' + refId(l.from) + ' -> ' + refId(l.to) + ' · ' + typeOf(l) + (l.label ? ' · ' + q(l.label) : '');
+    const linksAdded = (data.links || []).filter((l) => l.origin === 'user').map(linkLine);
+    const linksRemoved = (data.removedLinks || []).map((r) => linkLine(r) + (r.suggested ? ' (Claude\'s suggestion)' : ''));
 
     const meta = data.meta || {};
     const out = ['Changes in the doc-to-map map ' + q(meta.title)];
@@ -583,7 +732,8 @@ const Edit = (() => {
     out.push('Map id: ' + (meta.id || ''));
     if (opts.unsaved) out.push('Not saved yet: these changes are only in the browser, not in the file.');
     const sections = [['Added by the user', added], ['Changed by the user', changed], ['Moved by the user', moved],
-      ['Reordered by the user', reordered], ['Removed by the user', removed], ['Notes by the user', notes]];
+      ['Reordered by the user', reordered], ['Removed by the user', removed], ['Notes by the user', notes],
+      ['Links added by the user', linksAdded], ['Links removed by the user', linksRemoved]];
     if (sections.some((s) => s[1].length)) {
       sections.forEach(([title, lines]) => { if (lines.length) out.push('', title + ':', ...lines); });
     } else {
@@ -647,9 +797,10 @@ const Edit = (() => {
   }
 
   return {
-    EditError, History, TRACKED, FIELDS, MAX_LABEL,
+    EditError, History, TRACKED, FIELDS, MAX_LABEL, LINK_TYPES, UNDIRECTED, MAX_LINK_LABEL,
     copy, check, addChild, addSibling, update, remove, dissolve, move, setSide, setPosition, resetPositions,
-    setLayout, setAngle, LAYOUTS, clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash
+    setLayout, setAngle, setColor, COLORS, LAYOUTS, addLink, updateLink, removeLink, acceptLink, sameLink,
+    clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash
   };
 })();
 

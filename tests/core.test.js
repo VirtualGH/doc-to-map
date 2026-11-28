@@ -156,14 +156,61 @@ test('All around: no overlaps and no line from the root through a node, on many 
   }
 });
 
-test('All around: pinned angles stay, with no overlaps; the others fill the gaps', () => {
+const turned = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+const farthest = (t) => Math.max(...t.root.kids.map((b) => Math.hypot(b.tx + b.w / 2 - t.root.tx - t.root.w / 2, b.ty - t.root.ty)));
+
+test('All around: one pinned branch keeps its angle exactly, with no overlaps', () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    const t = randomTree(seed, 2 + (seed % 11));
+    const b = t.root.kids[seed % t.root.kids.length], a = (seed * 53) % 360;
+    const { shown } = Core.layout(t, false, { mode: 'around', angles: { [b.id]: a } });
+    assert.strictEqual(b.angle, a, 'seed ' + seed);
+    assert.deepStrictEqual(overlaps(shown), [], 'seed ' + seed);
+    assert.deepStrictEqual(linesThroughNodes(t, shown), [], 'seed ' + seed);
+  }
+});
+
+test('All around: several pins keep their angles unless another pin takes the ray, then turn a little', () => {
+  let pins = 0, moved = 0;
   for (let seed = 1; seed <= 30; seed++) {
     const t = randomTree(seed, 3 + (seed % 7));
-    const pins = {};
-    t.root.kids.forEach((b, i) => { if (i % 2 === 0) pins[b.id] = (seed * 37 + i * 101) % 360; });
-    const { shown } = Core.layout(t, false, { mode: 'around', angles: pins });
-    Object.keys(pins).forEach((id) => assert.strictEqual(t.byId.get(id).angle, pins[id], 'seed ' + seed + ' ' + id));
+    const angles = {};
+    t.root.kids.forEach((b, i) => { if (i % 2 === 0) angles[b.id] = (seed * 37 + i * 101) % 360; });
+    const { shown } = Core.layout(t, false, { mode: 'around', angles });
+    Object.keys(angles).forEach((id) => {
+      const d = turned(t.byId.get(id).angle, angles[id]);
+      pins++;
+      if (d) moved++;
+      assert.ok(d <= 12, 'seed ' + seed + ' ' + id + ' turned ' + d);
+    });
     assert.deepStrictEqual(overlaps(shown), [], 'seed ' + seed);
+  }
+  assert.ok(moved <= pins / 10, moved + ' of ' + pins + ' pins moved');
+});
+
+test('All around: two pins on (almost) the same ray throw nothing far out', () => {
+  // A drag that drops one branch next to another pinned one used to send branches thousands
+  // of pixels away: the others were squeezed into the gap between the pins in document order.
+  for (let seed = 1; seed <= 60; seed++) {
+    const t = randomTree(seed, 3 + (seed % 10));
+    const k = t.root.kids, a = (seed * 41) % 360;
+    const angles = { [k[seed % k.length].id]: a, [k[(seed + 1 + (seed % 2)) % k.length].id]: (a + (seed % 7) - 3 + 360) % 360 };
+    const { shown } = Core.layout(t, false, { mode: 'around', angles });
+    assert.ok(farthest(t) < 1600, 'seed ' + seed + ': a branch at ' + Math.round(farthest(t)) + ' px');
+    assert.deepStrictEqual(overlaps(shown), [], 'seed ' + seed);
+  }
+});
+
+test('All around: pinning one branch leaves the others near their places', () => {
+  for (let seed = 1; seed <= 30; seed++) {
+    const t = randomTree(seed, 4 + (seed % 8));
+    Core.layout(t, false, { mode: 'around' });
+    const before = t.root.kids.map((b) => b.angle);
+    const b = t.root.kids[seed % t.root.kids.length];
+    Core.layout(t, false, { mode: 'around', angles: { [b.id]: (b.angle + 40) % 360 } });
+    t.root.kids.forEach((c, i) => {
+      if (c !== b) assert.ok(turned(c.angle, before[i]) <= 75, 'seed ' + seed + ' ' + c.id + ' went ' + before[i] + ' -> ' + c.angle);
+    });
   }
 });
 

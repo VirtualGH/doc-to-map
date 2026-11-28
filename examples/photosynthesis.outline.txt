@@ -33,6 +33,7 @@ lang: en
     - Light intensity :: More light, faster, until another factor limits it.
     - CO2 concentration :: Same pattern as light.
     - Temperature :: Enzymes work fastest around 25–35 °C; too hot and they denature.
+      -> #rubisco relates suggested :: Rubisco is an enzyme too
     - Water :: A shortage closes the stomata, so less CO2 gets in.
       -> #stomata
   - Terms {closed h="Terms"} :: Words to know.

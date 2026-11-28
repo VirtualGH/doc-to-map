@@ -399,6 +399,12 @@ class _Merge:
                 for key in ("side", "color"):
                     if src and key in src:
                         n[key] = src[key]
+            else:
+                # An item's own colour: the map's (the user's, or kept from before), else the
+                # fresh outline's. A branch that became an item loses its branch colour.
+                src = o if o and o.get("parent") != self.root and "color" in o else f
+                if src and src.get("parent") != self.root and "color" in src:
+                    n["color"] = src["color"]
             nodes.append(n)
 
         ids = set(order)
@@ -407,11 +413,16 @@ class _Merge:
             old_links.setdefault((ln.get("from"), ln.get("to"), ln.get("type", "relates")), ln.get("id"))
         user_links = [dict(ln) for ln in old.get("links") or []
                       if ln.get("origin") == "user" and ln.get("from") in ids and ln.get("to") in ids]
+        removed_links = dtm.trim_removed_links(old.get("removedLinks"), ids)
         used = {ln.get("id") for ln in user_links}
         links = []
         for ln in self.fresh.get("links") or []:
-            if ln["from"] in ids and ln["to"] in ids:
+            # Claude's links follow the fresh outline, except the ones the user deleted (or
+            # rejected) and the ones the user has made too.
+            if ln["from"] in ids and ln["to"] in ids and not any(
+                    dtm.same_link(ln, x) for x in removed_links + user_links):
                 ln = dict(ln)
+                ln.pop("origin", None)
                 was = old_links.get((ln["from"], ln["to"], ln["type"]))
                 ln["id"] = was if was and was not in used else None
                 used.add(ln["id"])
@@ -434,6 +445,10 @@ class _Merge:
                     study={k: v for k, v in (old.get("study") or {}).items() if k in ids})
         if not data.get("removed"):
             data.pop("removed", None)
+        if removed_links:
+            data["removedLinks"] = removed_links
+        else:
+            data.pop("removedLinks", None)
 
         moved = {}
         for i in order:

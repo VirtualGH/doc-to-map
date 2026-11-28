@@ -14,6 +14,11 @@ const Core = (() => {
   const VERTICAL = 30;   // within this many degrees of 12 or 6 o'clock, a branch is a list
   const TURNS = [0, -6, 6, -12, 12, -18, 18]; // turns a branch may take to come closer
   const TURN = 4;        // what one degree of turn costs, in pixels further out
+  const PIN_TURNS = [0, -6, 6, -12, 12, -18, 18, -24, 24, -30, 30, -40, 40, -50, 50, -60, 60]; // a pinned branch, when it must
+  const PIN_TURN = 30;   // the same for a branch the user pinned
+  const ROUNDS = 3;      // rounds of moving blocks back in
+  const COMPRESS = 0.9;  // free branches may sit this much closer than their even share, to stay put
+  const CROSS = 2;       // what going past a pinned branch costs a free one (1 = a 45° move)
 
   // Flat node list (each with a parent id) -> linked tree, in document order.
   function buildTree(data) {
@@ -41,7 +46,13 @@ const Core = (() => {
       b.side = b.raw.side === 'left' ? 'left' : 'right';
       b.color = b.raw.color >= 1 && b.raw.color <= 9 ? b.raw.color : (i % 9) + 1;
     });
-    nodes.forEach((n) => { if (n.depth > 1) { n.side = n.branch.side; n.color = n.branch.color; } });
+    // Items take their own colour, or their parent's (nodes are in document order, so the
+    // parent's is set first).
+    nodes.forEach((n) => {
+      if (n.depth <= 1) return;
+      n.side = n.branch.side;
+      n.color = n.raw.color >= 1 && n.raw.color <= 9 ? n.raw.color : n.parent.color;
+    });
     return { root, nodes, byId };
   }
 
@@ -146,31 +157,111 @@ const Core = (() => {
     return a < 180 ? 'right' : 'left';
   }
 
-  // The branches' angles. Pinned ones keep theirs; the others share the gaps between them,
-  // in document order, each by the size of its face. With no pins the first is at 12 o'clock.
-  function spread(branches, faces, pinned) {
-    const n = branches.length, out = new Array(n), pins = [];
+  const off = (a, b) => Math.abs(((a - b + 540) % 360) - 180); // degrees between two angles
+
+  // The branches' angles. With no pins, the first is at 12 o'clock and the rest go clockwise in
+  // document order, each with a share of the circle by the size of its face. Pinned ones keep
+  // their angle; the others, still in document order, share the gaps between the pins. Which
+  // gap each one goes to is chosen so that no gap gets crowded, and each stays near its angle
+  // without pins, `home` (so one drag doesn't turn every other branch round the circle).
+  function spread(branches, faces, pinned, home) {
+    const n = branches.length, out = new Array(n), pins = [], free = [];
+    const total = faces.reduce((s, x) => s + x, 0) || 1;
+    const auto = [];
+    let acc = 0;
+    faces.forEach((f, i) => { auto[i] = norm(((acc + f / 2 - faces[0] / 2) / total) * 360); acc += f; });
     branches.forEach((b, i) => {
       const a = pinned ? pinned[b.id] : undefined;
-      if (typeof a === 'number' && isFinite(a)) { out[i] = norm(a); pins.push(i); }
+      if (typeof a === 'number' && isFinite(a)) { out[i] = norm(a); pins.push(i); } else free.push(i);
     });
-    const sum = (list) => list.reduce((s, x) => s + x, 0);
-    if (!pins.length) {
-      const total = sum(faces) || 1;
+    if (!pins.length) return auto;
+    if (!free.length) return out;
+    // The gaps between the pins, clockwise; together they make the whole circle, also when two
+    // pins share an angle.
+    pins.sort((i, j) => out[i] - out[j] || i - j);
+    const gaps = pins.map((pi, g) => {
+      const last = g === pins.length - 1, pj = pins[last ? 0 : g + 1];
+      const size = last ? 360 - (out[pi] - out[pins[0]]) : out[pj] - out[pi];
+      return { from: out[pi], size: Math.max(size, 0.5), f0: faces[pi] / 2, f1: faces[pj] / 2 };
+    });
+    const fair = total / 360; // face per degree if the circle were shared evenly
+    // A run of free branches in a gap: their angles, and what they cost. Crowding costs the gap's
+    // share of the circle times its density cubed (1 when even). Each branch costs (degrees it
+    // moves off `home` / 45) squared, plus CROSS for each pinned branch it goes past, on average.
+    const pinAngles = pins.map((i) => out[i]);
+    const crossed = (from, to) => {
+      const d = ((to - from + 540) % 360) - 180; // the short way round, signed
+      return pinAngles.filter((p) => { const q = ((p - from + 540) % 360) - 180; return d > 0 ? q > 0 && q < d : q < 0 && q > d; }).length;
+    };
+    const place = (gap, run, angles) => {
+      const sum = gap.f0 + gap.f1 + run.reduce((s, i) => s + faces[i], 0);
+      let cost = (gap.size / 360) * Math.pow(sum / gap.size / fair, 3);
+      if (!run.length) return cost;
+      // Degrees between two neighbours' rays: their half faces, at up to COMPRESS of the even
+      // share, or less in a crowded gap.
+      const per = Math.min(COMPRESS / fair, gap.size / sum), n = run.length;
+      const sep = [];
+      for (let q = 0; q <= n; q++) sep.push(per * ((q ? faces[run[q - 1]] / 2 : gap.f0) + (q < n ? faces[run[q]] / 2 : gap.f1)));
+      // Each branch as near home as it can be, in order and spaced: with y = x - (the spaces
+      // before it) this is an ordered least-squares fit (pool adjacent violators), kept in range.
+      const cum = [];
       let acc = 0;
-      faces.forEach((f, i) => { out[i] = norm(((acc + f / 2 - faces[0] / 2) / total) * 360); acc += f; });
-      return out;
+      for (let q = 0; q < n; q++) { acc += sep[q]; cum.push(acc); }
+      const hi = gap.size - acc - sep[n];
+      const pools = [];
+      run.forEach((i, q) => {
+        let h = norm(home[i] - gap.from);
+        if (h > gap.size + (360 - gap.size) / 2) h -= 360; // nearer the gap's start than its end
+        pools.push([h - cum[q], 1]);
+        while (pools.length > 1 && pools[pools.length - 2][0] / pools[pools.length - 2][1] > pools[pools.length - 1][0] / pools[pools.length - 1][1]) {
+          const last = pools.pop();
+          pools[pools.length - 1][0] += last[0];
+          pools[pools.length - 1][1] += last[1];
+        }
+      });
+      let q = 0;
+      pools.forEach(([total, count]) => {
+        const y = Math.min(Math.max(total / count, 0), hi);
+        for (let c = 0; c < count; c++, q++) {
+          const i = run[q], angle = norm(gap.from + y + cum[q]);
+          if (angles) angles[i] = angle;
+          cost += (Math.pow(off(angle, home[i]) / 45, 2) + CROSS * crossed(home[i], angle)) / free.length;
+        }
+      });
+      return cost;
+    };
+    // Every way of cutting the free branches (in document order, starting at any of them) into
+    // one run per gap; the cheapest wins. A run is free[at], free[at + 1]… (round the end), and
+    // its cost in each gap is worked out once.
+    const m = free.length, k = gaps.length;
+    const run = (at, len) => { const r = []; for (let q = 0; q < len; q++) r.push(free[(at + q) % m]); return r; };
+    const runCost = gaps.map((gap) => free.map((x, at) => {
+      const row = [];
+      for (let len = 0; len <= m; len++) row.push(place(gap, run(at, len)));
+      return row;
+    }));
+    let best = null;
+    for (let s = 0; s < m; s++) {
+      const cost = [], cut = [];
+      for (let g = 0; g <= k; g++) { cost.push(new Array(m + 1).fill(Infinity)); cut.push(new Array(m + 1).fill(0)); }
+      cost[0][0] = 0;
+      for (let g = 0; g < k; g++) {
+        for (let i = 0; i <= m; i++) {
+          if (cost[g][i] === Infinity) continue;
+          for (let j = g === k - 1 ? m : i; j <= m; j++) {
+            const c = cost[g][i] + runCost[g][(s + i) % m][j - i];
+            if (c < cost[g + 1][j]) { cost[g + 1][j] = c; cut[g + 1][j] = i; }
+          }
+        }
+      }
+      if (!best || cost[k][m] < best.cost - 1e-9) best = { cost: cost[k][m], s, cut };
     }
-    pins.forEach((pi, k) => {
-      const pj = pins[(k + 1) % pins.length];
-      const run = [];
-      for (let i = (pi + 1) % n; i !== pj; i = (i + 1) % n) run.push(i);
-      if (!run.length) return;
-      const gap = norm(out[pj] - out[pi]) || 360;
-      const total = faces[pi] / 2 + sum(run.map((i) => faces[i])) + faces[pj] / 2;
-      let acc = faces[pi] / 2;
-      run.forEach((i) => { out[i] = norm(out[pi] + ((acc + faces[i] / 2) / total) * gap); acc += faces[i]; });
-    });
+    let j = m;
+    for (let g = k; g > 0; g--) {
+      const i = best.cut[g][j];
+      place(gaps[g - 1], run((best.s + i) % m, j - i), out);
+      j = i;
+    }
     return out;
   }
 
@@ -334,11 +425,17 @@ const Core = (() => {
     if (!branches.length) return;
     // The face each block shows the root decides its share of the circle: guess it from
     // columns, then work it out again with the real shapes and angles.
-    let faces = branches.map((b) => face(b, 90));
-    let angles = spread(branches, faces, pinned);
-    faces = branches.map((b, i) => face(b, angles[i]));
-    angles = spread(branches, faces, pinned);
-    faces = branches.map((b, i) => face(b, angles[i]));
+    // With pins, the angles the branches would have without them are worked out first: the
+    // others stay near those.
+    const share = (pins, home) => {
+      let faces = branches.map((b) => face(b, 90));
+      let angles = spread(branches, faces, pins, home);
+      faces = branches.map((b, i) => face(b, angles[i]));
+      angles = spread(branches, faces, pins, home);
+      return { angles, faces: branches.map((b, i) => face(b, angles[i])) };
+    };
+    const any = pinned && branches.some((b) => typeof pinned[b.id] === 'number' && isFinite(pinned[b.id]));
+    const { angles, faces } = share(any ? pinned : null, any ? share(null).angles : null);
     const room = wedges(angles, faces);
     const rootBox = [root.tx - BLOCK_GAP, root.ty - root.h / 2 - BLOCK_GAP, root.tx + root.w + BLOCK_GAP, root.ty + root.h / 2 + BLOCK_GAP];
 
@@ -378,6 +475,8 @@ const Core = (() => {
     // Steps get longer far from the root, where a few pixels don't show.
     const step = (r) => STEP + r * 0.02;
 
+    const size = (S) => Math.hypot(S.all[2] - S.all[0], S.all[3] - S.all[1]);
+
     // 1. In its wedge, clear of the blocks placed before it.
     blocks.forEach((B, i) => {
       const done = blocks.slice(0, i);
@@ -386,22 +485,37 @@ const Core = (() => {
       if (k === 1500) { r = B.start; k = 0; while (k < 4000 && !clear(B, r, done, false)) { r += step(r); k++; } }
       move(B, {}, r);
     });
-    // 2. Back in toward the root, a few rounds. A branch the user didn't pin may also turn a
-    //    little, if that lets it come closer; each degree counts as TURN pixels further out.
-    const off = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
-    for (let round = 0; round < 3; round++) {
+    // 2. Back in toward the root, a few rounds. A branch may also turn, if that lets it come
+    //    closer: each degree counts as TURN pixels further out, or PIN_TURN for a branch the user
+    //    pinned, which turns only when its angle is taken (two pins on almost the same ray).
+    //    A block whose place breaks the rules takes any place that keeps them.
+    for (let round = 0; round < ROUNDS; round++) {
       let moved = false;
-      blocks.forEach((B) => {
-        const others = blocks.filter((C) => C !== B);
-        let score = B.r + TURN * off(B.a, B.base), best = null;
-        (B.pin ? [0] : TURNS).forEach((d) => {
-          const a = norm(B.base + d), u = unit(a), cost = TURN * Math.abs(d);
+      // Pinned blocks first; then the ones furthest out, so a small block isn't shut out by its
+      // neighbours coming in first.
+      const order = blocks.filter((B) => B.pin).concat(blocks.filter((B) => !B.pin).sort((P, Q) => Q.r - P.r));
+      order.forEach((B) => {
+        const others = blocks.filter((C) => C !== B), per = B.pin ? PIN_TURN : TURN;
+        let score = clear(B, B.r, others, true) ? B.r + per * off(B.a, B.base) : Infinity, best = null;
+        const limit = Math.max(B.r, ...others.map((C) => C.r + size(C))) + size(B);
+        const turn = (d) => {
+          const a = norm(B.base + d), u = unit(a), cost = per * Math.abs(d);
           if (reach(root, u[0], u[1]) + GAP_RING + cost >= score - 0.5) return;
           const S = shape(B.b, a);
-          for (let r = S.start; r + cost < score - 0.5; r += step(r)) {
+          for (let r = S.start; r + cost < score - 0.5 && r <= limit; r += step(r)) {
             if (clear(S, r, others, true)) { score = r + cost; best = [S, r]; break; }
           }
-        });
+        };
+        if (B.pin) {
+          // On its own angle, unless the other pinned blocks alone would send it out by more
+          // than its size there, or it has no place there at all, or only one past all the others.
+          turn(0);
+          const S = shape(B.b, B.base), pins = others.filter((C) => C.pin), far = S.start + size(S);
+          const at = best ? best[1] : B.r;
+          let r = S.start;
+          while (r <= far && !clear(S, r, pins, true)) r += step(r);
+          if (r > far || score === Infinity || others.every((C) => at > C.r + size(C))) PIN_TURNS.slice(1).forEach(turn);
+        } else TURNS.forEach(turn);
         if (best) { move(B, best[0], best[1]); moved = true; }
       });
       if (!moved) break;

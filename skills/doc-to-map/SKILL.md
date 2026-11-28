@@ -46,7 +46,7 @@ lang: en
 
 - **Header** (`key: value` lines, then `---`): `title` (required); `subtitle`; `source` (the file name; one line per file; none for a topic map); `lang` (the document's language code, default `en`); `focus` (the user's quoted text); `layout` (`around` or `sides`; only when asked for).
 - **Nodes:** `- Label {attributes} :: text`, indented 2 spaces per level. Exactly one top-level node, the root. Its children are the branches.
-- **Details**, one level deeper than their node: `+ list item`; `= Name: value` (a fact); `> more text` (a new paragraph); `~ note` (the user's own note, written in the page); `-> #id type :: label` (a link to another node).
+- **Details**, one level deeper than their node: `+ list item`; `= Name: value` (a fact); `> more text` (a new paragraph); `~ note` (the user's own note, written in the page); `-> #id type :: label` (a link to another node); `-> #id type suggested :: label` (a link you suggest: see **Content rules**).
 - **Attributes** (all optional, separated by spaces; quote values that contain spaces):
   - `#id`: only on nodes that a link points to.
   - `closed`: starts folded.
@@ -55,7 +55,7 @@ lang: en
   - `status=` todo, doing, done, blocked, open or closed. Use it only when the document gives one.
   - `tags=a,b`.
   - `origin=claude` on anything that isn't in the source.
-  - On branches only: `left` or `right`, and `c1` to `c9` (colour). Both are set automatically, so leave them out.
+  - `left` or `right` (branches only) and `c1` to `c9` (colour; an item's colour also goes to what's inside it). Both are set automatically and the user can change them, so leave them out.
 - **Link types:** relates (the default), depends-on, blocks, contradicts, example-of, supports.
 - A label can't contain ` :: ` and can't end with `}`.
 
@@ -65,7 +65,8 @@ lang: en
 - Follow the document's structure: headings, sections, sheets, slides, or the parts of an image. The focus, if given, decides what stays. Use up to about 9 branches with up to about 10 children each, and split bigger groups. Any depth works; 3 or 4 levels read best.
 - Add source anchors (`p=`, `h=`, `line=`, `cell=`) wherever the source has pages, headings, lines or cells.
 - Fold (`closed`) reference branches, such as a glossary, history or appendices, so the first view shows the main content.
-- Add links only where the document states the relation. Use at most about one link per 5 nodes.
+- Add links where the document states the relation, at most about one per 5 nodes.
+- Where two items clearly relate, depend on each other or contradict each other but the document doesn't say so, add the link with `suggested`, at most about one per 10 items. Look hardest for contradictions, within a source or between sources. The page marks a suggestion as yours, and the user accepts or rejects it.
 - Never copy passwords, keys, tokens or other secrets. Leave out e-mail addresses, phone numbers and ID numbers unless the user asks for them. Keep a URL only if it's a public http(s) address.
 
 ## Build
@@ -80,6 +81,7 @@ The page lets the user add, rename, move and delete nodes, set kind, status and 
 - `edited=label,status,…`: fields they changed on a source or Claude node (`parent` means they moved it, `order` that they reordered what's inside).
 - `~ note` lines: their notes.
 - `stale`: a node no longer in the source, kept because it has their work.
+- `user` after a link's type: a link they added, changed, or accepted from your suggestions. The links they deleted or rejected are listed by Copy for Claude and `read.py --changes`.
 
 These are the user's work. Keep them exactly as they are unless the user asks otherwise.
 
@@ -99,8 +101,8 @@ The source changed, and the map should follow it without losing the user's work.
    - The same item keeps its `#id`, even if it's reworded or moved. Give it the source's new label, text and place.
    - A new item gets no `#id`, unless a link points to it.
    - Delete the lines of items that are no longer in the source.
-   - The `//` lines at the end list items the user deleted and items kept for the user. If one of them is in the source again, give the item that id.
-   - Keep the header's `id:`, `preset:` and `source:` lines. Add `layout:` only if the user asks for another layout; without it the map keeps the one they picked. Never write `origin=user`, `edited=` or `~` notes: the user's work stays in the map, and the merge keeps it.
+   - The `//` lines at the end list items the user deleted and items kept for the user. If one of them is in the source again, give the item that id. They also list links the user deleted and suggestions they rejected: don't add those again.
+   - Keep the header's `id:`, `preset:` and `source:` lines. Add `layout:` only if the user asks for another layout; without it the map keeps the one they picked. Never write `origin=user`, `edited=`, `~` notes or a link's `user`: the user's work stays in the map, and the merge keeps it.
 4. Run `python3 "<skill>/scripts/merge.py" "<map.html>" "<name>.outline.txt"`. It merges, keeps the old map as `<map.html>.bak`, deletes the outline and prints a report.
    - Exit 1: fix the problems it lists and run it again.
    - Exit 3: the outline looks like it lost ids (a new item has the label of one that left, or most items left). Add the missing ids and run it again. Use `--force` only if the change is real.

@@ -91,6 +91,16 @@ class OutlineTest(unittest.TestCase):
         self.assertEqual(again["links"], data["links"])
         self.assertEqual(again["meta"], data["meta"])
 
+    def test_item_colours_round_trip(self):
+        data = parse("title: T\n---\n- R\n  - A {c2}\n    - A1 {c5}\n    - A2\n")
+        self.assertEqual([n.get("color") for n in data["nodes"]], [None, 2, 5, None])
+        self.assertIn("- A1 {#a1 c5}", dtm.to_outline(data))
+        self.assertEqual(parse(dtm.to_outline(data))["nodes"], data["nodes"])
+        data["nodes"][0]["color"] = 3
+        with self.assertRaises(dtm.MapError) as cm:
+            dtm.validate_data(data)
+        self.assertIn("the root has no colour", str(cm.exception))
+
     def test_round_trip_awkward_text(self):
         text = ('title: T\nsource: a.md\n---\n'
                 '- Root {h="He said \\"hi\\" {there}"} :: x :: y\n'
@@ -116,6 +126,21 @@ class OutlineTest(unittest.TestCase):
         data = parse("title: T\ncredit: no\n---\n- Root\n")
         self.assertFalse(data["meta"]["credit"])
         self.assertIn("credit: no", dtm.to_outline(data))
+
+    def test_link_flags_round_trip(self):
+        text = OUTLINE.replace("        -> #b1 depends-on :: needs B1\n",
+                               "        -> #b1 depends-on :: needs B1\n        -> #a1 supports suggested :: maybe\n")
+        text = text.replace("      -> #a1\n", "      -> #a1 relates user\n")
+        data = parse(text)
+        self.assertEqual(data["links"], [
+            {"id": "l1", "from": "deep-a1x", "to": "b1", "type": "depends-on", "label": "needs B1"},
+            {"id": "l2", "from": "deep-a1x", "to": "a1", "type": "supports", "label": "maybe", "suggested": True},
+            {"id": "l3", "from": "b1", "to": "a1", "type": "relates", "origin": "user"}])
+        out = dtm.to_outline(data)
+        self.assertIn("-> #a1 supports suggested :: maybe\n", out)
+        self.assertIn("-> #a1 relates user\n", out)
+        self.assertEqual(parse(out)["links"], data["links"])
+        self.assertIn("3 links (1 suggested)", dtm.summary(data))
 
     def test_layout_line(self):
         data = parse(OUTLINE.replace("focus: only the basics\n", "focus: only the basics\nlayout: Around\n"))
@@ -190,7 +215,11 @@ class OutlineErrorTest(unittest.TestCase):
         self.assertProblem("title: T\n---\n+ orphan\n- R\n  * star\n", "line 3", "line 5: unknown line")
 
     def test_side_only_on_branches(self):
-        self.assertProblem("title: T\n---\n- R {left}\n  - A\n    - A1 {c3}\n", "line 3", "line 5", "only on branches")
+        self.assertProblem("title: T\n---\n- R {left}\n  - A\n    - A1 {right}\n", "line 3", "line 5", "only on branches")
+
+    def test_colour_on_items_but_not_the_root(self):
+        self.assertProblem("title: T\n---\n- R {c2}\n  - A\n", "line 3", "the root has no colour")
+        self.assertEqual(parse("title: T\n---\n- R\n  - A {c1}\n    - A1 {c3}\n")["nodes"][2]["color"], 3)
 
     def test_anchor_needs_source(self):
         self.assertProblem("title: T\n---\n- R {p=3}\n", "line 3", "source")
@@ -203,6 +232,12 @@ class OutlineErrorTest(unittest.TestCase):
 
     def test_unknown_preset(self):
         self.assertProblem("title: T\npreset: nope\n---\n- R\n", "Unknown preset 'nope'")
+
+    def test_bad_link_flags_and_twin_links(self):
+        self.assertProblem("title: T\n---\n- R\n  - A {#a}\n    -> #b supports suggested user\n  - B {#b}\n",
+                           "line 5: write a link as")
+        self.assertProblem("title: T\n---\n- R\n  - A {#a}\n    -> #b\n  - B {#b}\n    -> #a relates\n",
+                           "line 7: the same link is already on line 5")
 
     def test_unknown_layout(self):
         self.assertProblem("title: T\nlayout: spiral\n---\n- R\n", "layout 'spiral' isn't one of: sides, around")
@@ -252,6 +287,27 @@ class DataTest(unittest.TestCase):
             self.assertIn(f, found)
         data["view"] = {"around": []}
         self.assertIn("view.around must be an object", "\n".join(self._problems(data)))
+
+    def test_validate_link_fields(self):
+        data = parse()
+        data["links"][0].update(origin="user", label="fine")
+        data["links"][1]["suggested"] = True
+        data["removedLinks"] = [{"from": "a1", "to": "b1", "type": "relates", "suggested": True}]
+        dtm.validate_data(data)
+        data["links"][0]["origin"] = "claude"
+        data["links"][1].update(suggested="yes", id="l1", label="two\nlines")
+        data["links"].append({"id": "l9", "from": "a1", "to": "a1"})
+        data["removedLinks"] = [{"from": "a1"}]
+        found = "\n".join(self._problems(data))
+        for f in ("origin can only be 'user'", "suggested can only be true", "the id must be unique",
+                  "the label must be one line", "its own node", "removedLinks must be"):
+            self.assertIn(f, found)
+        loaded = parse()
+        for ln in loaded["links"]:
+            del ln["id"]
+        loaded["links"][1]["id"] = "l1"
+        dtm.fill_defaults(loaded)
+        self.assertEqual([ln["id"] for ln in loaded["links"]], ["l2", "l1"], "missing link ids are filled in")
 
     def test_carry_over_trims_all_around(self):
         old = parse()
@@ -316,12 +372,14 @@ class DataTest(unittest.TestCase):
         old["view"] = {"positions": {"a1": [5, 5], "gone": [1, 1]}, "theme": "dark"}
         old["removed"] = [{"id": "gone", "label": "Gone"}, {"id": "b1", "label": "Back again"}]
         old["inbox"] = [{"node": "a1", "ask": "why"}, {"node": "gone", "ask": "x"}]
+        old["removedLinks"] = [{"from": "a1", "to": "b1", "type": "blocks"}, {"from": "gone", "to": "a1", "type": "relates"}]
         new = parse()
         new["meta"]["id"] = old["meta"]["id"]
         new["nodes"][2]["edited"] = ["label"]
         self.assertTrue(dtm.carry_over(old, new))
         self.assertEqual(new["view"], {"positions": {"a1": [5, 5]}, "theme": "dark"})
         self.assertEqual(new["removed"], [{"id": "gone", "label": "Gone"}])
+        self.assertEqual(new["removedLinks"], [{"from": "a1", "to": "b1", "type": "blocks"}])
         self.assertEqual(new["inbox"], [{"node": "a1", "ask": "why"}])
         self.assertEqual(new["nodes"][2]["orig"], {"label": "Old A1"}, "orig only for fields still edited")
         old["refresh"] = {"at": "2026-11-30", "since": "2026-11-23", "added": ["a1", "gone"], "moved": {"gone": "root"}}

@@ -62,6 +62,9 @@
       ['Drag', 'Drop an item on another to move it there, or on the board to place it.'],
       ['Layout', 'Two sides puts the branches left and right of the centre; All around spreads them all around it.'],
       ['All around', 'Drag a branch around the centre to turn it, or press Alt+← and Alt+→. Drop it on the centre to let the layout place it again.'],
+      ['L', 'Link the item to another: choose it in the panel, or click it on the map. Edit changes or deletes links.'],
+      ['F', 'Focus: everything dims except the item, what’s inside it and what it links to. F again, or Esc on the board, leaves it.'],
+      ['Links', 'Dotted: suggested by Claude, not in the source. Accept or Reject it in the panel. Red with ≠: a contradiction.'],
       ['Ctrl+Z, Ctrl+Y', 'Undo, redo.'],
       ['Ctrl+S', 'Save.'],
       ['On the board', 'Arrows pan, + and − zoom, 0 fits.'],
@@ -82,6 +85,26 @@
     credit: 'Made with doc-to-map',
     linkOut: { relates: 'relates to', 'depends-on': 'depends on', blocks: 'blocks', contradicts: 'contradicts', 'example-of': 'is an example of', supports: 'supports' },
     linkIn: { relates: 'related to', 'depends-on': 'needed by', blocks: 'blocked by', contradicts: 'contradicted by', 'example-of': 'has the example', supports: 'supported by' },
+    suggested: 'Suggested by Claude: the source doesn’t say this.',
+    accept: 'Accept',
+    reject: 'Reject',
+    yours: 'yours',
+    addLink: '+ Link',
+    linkFrom: (label) => 'Link from “' + label + '”',
+    linkTo: 'To',
+    linkPick: 'Choose an item',
+    linkPickHint: 'Or click the item on the map.',
+    linkType: 'Type',
+    linkLabel: 'Label (optional)',
+    add: 'Add',
+    linked: (a, b) => 'Linked “' + a + '” to “' + b + '”.',
+    unlinked: 'Deleted the link.',
+    accepted: 'Accepted: the link is yours now.',
+    rejected: 'Rejected the suggestion. A refresh won’t bring it back.',
+    reverse: 'Turn the link round',
+    deleteLink: 'Delete the link',
+    focusMode: 'Focus',
+    focusOn: (label) => 'Focus on “' + label + '”. F again, or Esc on the board, leaves it.',
     newItem: 'New item',
     edit: 'Edit',
     done: 'Done',
@@ -98,6 +121,10 @@
     tags: 'Tags',
     tagsHint: 'Separate tags with commas.',
     moveUnder: 'Move under',
+    colour: 'Colour',
+    colourHint: 'What’s inside takes it too, unless it has its own.',
+    colourNames: ['blue', 'teal', 'lavender', 'pink', 'orange', 'green', 'coral', 'grey', 'yellow'],
+    likeParent: 'Like its parent',
     up: 'Move up',
     down: 'Move down',
     undo: 'Undo',
@@ -243,6 +270,8 @@
   const recs = new Map();      // node id -> its elements, reused across edits
   const openState = new Map(); // node id -> open; the fold state isn't saved
   let selectedId = null, editing = false, copyText = null, helpOpen = false, changesOpen = false, askDelete = null;
+  let linking = null;            // the "+ Link" form: { from, to, type, label }
+  let focusId = null, focusSet = null; // focus mode: the item in focus, and the nodes it keeps lit
   const byId = (id) => (tree && tree.byId.get(id)) || null;
   const aroundMode = () => !!(data.view && data.view.layout === 'around');
   const layoutPick = $('layoutPick');
@@ -293,8 +322,9 @@
       const wrap = el('div', 'node');
       const sel = button('sel');
       sel.tabIndex = -1;
-      sel.addEventListener('click', () => select(wrap.node, true));
-      sel.addEventListener('focus', () => { if (selectedId !== wrap.node.id) select(wrap.node, false); });
+      sel.addEventListener('click', () => { if (!pickTarget(wrap.node)) select(wrap.node, true); });
+      // While the link form is open, a click picks the other end instead of selecting.
+      sel.addEventListener('focus', () => { if (!linking && selectedId !== wrap.node.id) select(wrap.node, false); });
       sel.addEventListener('dblclick', () => startRename(wrap.node, false));
       wrap.append(sel);
       stage.append(wrap);
@@ -350,25 +380,40 @@
     wrap.node = n;
   }
 
+  // Each link: its line, a wider invisible line for the pointer, and its label.
   function drawLinks() {
     linkEdges.replaceChildren();
     links = (data.links || [])
-      .filter((l) => tree.byId.has(l.from) && tree.byId.has(l.to))
+      .filter((l) => tree.byId.has(l.from) && tree.byId.has(l.to) && l.from !== l.to)
       .map((l) => {
         const type = T.linkOut[l.type] ? l.type : 'relates';
-        const o = { raw: l, type, from: tree.byId.get(l.from), to: tree.byId.get(l.to) };
-        o.path = svgEl('path', 'xlink ' + type);
-        if (type !== 'relates' && type !== 'contradicts') o.path.setAttribute('marker-end', 'url(#arrow)');
-        linkEdges.append(o.path);
-        if (l.label) {
-          o.text = svgEl('text', 'xlabel ' + type);
-          o.text.setAttribute('text-anchor', 'middle');
-          o.text.setAttribute('dominant-baseline', 'middle');
-          o.text.textContent = l.label;
-          linkEdges.append(o.text);
-        }
+        const o = { raw: l, id: l.id, type, from: tree.byId.get(l.from), to: tree.byId.get(l.to), hover: false };
+        const kind = type + (l.suggested ? ' suggested' : '');
+        o.path = svgEl('path', 'xlink ' + kind);
+        if (!Edit.UNDIRECTED.includes(type)) o.path.setAttribute('marker-end', 'url(#arrow)');
+        o.hit = svgEl('path', 'xhit');
+        o.hit.addEventListener('pointerenter', () => { o.hover = true; linkState(o); });
+        o.hit.addEventListener('pointerleave', () => { o.hover = false; linkState(o); });
+        o.text = svgEl('text', 'xlabel ' + kind);
+        o.text.setAttribute('text-anchor', 'middle');
+        o.text.setAttribute('dominant-baseline', 'middle');
+        linkEdges.append(o.path, o.hit, o.text);
         return o;
       });
+  }
+
+  // A link's label shows when either end is selected, when the link is in focus, or while the
+  // pointer is on it. A contradiction always shows its ≠ mark; a suggestion's label starts with ?.
+  function linkState(o) {
+    const sel = byId(selectedId);
+    const on = !!sel && (o.from === sel || o.to === sel);
+    const lit = !!focusSet && focusSet.has(o.from) && focusSet.has(o.to);
+    const show = on || lit || o.hover;
+    o.path.classList.toggle('on', on);
+    o.path.classList.toggle('hover', o.hover);
+    o.text.classList.toggle('on', on || o.hover);
+    const mark = o.type === 'contradicts' ? '≠' : o.raw.suggested && show ? '?' : '';
+    o.text.textContent = [mark, show ? o.raw.label || '' : ''].filter(Boolean).join(' ');
   }
 
   function measure() {
@@ -398,6 +443,7 @@
     shown = res.shown;
     bounds = res.bounds;
     shown.forEach((n) => n.el.classList.toggle('left', n.depth > 0 && n.dir === 'left'));
+    planLinks();
     if (autoFit) fit(); else applyView();
 
     cancelAnimationFrame(raf);
@@ -483,34 +529,107 @@
       ' H' + x2);
   }
 
+  // ---------------------------------------------------------------- link routes
+
+  // A link's curve between two boxes (x: left edge, y: middle, w: width). Boxes side by side
+  // are joined from the sides that face each other; the curve bends up or down by plan.bend.
+  // Boxes above each other (the same column, or a list) are joined by a loop on the side away
+  // from the centre (mid), reaching plan.reach past the nearer end.
+  function curve(A, B, plan, mid) {
+    const ac = A.x + A.w / 2, bc = B.x + B.w / 2, y1 = A.y, y2 = B.y;
+    if (Math.abs(ac - bc) < (A.w + B.w) / 2) {
+      const out = (ac + bc) / 2 >= mid ? 1 : -1;
+      const x1 = out > 0 ? A.x + A.w : A.x, x2 = out > 0 ? B.x + B.w : B.x;
+      const reach = plan && plan.loop ? plan.reach : 0;
+      const peak = (out > 0 ? Math.max(x1, x2) : Math.min(x1, x2)) + out * (18 + reach);
+      // The curve's farthest point is (x1 + x2) / 8 + 0.75 * c, so this puts it at `peak`.
+      const c = (peak - (x1 + x2) / 8) / 0.75;
+      return { loop: true, out, x1, y1, c1x: c, c1y: y1, c2x: c, c2y: y2, x2, y2 };
+    }
+    const right = bc > ac;
+    const x1 = right ? A.x + A.w : A.x, x2 = right ? B.x : B.x + B.w;
+    const dx = (x2 - x1) / 2, bend = plan && !plan.loop ? plan.bend : 0;
+    return { loop: false, x1, y1, c1x: x1 + dx, c1y: y1 + bend, c2x: x2 - dx, c2y: y2 + bend, x2, y2 };
+  }
+
+  const bez = (p0, p1, p2, p3, t) => {
+    const u = 1 - t;
+    return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+  };
+
+  // How many points along the curve fall inside other items' boxes.
+  function hits(c, boxes) {
+    const xs = [c.x1, c.c1x, c.c2x, c.x2], ys = [c.y1, c.c1y, c.c2y, c.y2];
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const near = boxes.filter((q) => q.x1 > x0 && q.x0 < x1 && q.y1 > y0 && q.y0 < y1);
+    if (!near.length) return 0;
+    let k = 0;
+    for (let i = 1; i < 16; i++) {
+      const t = i / 16, x = bez(c.x1, c.c1x, c.c2x, c.x2, t), y = bez(c.y1, c.c1y, c.c2y, c.y2, t);
+      if (near.some((q) => x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1)) k++;
+    }
+    return k;
+  }
+
+  // How far out a loop must go (from x0, on side `out`) to pass every box between two heights
+  // that would be in its way.
+  function clearOut(x0, y1, y2, out, boxes) {
+    const top = Math.min(y1, y2), bottom = Math.max(y1, y2);
+    const list = boxes.filter((q) => q.y1 > top && q.y0 < bottom).sort((p, q) => (out > 0 ? p.x0 - q.x0 : q.x1 - p.x1));
+    let edge = x0;
+    list.forEach((q) => {
+      if (out > 0 && q.x0 < edge + 24) edge = Math.max(edge, q.x1);
+      if (out < 0 && q.x1 > edge - 24) edge = Math.min(edge, q.x0);
+    });
+    return edge;
+  }
+
+  // Where each link goes, worked out once per layout from where the items are going: how far a
+  // loop reaches, or how much a curve across bends to miss the items in its way.
+  function planLinks() {
+    if (!links.length) return;
+    const boxes = shown.filter((m) => !m.el.hidden)
+      .map((m) => ({ m, x0: m.tx - 3, x1: m.tx + m.w + 3, y0: m.ty - m.h / 2 - 3, y1: m.ty + m.h / 2 + 3 }));
+    const mid = root.tx + root.w / 2;
+    links.forEach((o) => {
+      const a = o.from, b = o.to;
+      o.plan = null;
+      if (a.el.hidden || b.el.hidden) return;
+      const A = { x: a.tx, y: a.ty, w: a.w }, B = { x: b.tx, y: b.ty, w: b.w };
+      const others = boxes.filter((q) => q.m !== a && q.m !== b);
+      const c0 = curve(A, B, null, mid);
+      if (c0.loop) {
+        const from = c0.out > 0 ? Math.max(c0.x1, c0.x2) : Math.min(c0.x1, c0.x2);
+        o.plan = { loop: true, reach: Math.abs(clearOut(from, c0.y1, c0.y2, c0.out, others) - from) };
+        return;
+      }
+      // Each 30px of bend costs about as much as one point inside a box, so a link bends only
+      // when that clearly pays, and never more than 120px: a long detour reads worse than a
+      // crossing. Away from the centre first: up when the link is above it, else down.
+      let best = { loop: false, bend: 0 }, cost = hits(c0, others);
+      const first = (c0.y1 + c0.y2) / 2 < root.ty ? -1 : 1;
+      for (let k = 1; k <= 4 && cost > 0; k++) {
+        for (const s of [first, -first]) {
+          const plan = { loop: false, bend: s * k * 30 / 0.75 };
+          const c = hits(curve(A, B, plan, mid), others) + k * 0.75;
+          if (c < cost) { best = plan; cost = c; }
+        }
+      }
+      o.plan = best;
+    });
+  }
+
   function drawLink(o) {
     const a = o.from, b = o.to;
-    const show = !a.el.hidden && !b.el.hidden && a !== b;
-    o.path.style.display = show ? '' : 'none';
-    if (o.text) o.text.style.display = show ? '' : 'none';
+    const show = !a.el.hidden && !b.el.hidden;
+    [o.path, o.hit, o.text].forEach((e) => { e.style.display = show ? '' : 'none'; });
     if (!show) return;
-    const ac = a.cx + a.w / 2, bc = b.cx + b.w / 2;
-    let x1, x2, c1, c2;
-    if (Math.abs(ac - bc) < (a.w + b.w) / 2) {
-      // Same column: loop out on the outer side.
-      const out = ac >= 0 ? 1 : -1;
-      x1 = out > 0 ? a.cx + a.w : a.cx;
-      x2 = out > 0 ? b.cx + b.w : b.cx;
-      const edge = out > 0 ? Math.max(x1, x2) + 60 : Math.min(x1, x2) - 60;
-      c1 = edge; c2 = edge;
-    } else {
-      const right = bc > ac;
-      x1 = right ? a.cx + a.w : a.cx;
-      x2 = right ? b.cx : b.cx + b.w;
-      const dx = (x2 - x1) / 2;
-      c1 = x1 + dx; c2 = x2 - dx;
-    }
-    const y1 = a.cy, y2 = b.cy;
-    o.path.setAttribute('d', 'M' + x1 + ' ' + y1 + ' C' + c1 + ' ' + y1 + ' ' + c2 + ' ' + y2 + ' ' + x2 + ' ' + y2);
-    if (o.text) {
-      o.text.setAttribute('x', (x1 + 3 * c1 + 3 * c2 + x2) / 8);
-      o.text.setAttribute('y', (y1 + y2) / 2);
-    }
+    const c = curve({ x: a.cx, y: a.cy, w: a.w }, { x: b.cx, y: b.cy, w: b.w }, o.plan, root.cx + root.w / 2);
+    const d = 'M' + c.x1 + ' ' + c.y1 + ' C' + c.c1x + ' ' + c.c1y + ' ' + c.c2x + ' ' + c.c2y + ' ' + c.x2 + ' ' + c.y2;
+    o.path.setAttribute('d', d);
+    o.hit.setAttribute('d', d);
+    o.text.setAttribute('x', bez(c.x1, c.c1x, c.c2x, c.x2, 0.5));
+    o.text.setAttribute('y', bez(c.y1, c.c1y, c.c2y, c.y2, 0.5));
   }
 
   function draw() {
@@ -1012,6 +1131,8 @@
       else if (e.key === '-') { e.preventDefault(); zoomCentre(1 / 1.15); }
       else if (e.key === '0') { e.preventDefault(); fit(); }
       else if (e.key === 'Enter') { e.preventDefault(); focusNode(selectedId || root.id); }
+      else if (e.key === 'Escape' && linking) { e.preventDefault(); stopLink(); }
+      else if (e.key === 'Escape' && focusId) { e.preventDefault(); setFocus(null); }
       return;
     }
     if (!e.target.classList || !e.target.classList.contains('sel') || e.ctrlKey || e.metaKey) return;
@@ -1026,7 +1147,9 @@
       case 'F2': startRename(n, false); break;
       case 'Delete': case 'Backspace': removeNode(n, e.shiftKey ? 'keep' : null); break;
       case ' ': toggle(n); break;
-      case 'Escape': mapEl.focus(); break;
+      case 'l': case 'L': startLink(n); break;
+      case 'f': case 'F': setFocus(focusId ? null : n.id); break;
+      case 'Escape': if (linking) { stopLink(); focusNode(n.id); } else mapEl.focus(); break;
       case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight': navigate(n, e.key); break;
       default: return;
     }
@@ -1093,11 +1216,20 @@
     selectedId = n.id;
     n.el.classList.add('selected');
     recs.forEach((rec, id) => { rec.sel.tabIndex = id === n.id ? 0 : -1; });
+    // Neighbour highlight: the items this one links to get a ring.
+    const linked = new Set();
     links.forEach((o) => {
-      const on = o.from === n || o.to === n;
-      o.path.classList.toggle('on', on);
-      if (o.text) o.text.classList.toggle('on', on);
+      if (o.from === n) linked.add(o.to);
+      if (o.to === n) linked.add(o.from);
     });
+    nodes.forEach((m) => m.el.classList.toggle('linked', linked.has(m)));
+    // Focus mode follows the selection.
+    if (focusId && focusId !== n.id) {
+      focusId = n.id;
+      filter(true);
+      fitTo(Array.from(focusSet));
+    }
+    links.forEach(linkState);
     if (panelToo !== false) renderPanel();
     if (scroll && window.innerWidth < NARROW && n.depth > 0) {
       panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
@@ -1110,10 +1242,12 @@
     const refocus = a && panel.contains(a) && a.dataset ? a.dataset.field : null;
     panel.replaceChildren();
     if (askDelete !== null && askDelete !== n.id) askDelete = null;
+    if (linking && !byId(linking.from)) stopLink(false);
     if (copyText !== null) renderCopyBox();
     else if (helpOpen) renderHelp();
     else if (changesOpen) renderChanges();
     else if (askDelete !== null) renderAskDelete(n);
+    else if (linking) renderLinkForm();
     else if (editing) renderForm(n);
     else renderRead(n);
     $('changes').setAttribute('aria-pressed', String(changesOpen));
@@ -1137,9 +1271,13 @@
       : button('btn small', T.edit, () => setEditing(true), 'edit'));
     bar.append(button('btn small', T.addChild, () => addChild(byId(n.id)), 'add-child'));
     if (n.depth > 0) {
-      bar.append(button('btn small', T.addSibling, () => addSibling(byId(n.id)), 'add-sibling'),
-        button('btn small danger', T.remove, () => removeNode(byId(n.id)), 'remove'));
+      bar.append(button('btn small', T.addSibling, () => addSibling(byId(n.id)), 'add-sibling'));
     }
+    bar.append(button('btn small', T.addLink, () => startLink(byId(n.id)), 'add-link'));
+    const focus = button('btn small', T.focusMode, () => setFocus(focusId ? null : n.id), 'focus');
+    focus.setAttribute('aria-pressed', String(!!focusId));
+    bar.append(focus);
+    if (n.depth > 0) bar.append(button('btn small danger', T.remove, () => removeNode(byId(n.id)), 'remove'));
     return bar;
   }
 
@@ -1207,19 +1345,7 @@
       panel.append(box);
     }
 
-    const out = links.filter((o) => o.from === n), inc = links.filter((o) => o.to === n);
-    if (out.length || inc.length) {
-      panel.append(el('h3', '', T.links));
-      const ul = el('ul', 'nav');
-      const row = (target, prefix, note) => {
-        const li = el('li');
-        li.append(navButton(target, prefix, note));
-        ul.append(li);
-      };
-      out.forEach((o) => row(o.to, '→ ' + T.linkOut[o.type], o.raw.label));
-      inc.forEach((o) => row(o.from, '← ' + T.linkIn[o.type], o.raw.label));
-      panel.append(ul);
-    }
+    linkList(n, false);
     if (n.kids.length) {
       panel.append(el('h3', '', T.inside));
       const ul = el('ul', 'nav');
@@ -1302,6 +1428,7 @@
     if (Object.keys(KINDS).length) field(T.kind, choice('kind', (KINDS.topic && KINDS.topic.label) || T.noKind, KINDS, 'topic'));
     if (Object.keys(STATUSES).length) field(T.status, choice('status', T.noStatus, STATUSES));
     field(T.tags, textControl('tags', 'input'), T.tagsHint);
+    if (n.depth > 0) panel.append(colourField(n));
 
     if (n.depth > 0) {
       const where = placeChoice(n, 'parent', n.parent);
@@ -1317,8 +1444,176 @@
       row.append(where, up, down);
       field(T.moveUnder, row);
     }
+    linkList(n, true);
     const src = sourceLine(n);
     if (src) panel.append(src);
+  }
+
+  // The colour swatches: the branch palette, and for an item "Like its parent". A group, not a
+  // label, so a click on the heading doesn't press the first swatch.
+  function colourField(n) {
+    const id = n.id, own = n.raw.color, branch = n.depth === 1;
+    const wrap = el('div', 'field');
+    wrap.setAttribute('role', 'group');
+    wrap.setAttribute('aria-label', T.colour);
+    const row = el('div', 'swatches');
+    for (let c = 1; c <= Edit.COLORS; c++) {
+      const b = button('swatch', '', () => runEdit(() => Edit.setColor(data, id, c)), 'colour-' + c);
+      b.style.setProperty('--c', 'var(--b' + c + ')');
+      b.title = T.colourNames[c - 1] || String(c);
+      b.setAttribute('aria-label', b.title);
+      b.setAttribute('aria-pressed', String(branch ? n.color === c : own === c));
+      row.append(b);
+    }
+    if (!branch) {
+      const like = button('btn small likeparent', T.likeParent, () => runEdit(() => Edit.setColor(data, id, null)), 'colour-parent');
+      like.style.setProperty('--c', 'var(--b' + n.parent.color + ')');
+      like.setAttribute('aria-pressed', String(!own));
+      row.append(like);
+    }
+    wrap.append(el('span', '', T.colour), row, el('small', '', T.colourHint));
+    return wrap;
+  }
+
+  // ---------------------------------------------------------------- links in the panel
+
+  // The node's links, going out first. In Edit mode each can change type, label and direction,
+  // or go. A suggestion from Claude can be accepted or rejected either way.
+  function linkList(n, edit) {
+    const mine = links.filter((o) => o.from === n).concat(links.filter((o) => o.to === n));
+    if (!mine.length) return;
+    const ul = el('ul', 'nav links');
+    mine.forEach((o) => ul.append(linkRow(n, o, edit)));
+    panel.append(el('h3', '', T.links), ul);
+  }
+
+  const phrase = (out, type) => (out ? '→ ' + T.linkOut[type] : '← ' + T.linkIn[type]);
+
+  function linkRow(n, o, edit) {
+    const out = o.from === n, other = out ? o.to : o.from, id = o.id;
+    const li = el('li', 'linkrow' + (o.raw.suggested ? ' suggested' : '') + (o.type === 'contradicts' ? ' contradicts' : ''));
+    if (!edit) {
+      li.append(navButton(other, phrase(out, o.type), [o.raw.label, o.raw.origin === 'user' ? T.yours : ''].filter(Boolean).join(' · ')));
+    } else {
+      const type = el('select');
+      type.dataset.field = 'link-type-' + id;
+      type.setAttribute('aria-label', T.linkType);
+      Edit.LINK_TYPES.forEach((k) => type.append(new Option(phrase(out, k), k)));
+      type.value = o.type;
+      type.addEventListener('change', () => runEdit(() => Edit.updateLink(data, id, { type: type.value })));
+      const reverse = button('btn small', '⇄', () => runEdit(() => Edit.updateLink(data, id, { reverse: true })), 'link-reverse-' + id);
+      reverse.setAttribute('aria-label', T.reverse);
+      reverse.title = T.reverse;
+      const del = button('btn small danger', '×', () => deleteLink(id, T.unlinked), 'link-delete-' + id);
+      del.setAttribute('aria-label', T.deleteLink);
+      del.title = T.deleteLink;
+      const label = el('input');
+      label.dataset.field = 'link-label-' + id;
+      label.value = o.raw.label || '';
+      label.maxLength = Edit.MAX_LINK_LABEL;
+      label.placeholder = T.linkLabel;
+      label.setAttribute('aria-label', T.linkLabel);
+      label.addEventListener('change', () => runEdit(() => Edit.updateLink(data, id, { label: label.value })));
+      label.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); label.blur(); } });
+      const row = el('div', 'linkedit');
+      row.append(type, reverse, del);
+      li.append(navButton(other, '', ''), row, label);
+    }
+    if (o.raw.suggested) {
+      const box = el('div', 'suggest');
+      const bar = el('div', 'actions');
+      bar.append(button('btn small', T.accept, () => { if (runEdit(() => Edit.acceptLink(data, id))) message(T.accepted); }, 'accept-' + id),
+        button('btn small danger', T.reject, () => deleteLink(id, T.rejected), 'reject-' + id));
+      box.append(el('small', '', T.suggested), bar);
+      li.append(box);
+    }
+    return li;
+  }
+
+  function deleteLink(id, text) {
+    if (runEdit(() => Edit.removeLink(data, id))) message(text, { actions: [[T.undo, undo]], tag: 'undo' });
+  }
+
+  // The "+ Link" form. While it's open, clicking an item on the map picks it as the other end.
+  function startLink(n) {
+    if (!n) return;
+    finishTyping();
+    linking = { from: n.id, to: null, type: 'relates', label: '' };
+    helpOpen = false;
+    changesOpen = false;
+    copyText = null;
+    askDelete = null;
+    if (selectedId !== n.id) select(n, false, false);
+    mapEl.classList.add('picking');
+    renderPanel();
+    const first = panel.querySelector('[data-field="link-to"]');
+    if (first) first.focus({ preventScroll: true });
+    if (window.innerWidth < NARROW) panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+  }
+
+  function stopLink(redraw) {
+    linking = null;
+    mapEl.classList.remove('picking');
+    if (redraw !== false) renderPanel();
+  }
+
+  function pickTarget(n) {
+    if (!linking) return false;
+    if (n.id !== linking.from) {
+      linking.to = n.id;
+      renderPanel();
+      const add = panel.querySelector('[data-field="link-add"]');
+      if (add) add.focus({ preventScroll: true });
+    }
+    return true;
+  }
+
+  function renderLinkForm() {
+    const from = byId(linking.from), state = linking;
+    panel.append(heading(from), el('h2', '', T.linkFrom(from.raw.label)));
+    const field = (labelText, control, hint) => {
+      const wrap = el('label', 'field');
+      wrap.append(el('span', '', labelText), control);
+      if (hint) wrap.append(el('small', '', hint));
+      panel.append(wrap);
+    };
+    const add = button('btn small', T.add, finishLink, 'link-add');
+    add.disabled = !state.to;
+    const to = el('select');
+    to.dataset.field = 'link-to';
+    to.append(new Option(T.linkPick, ''));
+    nodes.forEach((m) => { if (m !== from) to.append(new Option('  '.repeat(m.depth) + m.raw.label, m.id)); });
+    to.value = state.to || '';
+    to.addEventListener('change', () => { state.to = to.value || null; add.disabled = !state.to; });
+    field(T.linkTo, to, T.linkPickHint);
+    const type = el('select');
+    type.dataset.field = 'link-type';
+    Edit.LINK_TYPES.forEach((k) => type.append(new Option(phrase(true, k), k)));
+    type.value = state.type;
+    type.addEventListener('change', () => { state.type = type.value; });
+    field(T.linkType, type);
+    const label = el('input');
+    label.dataset.field = 'link-label';
+    label.value = state.label;
+    label.maxLength = Edit.MAX_LINK_LABEL;
+    label.addEventListener('input', () => { state.label = label.value; });
+    label.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finishLink(); } });
+    field(T.linkLabel, label);
+    const bar = el('div', 'actions');
+    bar.append(add, button('btn small', T.cancel, () => { stopLink(); focusNode(from.id); }, 'link-cancel'));
+    panel.append(bar);
+  }
+
+  function finishLink() {
+    const l = linking;
+    if (!l || !l.to) return;
+    const res = attempt(() => Edit.addLink(data, l.from, l.to, l.type, l.label));
+    if (!res) return;
+    const a = byId(l.from).raw.label, b = byId(l.to).raw.label;
+    stopLink(false);
+    commit(res.data, { panel: true });
+    message(T.linked(a, b), { actions: [[T.undo, undo]], tag: 'undo' });
+    focusNode(l.from);
   }
 
   function renderHelp() {
@@ -1379,7 +1674,7 @@
 
   function runEdit(fn) {
     const next = attempt(fn);
-    if (next) commit(next, { panel: true });
+    return !!next && commit(next, { panel: true });
   }
 
   function showValue(v) {
@@ -1516,6 +1811,37 @@
 
   let activeStatus = 'all';
 
+  const open = (n) => { if (n.depth > 0 && !n.open && n.kids.length) { n.open = true; openState.set(n.id, true); } };
+
+  // Focus mode lights the item's path to the centre, everything inside it, the items those link
+  // to and the paths to them. The paths to linked items are unfolded, so they show.
+  function focusLit(n) {
+    const lit = new Set(), inside = new Set();
+    const up = (m, unfold) => {
+      for (let p = m; p; p = p.parent) {
+        lit.add(p);
+        if (unfold && p !== m) open(p);
+      }
+    };
+    (function walk(m) { inside.add(m); lit.add(m); m.kids.forEach(walk); })(n);
+    up(n, false);
+    links.forEach((o) => {
+      if (inside.has(o.from)) up(o.to, true);
+      if (inside.has(o.to)) up(o.from, true);
+    });
+    return lit;
+  }
+
+  function setFocus(id) {
+    focusId = id && byId(id) ? id : null;
+    filter(true);
+    if (focusId) fitTo(Array.from(focusSet));
+    links.forEach(linkState);
+    renderPanel();
+  }
+
+  // Search and the status chips dim what doesn't match; focus mode dims what's outside it. An
+  // item is dimmed if either dims it.
   function filter(animate) {
     const q = $('search').value.trim().toLowerCase();
     const on = q !== '' || activeStatus !== 'all';
@@ -1527,21 +1853,46 @@
       hits++;
       for (let p = n; p; p = p.parent) {
         lit.add(p);
-        if (on && p !== n && !p.open) { p.open = true; openState.set(p.id, true); }
+        if (on && p !== n) open(p);
       }
     });
+    const focused = focusId ? byId(focusId) : null;
+    if (focusId && !focused) focusId = null;
+    focusSet = focused ? focusLit(focused) : null;
+    const dims = (n) => (on && !lit.has(n)) || (!!focusSet && !focusSet.has(n));
     nodes.forEach((n) => {
-      const dim = on && !lit.has(n);
+      const dim = dims(n);
       n.el.classList.toggle('dim', dim);
       if (n.path) n.path.classList.toggle('dim', dim);
     });
     links.forEach((o) => {
-      const dim = on && !(lit.has(o.from) && lit.has(o.to));
-      o.path.classList.toggle('dim', dim);
-      if (o.text) o.text.classList.toggle('dim', dim);
+      const dim = dims(o.from) || dims(o.to);
+      [o.path, o.text].forEach((e) => e.classList.toggle('dim', dim));
     });
-    $('result').textContent = !on ? '' : hits ? T.matches(hits, items.length) : T.noMatch;
+    const says = [];
+    if (on) says.push(hits ? T.matches(hits, items.length) : T.noMatch);
+    if (focused) says.push(T.focusOn(focused.raw.label));
+    $('result').textContent = says.join(' ');
     layout(animate);
+  }
+
+  // Zooms to show these nodes (where the layout is taking them), if any of them is out of view.
+  function fitTo(list) {
+    const vis = list.filter((n) => !n.el.hidden);
+    if (!vis.length) return;
+    const vw = mapEl.clientWidth || 1, vh = mapEl.clientHeight || 1;
+    const minX = Math.min(...vis.map((n) => n.tx)), maxX = Math.max(...vis.map((n) => n.tx + n.w));
+    const minY = Math.min(...vis.map((n) => n.ty - n.h / 2)), maxY = Math.max(...vis.map((n) => n.ty + n.h / 2));
+    const inView = minX * view.z + view.x >= 0 && maxX * view.z + view.x <= vw &&
+      minY * view.z + view.y >= 0 && maxY * view.z + view.y <= vh;
+    if (inView) return;
+    const W = maxX - minX, H = maxY - minY;
+    const z = Math.max(0.25, Math.min(1, (vw - PAD * 2) / W, (vh - PAD * 2) / H));
+    view.z = z;
+    view.x = vw / 2 - (minX + W / 2) * z;
+    view.y = vh / 2 - (minY + H / 2) * z;
+    autoFit = false;
+    applyView();
   }
 
   function buildChips() {
@@ -1883,6 +2234,13 @@
   $('copyClaude').addEventListener('click', copyForClaude);
   $('help').addEventListener('click', () => toggleHelp());
   $('changes').addEventListener('click', () => toggleChanges());
+  panel.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !linking) return;
+    e.preventDefault();
+    const from = linking.from;
+    stopLink();
+    focusNode(from);
+  });
 
   startDraft();
   render(false);

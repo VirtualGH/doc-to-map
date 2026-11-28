@@ -390,6 +390,14 @@ class MergeTest(unittest.TestCase):
         self.assertIn(g["side"], ("left", "right"))
         self.assertNotIn(g["color"], {node(new, b)["color"] for b in ("light", "calvin", "terms")})
 
+    def test_items_keep_the_users_colour(self):
+        data = build()
+        node(data, "water")["color"] = 4
+        self.assertNotIn("c4", base_text(data), "an item's colour is the user's work, not in the base")
+        new, report = refresh(data, replace(base_text(data), "Split for electrons.", "Split for its electrons."))
+        self.assertEqual(node(new, "water")["color"], 4)
+        self.assertStable(new)
+
     def test_links_follow_the_outline_and_keep_their_ids(self):
         data = build(replace(BASE, "    - Water {#water} :: Split for electrons.\n",
                              "    - Water {#water} :: Split for electrons.\n      -> #rubisco\n      -> #atp supports\n"))
@@ -399,6 +407,37 @@ class MergeTest(unittest.TestCase):
         new, _ = refresh(data, text)
         self.assertEqual(sorted((ln["id"], ln["from"], ln["to"]) for ln in new["links"]),
                          [("l1", "rubisco", "ps"), ("l2", "water", "atp")])
+
+    def test_links_the_user_deleted_rejected_or_made_stay_that_way(self):
+        data = build(replace(BASE, "    - Water {#water} :: Split for electrons.\n",
+                             "    - Water {#water} :: Split for electrons.\n      -> #rubisco\n      -> #atp supports\n"
+                             "      -> #stroma contradicts suggested :: two places?\n"))
+        self.assertIs(data["links"][2]["suggested"], True)
+        # As edit.js does it: the user deletes l1, rejects the suggestion and makes a link of their own.
+        data["links"] = [data["links"][1], {"id": "ul1", "from": "ps", "to": "calvin", "type": "depends-on", "origin": "user"}]
+        data["removedLinks"] = [{"from": "water", "to": "rubisco", "type": "relates"},
+                                {"from": "water", "to": "stroma", "type": "contradicts", "suggested": True}]
+        text = base_text(data)
+        self.assertNotIn("-> #calvin", text, "the user's link isn't in the base")
+        self.assertIn("// link deleted by the user: #water -> #rubisco relates\n", text)
+        self.assertIn("// suggestion rejected by the user: #water -> #stroma contradicts\n", text)
+        self.assertStable(data)
+        # Claude adds them all again anyway (Rubisco -> Water is the deleted link the other way
+        # round, which is the same for relates), and one new link.
+        text = replace(text, "      -> #atp supports\n",
+                       "      -> #atp supports\n      -> #stroma contradicts suggested\n")
+        text = replace(text, "    - Photosystem {#ps} :: Absorbs light.\n",
+                       "    - Photosystem {#ps} :: Absorbs light.\n      -> #calvin depends-on\n      -> #calvin supports\n")
+        text = replace(text, "    - Rubisco {#rubisco} :: The enzyme.\n", "    - Rubisco {#rubisco} :: The enzyme.\n      -> #water\n")
+        new, _ = refresh(data, text)
+        self.assertEqual(sorted((ln["id"], ln["from"], ln["to"], ln["type"], ln.get("origin")) for ln in new["links"]),
+                         [("l1", "ps", "calvin", "supports", None), ("l2", "water", "atp", "supports", None),
+                          ("ul1", "ps", "calvin", "depends-on", "user")])
+        self.assertEqual(new["removedLinks"], data["removedLinks"])
+        self.assertStable(new)
+        # A record goes with its node: Rubisco leaves the source.
+        gone, _ = refresh(new, replace(base_text(new), "    - Rubisco {#rubisco} :: The enzyme.\n", ""))
+        self.assertEqual(gone["removedLinks"], [data["removedLinks"][1]])
 
     def test_refusals(self):
         data = add_user(build(), "light", "u1", "Mine")

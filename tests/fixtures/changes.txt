@@ -24,3 +24,10 @@ Removed by the user:
 
 Notes by the user:
 - #stroma "Stroma": "Fluid around the thylakoids"
+
+Links added by the user:
+- #u1 "Ask the teacher" -> #rubisco "Rubisco" · depends-on · "ask about \"it\""
+
+Links removed by the user:
+- #stroma "Stroma" -> #light "Light reactions" · relates
+- #calvin "Calvin cycle" -> #rubisco "Rubisco" · contradicts (Claude's suggestion)

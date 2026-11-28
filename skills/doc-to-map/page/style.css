@@ -104,20 +104,30 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .stage path { fill: none; transition: opacity .15s; }
 .stage .dim { opacity: .12; }
 .stage path.xlink { stroke: var(--muted); stroke-width: 1.25; stroke-dasharray: 5 4; opacity: .45; }
+/* Claude's suggestion: dotted and fainter. A contradiction: red, and a bit stronger. */
+.stage path.xlink.suggested { stroke-dasharray: .5 5; stroke-linecap: round; stroke-width: 2; opacity: .4; }
 .stage path.xlink.contradicts { stroke: var(--open); stroke-width: 1.6; opacity: .7; }
+.stage path.xlink.hover { opacity: .9; }
 .stage path.xlink.on { opacity: 1; stroke: var(--accent); stroke-width: 1.75; }
+.stage path.xlink.suggested.on { stroke-width: 2.4; }
 .stage path.xlink.contradicts.on { stroke: var(--open); }
+/* A wider invisible line under each link, so the pointer can find it. */
+.stage path.xhit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: default; }
 .stage text.xlabel {
-  visibility: hidden; font: 600 12px var(--font-body); fill: var(--accent);
+  font: 600 12px var(--font-body); fill: var(--ink);
   paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round;
 }
-.stage text.xlabel.on { visibility: visible; }
-.stage text.xlabel.contradicts { fill: var(--open); }
+.stage text.xlabel.on { fill: var(--accent); }
+.stage text.xlabel.contradicts { fill: var(--open); font-weight: 700; }
 #arrow path { fill: var(--muted); }
 
 .node { position: absolute; left: 0; top: 0; display: flex; white-space: nowrap; transition: opacity .15s; }
 .node.dim { opacity: .22; }
 .node.selected .sel { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Neighbour highlight: the items the selected one links to. */
+.node.linked:not(.selected) .sel { outline: 2px dotted var(--accent); outline-offset: 3px; }
+/* While the link form is open, a click on an item picks it. */
+.map.picking .sel { cursor: crosshair; }
 .node.left { flex-direction: row-reverse; }
 .sel { border: 0; border-radius: 0; }
 .tog { width: 30px; padding: 0; border-radius: 0; font: 700 13px var(--font-body); font-variant-numeric: tabular-nums; }
@@ -212,9 +222,29 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .field input, .field select { height: 34px; padding-block: 0; }
 .field textarea, .copybox { resize: vertical; }
 .copybox { font: 400 13px/1.5 var(--font-mono); }
+.panel ul.links { gap: 8px; }
+.linkrow { display: grid; gap: 4px; }
+.linkrow.contradicts .navlink small:first-child { color: var(--open); font-weight: 600; }
+.linkedit { display: flex; gap: 4px; }
+.linkedit select { flex: 1 1 auto; min-width: 0; height: 30px; }
+.linkedit .btn { width: 30px; justify-content: center; padding: 0; }
+.linkrow input, .linkedit select {
+  width: 100%; padding: 0 8px; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 2px; font: 400 14px/1.4 var(--font-body);
+}
+.linkrow input { height: 30px; }
+.suggest { display: grid; gap: 4px; padding: 6px 8px; border: 1px dotted var(--muted); border-radius: 2px; }
+.suggest small { color: var(--muted); font-size: 12.5px; }
 .moverow { display: flex; gap: 4px; }
 .moverow select { flex: 1 1 auto; }
 .moverow .btn { height: 34px; width: 34px; justify-content: center; padding: 0; }
+.swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.swatch { width: 30px; height: 30px; padding: 0; border: 2px solid var(--bg); border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--line); color: var(--on-accent); cursor: pointer; }
+.swatch:hover { box-shadow: 0 0 0 2px var(--accent); }
+.swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
+.swatch[aria-pressed="true"]::after { content: "✓"; font: 700 15px/26px var(--font-body); }
+.likeparent::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+@media (pointer: coarse) { .swatch { width: 40px; height: 40px; } .swatch[aria-pressed="true"]::after { line-height: 36px; } }
 .source { margin-top: auto !important; padding-top: 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .credit { font-size: 12px; }
 .credit a { color: var(--muted); }

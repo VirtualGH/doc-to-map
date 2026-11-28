@@ -138,20 +138,30 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .stage path { fill: none; transition: opacity .15s; }
 .stage .dim { opacity: .12; }
 .stage path.xlink { stroke: var(--muted); stroke-width: 1.25; stroke-dasharray: 5 4; opacity: .45; }
+/* Claude's suggestion: dotted and fainter. A contradiction: red, and a bit stronger. */
+.stage path.xlink.suggested { stroke-dasharray: .5 5; stroke-linecap: round; stroke-width: 2; opacity: .4; }
 .stage path.xlink.contradicts { stroke: var(--open); stroke-width: 1.6; opacity: .7; }
+.stage path.xlink.hover { opacity: .9; }
 .stage path.xlink.on { opacity: 1; stroke: var(--accent); stroke-width: 1.75; }
+.stage path.xlink.suggested.on { stroke-width: 2.4; }
 .stage path.xlink.contradicts.on { stroke: var(--open); }
+/* A wider invisible line under each link, so the pointer can find it. */
+.stage path.xhit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: default; }
 .stage text.xlabel {
-  visibility: hidden; font: 600 12px var(--font-body); fill: var(--accent);
+  font: 600 12px var(--font-body); fill: var(--ink);
   paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round;
 }
-.stage text.xlabel.on { visibility: visible; }
-.stage text.xlabel.contradicts { fill: var(--open); }
+.stage text.xlabel.on { fill: var(--accent); }
+.stage text.xlabel.contradicts { fill: var(--open); font-weight: 700; }
 #arrow path { fill: var(--muted); }
 
 .node { position: absolute; left: 0; top: 0; display: flex; white-space: nowrap; transition: opacity .15s; }
 .node.dim { opacity: .22; }
 .node.selected .sel { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Neighbour highlight: the items the selected one links to. */
+.node.linked:not(.selected) .sel { outline: 2px dotted var(--accent); outline-offset: 3px; }
+/* While the link form is open, a click on an item picks it. */
+.map.picking .sel { cursor: crosshair; }
 .node.left { flex-direction: row-reverse; }
 .sel { border: 0; border-radius: 0; }
 .tog { width: 30px; padding: 0; border-radius: 0; font: 700 13px var(--font-body); font-variant-numeric: tabular-nums; }
@@ -246,9 +256,29 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .field input, .field select { height: 34px; padding-block: 0; }
 .field textarea, .copybox { resize: vertical; }
 .copybox { font: 400 13px/1.5 var(--font-mono); }
+.panel ul.links { gap: 8px; }
+.linkrow { display: grid; gap: 4px; }
+.linkrow.contradicts .navlink small:first-child { color: var(--open); font-weight: 600; }
+.linkedit { display: flex; gap: 4px; }
+.linkedit select { flex: 1 1 auto; min-width: 0; height: 30px; }
+.linkedit .btn { width: 30px; justify-content: center; padding: 0; }
+.linkrow input, .linkedit select {
+  width: 100%; padding: 0 8px; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 2px; font: 400 14px/1.4 var(--font-body);
+}
+.linkrow input { height: 30px; }
+.suggest { display: grid; gap: 4px; padding: 6px 8px; border: 1px dotted var(--muted); border-radius: 2px; }
+.suggest small { color: var(--muted); font-size: 12.5px; }
 .moverow { display: flex; gap: 4px; }
 .moverow select { flex: 1 1 auto; }
 .moverow .btn { height: 34px; width: 34px; justify-content: center; padding: 0; }
+.swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.swatch { width: 30px; height: 30px; padding: 0; border: 2px solid var(--bg); border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--line); color: var(--on-accent); cursor: pointer; }
+.swatch:hover { box-shadow: 0 0 0 2px var(--accent); }
+.swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
+.swatch[aria-pressed="true"]::after { content: "✓"; font: 700 15px/26px var(--font-body); }
+.likeparent::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+@media (pointer: coarse) { .swatch { width: 40px; height: 40px; } .swatch[aria-pressed="true"]::after { line-height: 36px; } }
 .source { margin-top: auto !important; padding-top: 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .credit { font-size: 12px; }
 .credit a { color: var(--muted); }
@@ -334,18 +364,20 @@ select.btn option { background: var(--surface); color: var(--ink); }
  "format": "doc-to-map",
  "version": 1,
  "meta": {
-  "id": "d2d93681879d4d36",
+  "id": "fadfc847639242db",
   "title": "Photosynthesis",
   "lang": "en",
   "sources": [
    {
     "id": "s1",
     "name": "photosynthesis.md",
-    "type": "md"
+    "type": "md",
+    "sha256": "90af39e8387f66a7",
+    "size": 1962
    }
   ],
   "topic": false,
-  "built": "2026-11-23",
+  "built": "2026-11-27",
   "credit": true,
   "generator": "doc-to-map 0.1.0.dev0",
   "subtitle": "Study notes · biology"
@@ -696,6 +728,14 @@ select.btn option { background: var(--surface); color: var(--ink); }
   },
   {
    "id": "l5",
+   "from": "temperature",
+   "to": "rubisco",
+   "type": "relates",
+   "label": "Rubisco is an enzyme too",
+   "suggested": true
+  },
+  {
+   "id": "l6",
    "from": "water",
    "to": "stomata",
    "type": "relates"
@@ -722,6 +762,11 @@ const Core = (() => {
   const VERTICAL = 30;   // within this many degrees of 12 or 6 o'clock, a branch is a list
   const TURNS = [0, -6, 6, -12, 12, -18, 18]; // turns a branch may take to come closer
   const TURN = 4;        // what one degree of turn costs, in pixels further out
+  const PIN_TURNS = [0, -6, 6, -12, 12, -18, 18, -24, 24, -30, 30, -40, 40, -50, 50, -60, 60]; // a pinned branch, when it must
+  const PIN_TURN = 30;   // the same for a branch the user pinned
+  const ROUNDS = 3;      // rounds of moving blocks back in
+  const COMPRESS = 0.9;  // free branches may sit this much closer than their even share, to stay put
+  const CROSS = 2;       // what going past a pinned branch costs a free one (1 = a 45° move)
 
   // Flat node list (each with a parent id) -> linked tree, in document order.
   function buildTree(data) {
@@ -749,7 +794,13 @@ const Core = (() => {
       b.side = b.raw.side === 'left' ? 'left' : 'right';
       b.color = b.raw.color >= 1 && b.raw.color <= 9 ? b.raw.color : (i % 9) + 1;
     });
-    nodes.forEach((n) => { if (n.depth > 1) { n.side = n.branch.side; n.color = n.branch.color; } });
+    // Items take their own colour, or their parent's (nodes are in document order, so the
+    // parent's is set first).
+    nodes.forEach((n) => {
+      if (n.depth <= 1) return;
+      n.side = n.branch.side;
+      n.color = n.raw.color >= 1 && n.raw.color <= 9 ? n.raw.color : n.parent.color;
+    });
     return { root, nodes, byId };
   }
 
@@ -854,31 +905,111 @@ const Core = (() => {
     return a < 180 ? 'right' : 'left';
   }
 
-  // The branches' angles. Pinned ones keep theirs; the others share the gaps between them,
-  // in document order, each by the size of its face. With no pins the first is at 12 o'clock.
-  function spread(branches, faces, pinned) {
-    const n = branches.length, out = new Array(n), pins = [];
+  const off = (a, b) => Math.abs(((a - b + 540) % 360) - 180); // degrees between two angles
+
+  // The branches' angles. With no pins, the first is at 12 o'clock and the rest go clockwise in
+  // document order, each with a share of the circle by the size of its face. Pinned ones keep
+  // their angle; the others, still in document order, share the gaps between the pins. Which
+  // gap each one goes to is chosen so that no gap gets crowded, and each stays near its angle
+  // without pins, `home` (so one drag doesn't turn every other branch round the circle).
+  function spread(branches, faces, pinned, home) {
+    const n = branches.length, out = new Array(n), pins = [], free = [];
+    const total = faces.reduce((s, x) => s + x, 0) || 1;
+    const auto = [];
+    let acc = 0;
+    faces.forEach((f, i) => { auto[i] = norm(((acc + f / 2 - faces[0] / 2) / total) * 360); acc += f; });
     branches.forEach((b, i) => {
       const a = pinned ? pinned[b.id] : undefined;
-      if (typeof a === 'number' && isFinite(a)) { out[i] = norm(a); pins.push(i); }
+      if (typeof a === 'number' && isFinite(a)) { out[i] = norm(a); pins.push(i); } else free.push(i);
     });
-    const sum = (list) => list.reduce((s, x) => s + x, 0);
-    if (!pins.length) {
-      const total = sum(faces) || 1;
+    if (!pins.length) return auto;
+    if (!free.length) return out;
+    // The gaps between the pins, clockwise; together they make the whole circle, also when two
+    // pins share an angle.
+    pins.sort((i, j) => out[i] - out[j] || i - j);
+    const gaps = pins.map((pi, g) => {
+      const last = g === pins.length - 1, pj = pins[last ? 0 : g + 1];
+      const size = last ? 360 - (out[pi] - out[pins[0]]) : out[pj] - out[pi];
+      return { from: out[pi], size: Math.max(size, 0.5), f0: faces[pi] / 2, f1: faces[pj] / 2 };
+    });
+    const fair = total / 360; // face per degree if the circle were shared evenly
+    // A run of free branches in a gap: their angles, and what they cost. Crowding costs the gap's
+    // share of the circle times its density cubed (1 when even). Each branch costs (degrees it
+    // moves off `home` / 45) squared, plus CROSS for each pinned branch it goes past, on average.
+    const pinAngles = pins.map((i) => out[i]);
+    const crossed = (from, to) => {
+      const d = ((to - from + 540) % 360) - 180; // the short way round, signed
+      return pinAngles.filter((p) => { const q = ((p - from + 540) % 360) - 180; return d > 0 ? q > 0 && q < d : q < 0 && q > d; }).length;
+    };
+    const place = (gap, run, angles) => {
+      const sum = gap.f0 + gap.f1 + run.reduce((s, i) => s + faces[i], 0);
+      let cost = (gap.size / 360) * Math.pow(sum / gap.size / fair, 3);
+      if (!run.length) return cost;
+      // Degrees between two neighbours' rays: their half faces, at up to COMPRESS of the even
+      // share, or less in a crowded gap.
+      const per = Math.min(COMPRESS / fair, gap.size / sum), n = run.length;
+      const sep = [];
+      for (let q = 0; q <= n; q++) sep.push(per * ((q ? faces[run[q - 1]] / 2 : gap.f0) + (q < n ? faces[run[q]] / 2 : gap.f1)));
+      // Each branch as near home as it can be, in order and spaced: with y = x - (the spaces
+      // before it) this is an ordered least-squares fit (pool adjacent violators), kept in range.
+      const cum = [];
       let acc = 0;
-      faces.forEach((f, i) => { out[i] = norm(((acc + f / 2 - faces[0] / 2) / total) * 360); acc += f; });
-      return out;
+      for (let q = 0; q < n; q++) { acc += sep[q]; cum.push(acc); }
+      const hi = gap.size - acc - sep[n];
+      const pools = [];
+      run.forEach((i, q) => {
+        let h = norm(home[i] - gap.from);
+        if (h > gap.size + (360 - gap.size) / 2) h -= 360; // nearer the gap's start than its end
+        pools.push([h - cum[q], 1]);
+        while (pools.length > 1 && pools[pools.length - 2][0] / pools[pools.length - 2][1] > pools[pools.length - 1][0] / pools[pools.length - 1][1]) {
+          const last = pools.pop();
+          pools[pools.length - 1][0] += last[0];
+          pools[pools.length - 1][1] += last[1];
+        }
+      });
+      let q = 0;
+      pools.forEach(([total, count]) => {
+        const y = Math.min(Math.max(total / count, 0), hi);
+        for (let c = 0; c < count; c++, q++) {
+          const i = run[q], angle = norm(gap.from + y + cum[q]);
+          if (angles) angles[i] = angle;
+          cost += (Math.pow(off(angle, home[i]) / 45, 2) + CROSS * crossed(home[i], angle)) / free.length;
+        }
+      });
+      return cost;
+    };
+    // Every way of cutting the free branches (in document order, starting at any of them) into
+    // one run per gap; the cheapest wins. A run is free[at], free[at + 1]… (round the end), and
+    // its cost in each gap is worked out once.
+    const m = free.length, k = gaps.length;
+    const run = (at, len) => { const r = []; for (let q = 0; q < len; q++) r.push(free[(at + q) % m]); return r; };
+    const runCost = gaps.map((gap) => free.map((x, at) => {
+      const row = [];
+      for (let len = 0; len <= m; len++) row.push(place(gap, run(at, len)));
+      return row;
+    }));
+    let best = null;
+    for (let s = 0; s < m; s++) {
+      const cost = [], cut = [];
+      for (let g = 0; g <= k; g++) { cost.push(new Array(m + 1).fill(Infinity)); cut.push(new Array(m + 1).fill(0)); }
+      cost[0][0] = 0;
+      for (let g = 0; g < k; g++) {
+        for (let i = 0; i <= m; i++) {
+          if (cost[g][i] === Infinity) continue;
+          for (let j = g === k - 1 ? m : i; j <= m; j++) {
+            const c = cost[g][i] + runCost[g][(s + i) % m][j - i];
+            if (c < cost[g + 1][j]) { cost[g + 1][j] = c; cut[g + 1][j] = i; }
+          }
+        }
+      }
+      if (!best || cost[k][m] < best.cost - 1e-9) best = { cost: cost[k][m], s, cut };
     }
-    pins.forEach((pi, k) => {
-      const pj = pins[(k + 1) % pins.length];
-      const run = [];
-      for (let i = (pi + 1) % n; i !== pj; i = (i + 1) % n) run.push(i);
-      if (!run.length) return;
-      const gap = norm(out[pj] - out[pi]) || 360;
-      const total = faces[pi] / 2 + sum(run.map((i) => faces[i])) + faces[pj] / 2;
-      let acc = faces[pi] / 2;
-      run.forEach((i) => { out[i] = norm(out[pi] + ((acc + faces[i] / 2) / total) * gap); acc += faces[i]; });
-    });
+    let j = m;
+    for (let g = k; g > 0; g--) {
+      const i = best.cut[g][j];
+      place(gaps[g - 1], run((best.s + i) % m, j - i), out);
+      j = i;
+    }
     return out;
   }
 
@@ -1042,11 +1173,17 @@ const Core = (() => {
     if (!branches.length) return;
     // The face each block shows the root decides its share of the circle: guess it from
     // columns, then work it out again with the real shapes and angles.
-    let faces = branches.map((b) => face(b, 90));
-    let angles = spread(branches, faces, pinned);
-    faces = branches.map((b, i) => face(b, angles[i]));
-    angles = spread(branches, faces, pinned);
-    faces = branches.map((b, i) => face(b, angles[i]));
+    // With pins, the angles the branches would have without them are worked out first: the
+    // others stay near those.
+    const share = (pins, home) => {
+      let faces = branches.map((b) => face(b, 90));
+      let angles = spread(branches, faces, pins, home);
+      faces = branches.map((b, i) => face(b, angles[i]));
+      angles = spread(branches, faces, pins, home);
+      return { angles, faces: branches.map((b, i) => face(b, angles[i])) };
+    };
+    const any = pinned && branches.some((b) => typeof pinned[b.id] === 'number' && isFinite(pinned[b.id]));
+    const { angles, faces } = share(any ? pinned : null, any ? share(null).angles : null);
     const room = wedges(angles, faces);
     const rootBox = [root.tx - BLOCK_GAP, root.ty - root.h / 2 - BLOCK_GAP, root.tx + root.w + BLOCK_GAP, root.ty + root.h / 2 + BLOCK_GAP];
 
@@ -1086,6 +1223,8 @@ const Core = (() => {
     // Steps get longer far from the root, where a few pixels don't show.
     const step = (r) => STEP + r * 0.02;
 
+    const size = (S) => Math.hypot(S.all[2] - S.all[0], S.all[3] - S.all[1]);
+
     // 1. In its wedge, clear of the blocks placed before it.
     blocks.forEach((B, i) => {
       const done = blocks.slice(0, i);
@@ -1094,22 +1233,37 @@ const Core = (() => {
       if (k === 1500) { r = B.start; k = 0; while (k < 4000 && !clear(B, r, done, false)) { r += step(r); k++; } }
       move(B, {}, r);
     });
-    // 2. Back in toward the root, a few rounds. A branch the user didn't pin may also turn a
-    //    little, if that lets it come closer; each degree counts as TURN pixels further out.
-    const off = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
-    for (let round = 0; round < 3; round++) {
+    // 2. Back in toward the root, a few rounds. A branch may also turn, if that lets it come
+    //    closer: each degree counts as TURN pixels further out, or PIN_TURN for a branch the user
+    //    pinned, which turns only when its angle is taken (two pins on almost the same ray).
+    //    A block whose place breaks the rules takes any place that keeps them.
+    for (let round = 0; round < ROUNDS; round++) {
       let moved = false;
-      blocks.forEach((B) => {
-        const others = blocks.filter((C) => C !== B);
-        let score = B.r + TURN * off(B.a, B.base), best = null;
-        (B.pin ? [0] : TURNS).forEach((d) => {
-          const a = norm(B.base + d), u = unit(a), cost = TURN * Math.abs(d);
+      // Pinned blocks first; then the ones furthest out, so a small block isn't shut out by its
+      // neighbours coming in first.
+      const order = blocks.filter((B) => B.pin).concat(blocks.filter((B) => !B.pin).sort((P, Q) => Q.r - P.r));
+      order.forEach((B) => {
+        const others = blocks.filter((C) => C !== B), per = B.pin ? PIN_TURN : TURN;
+        let score = clear(B, B.r, others, true) ? B.r + per * off(B.a, B.base) : Infinity, best = null;
+        const limit = Math.max(B.r, ...others.map((C) => C.r + size(C))) + size(B);
+        const turn = (d) => {
+          const a = norm(B.base + d), u = unit(a), cost = per * Math.abs(d);
           if (reach(root, u[0], u[1]) + GAP_RING + cost >= score - 0.5) return;
           const S = shape(B.b, a);
-          for (let r = S.start; r + cost < score - 0.5; r += step(r)) {
+          for (let r = S.start; r + cost < score - 0.5 && r <= limit; r += step(r)) {
             if (clear(S, r, others, true)) { score = r + cost; best = [S, r]; break; }
           }
-        });
+        };
+        if (B.pin) {
+          // On its own angle, unless the other pinned blocks alone would send it out by more
+          // than its size there, or it has no place there at all, or only one past all the others.
+          turn(0);
+          const S = shape(B.b, B.base), pins = others.filter((C) => C.pin), far = S.start + size(S);
+          const at = best ? best[1] : B.r;
+          let r = S.start;
+          while (r <= far && !clear(S, r, pins, true)) r += step(r);
+          if (r > far || score === Infinity || others.every((C) => at > C.r + size(C))) PIN_TURNS.slice(1).forEach(turn);
+        } else TURNS.forEach(turn);
         if (best) { move(B, best[0], best[1]); moved = true; }
       });
       if (!moved) break;
@@ -1184,6 +1338,10 @@ const Edit = (() => {
   const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
   const BAD_LABEL = /(?:^|\s)::(?:\s|$)/;
   const BROKEN = 'That change would break the map, so it wasn’t made: ';
+  const LINK_TYPES = ['relates', 'depends-on', 'blocks', 'contradicts', 'example-of', 'supports']; // LINK_TYPES in dtm.py
+  const UNDIRECTED = ['relates', 'contradicts']; // no arrow: B -> A is the same link as A -> B
+  const MAX_LINK_LABEL = 80;
+  const COLORS = 9; // the branch palette, --b1 to --b9 in style.css
 
   class EditError extends Error {
     constructor(message) {
@@ -1255,6 +1413,7 @@ const Edit = (() => {
       if (n.parent == null) roots++;
       if (n.kind !== undefined && !Object.prototype.hasOwnProperty.call(kinds, n.kind)) throw new EditError('“' + n.kind + '” isn’t a kind this map knows.');
       if (n.status !== undefined && !Object.prototype.hasOwnProperty.call(statuses, n.status)) throw new EditError('“' + n.status + '” isn’t a status this map knows.');
+      if (n.color !== undefined && (n.parent == null || !Number.isInteger(n.color) || n.color < 1 || n.color > COLORS)) throw new EditError(BROKEN + 'an item would have a bad colour.');
     });
     if (roots !== 1) throw new EditError(BROKEN + 'a map needs exactly one root.');
     data.nodes.forEach((n) => {
@@ -1262,10 +1421,75 @@ const Edit = (() => {
     });
     const t = index(data);
     if (subtree(t, t.root).length !== data.nodes.length) throw new EditError(BROKEN + 'items would form a loop.');
+    const linkIds = new Set();
     (data.links || []).forEach((l) => {
+      if (typeof l.id !== 'string' || linkIds.has(l.id)) throw new EditError(BROKEN + 'two links would share an id.');
+      linkIds.add(l.id);
       if (!ids.has(l.from) || !ids.has(l.to)) throw new EditError(BROKEN + 'a link would point nowhere.');
+      if (l.from === l.to) throw new EditError(BROKEN + 'a link would point back to its own item.');
+      if (!LINK_TYPES.includes(typeOf(l))) throw new EditError('“' + l.type + '” isn’t a link type this map knows.');
     });
     return data;
+  }
+
+  // ---------------------------------------------------------------- links
+
+  const typeOf = (l) => l.type || 'relates';
+
+  // Two links that say the same thing: the same ends and type, either way round for the types
+  // without a direction.
+  function sameLink(a, b) {
+    if (typeOf(a) !== typeOf(b)) return false;
+    if (a.from === b.from && a.to === b.to) return true;
+    return UNDIRECTED.includes(typeOf(a)) && a.from === b.to && a.to === b.from;
+  }
+
+  function linkLabel(value) {
+    if (value === null || value === undefined) return undefined;
+    const s = String(value).trim();
+    if (!s) return undefined;
+    if (/[\r\n]/.test(s)) throw new EditError('A link label must be one line.');
+    if (s.length > MAX_LINK_LABEL) throw new EditError('Keep a link label under ' + MAX_LINK_LABEL + ' characters.');
+    return s;
+  }
+
+  function linkType(value) {
+    const s = value === null || value === undefined || value === '' ? 'relates' : String(value);
+    if (!LINK_TYPES.includes(s)) throw new EditError('“' + s + '” isn’t a link type this map knows.');
+    return s;
+  }
+
+  function findLink(d, id) {
+    const l = (d.links || []).find((x) => x.id === id);
+    if (!l) throw new EditError('That link is no longer in the map.');
+    return l;
+  }
+
+  function newLinkId(d) {
+    const used = new Set((d.links || []).map((l) => l.id));
+    let k = 1;
+    while (used.has('ul' + k)) k++;
+    return 'ul' + k;
+  }
+
+  // Claude's link (or suggestion) that the user deleted or changed goes into removedLinks, so a
+  // refresh doesn't bring it back. The user's own links just go.
+  function forget(d, l) {
+    if (l.origin === 'user') return;
+    const r = { from: l.from, to: l.to, type: typeOf(l) };
+    if (l.suggested) r.suggested = true;
+    const list = (d.removedLinks || []).slice();
+    if (!list.some((x) => sameLink(x, r))) list.push(r);
+    d.removedLinks = list;
+  }
+
+  // The links of nodes that go, and their removedLinks entries (those nodes can't come back).
+  function dropLinks(d, gone) {
+    if (Array.isArray(d.links)) d.links = d.links.filter((l) => !gone.has(l.from) && !gone.has(l.to));
+    if (Array.isArray(d.removedLinks)) {
+      d.removedLinks = d.removedLinks.filter((r) => !gone.has(r.from) && !gone.has(r.to));
+      if (!d.removedLinks.length) delete d.removedLinks;
+    }
   }
 
   // A field value as typed -> the value stored (undefined = no value).
@@ -1361,7 +1585,8 @@ const Edit = (() => {
     return 'u' + k;
   }
 
-  // A new branch goes on the side with fewer items and takes the first free colour.
+  // A new branch goes on the side with fewer items and takes the first free colour (an item
+  // that becomes a branch keeps a colour the user gave it).
   function makeBranch(t, node) {
     const load = { left: 0, right: 0 }, taken = new Set();
     kidsOf(t, t.root.id).forEach((b) => {
@@ -1370,6 +1595,7 @@ const Edit = (() => {
       if (b.color) taken.add(b.color);
     });
     node.side = load.left < load.right ? 'left' : 'right';
+    if (node.color) return;
     let c = 1;
     while (c <= 9 && taken.has(c)) c++;
     node.color = c <= 9 ? c : (kidsOf(t, t.root.id).length % 9) + 1;
@@ -1466,7 +1692,7 @@ const Edit = (() => {
     const sibs = kidsOf(t, n.parent), i = sibs.indexOf(n);
     const next = (sibs[i - 1] || sibs[i + 1] || t.byId.get(n.parent)).id;
     d.nodes = d.nodes.filter((m) => !ids.has(m.id));
-    if (Array.isArray(d.links)) d.links = d.links.filter((l) => !ids.has(l.from) && !ids.has(l.to));
+    dropLinks(d, ids);
     if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => !ids.has(x.node));
     if (d.study) ids.forEach((x) => { delete d.study[x]; });
     dropPositions(d, ids);
@@ -1503,7 +1729,7 @@ const Edit = (() => {
       else { delete c.side; delete c.color; }
     });
     d.nodes = d.nodes.filter((m) => m !== n);
-    if (Array.isArray(d.links)) d.links = d.links.filter((l) => l.from !== n.id && l.to !== n.id);
+    dropLinks(d, new Set([n.id]));
     if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => x.node !== n.id);
     if (d.study) delete d.study[n.id];
     dropPositions(d, inside.map((c) => c.id).concat([n.id]));
@@ -1602,6 +1828,23 @@ const Edit = (() => {
     return check(d);
   }
 
+  // A node's own colour (1 to 9, the branch palette); null gives it back its parent's. What's
+  // inside it follows, unless it has a colour of its own. A branch always has one.
+  function setColor(data, id, color) {
+    const d = copy(data), t = index(d);
+    const n = find(t, id);
+    if (n === t.root) throw new EditError('The root has no colour of its own.');
+    if (color === null || color === undefined || color === '') {
+      if (n.parent === t.root.id) throw new EditError('A branch always has a colour. Pick another one.');
+      delete n.color;
+    } else {
+      const c = Number(color);
+      if (!Number.isInteger(c) || c < 1 || c > COLORS) throw new EditError('A colour is a number from 1 to ' + COLORS + '.');
+      n.color = c;
+    }
+    return check(d);
+  }
+
   // A node's drag offset on the board, saved with the layout in use. [0, 0] clears it.
   function setPosition(data, id, xy) {
     const d = copy(data);
@@ -1655,6 +1898,63 @@ const Edit = (() => {
     tidyView(d);
     if (!Object.keys(v).length) delete d.view;
     return d;
+  }
+
+  // -> { data, id }: the user's own link from one item to another.
+  function addLink(data, from, to, type, label) {
+    const d = copy(data), t = index(d);
+    find(t, from);
+    find(t, to);
+    if (from === to) throw new EditError('An item can’t link to itself.');
+    const link = { id: newLinkId(d), from, to, type: linkType(type) };
+    const text = linkLabel(label);
+    if (text) link.label = text;
+    link.origin = 'user';
+    d.links = (d.links || []).slice();
+    if (d.links.some((l) => sameLink(l, link))) throw new EditError('Those two items already have that link.');
+    d.links.push(link);
+    return { data: check(d), id: link.id };
+  }
+
+  // Changes a link's type or label, or turns it round (reverse: true). Claude's link becomes the
+  // user's, and the original is kept out of later refreshes.
+  function updateLink(data, id, patch) {
+    const d = copy(data);
+    const l = findLink(d, id);
+    const next = Object.assign({}, l);
+    if (own(patch, 'type')) next.type = linkType(patch.type);
+    if (own(patch, 'label')) {
+      const text = linkLabel(patch.label);
+      if (text) next.label = text; else delete next.label;
+    }
+    if (patch.reverse) { next.from = l.to; next.to = l.from; }
+    if (same(next, l)) return d;
+    if (d.links.some((x) => x !== l && sameLink(x, next))) throw new EditError('Those two items already have that link.');
+    if (l.origin !== 'user') {
+      forget(d, l);
+      next.origin = 'user';
+      delete next.suggested;
+    }
+    d.links = d.links.map((x) => (x === l ? next : x));
+    return check(d);
+  }
+
+  function removeLink(data, id) {
+    const d = copy(data);
+    const l = findLink(d, id);
+    d.links = d.links.filter((x) => x !== l);
+    forget(d, l);
+    return check(d);
+  }
+
+  // Claude's suggestion becomes the user's own link. (Rejecting it is removeLink.)
+  function acceptLink(data, id) {
+    const d = copy(data);
+    const l = findLink(d, id);
+    if (!l.suggested) throw new EditError('Only Claude’s suggestions can be accepted.');
+    delete l.suggested;
+    l.origin = 'user';
+    return check(d);
   }
 
   // ---------------------------------------------------------------- history
@@ -1750,6 +2050,9 @@ const Edit = (() => {
     });
     const removed = (data.removed || []).map((r) => '- #' + r.id + ' ' + q(r.label) +
       (r.into ? ' (what was inside is now under ' + refId(r.into) + ')' : ''));
+    const linkLine = (l) => '- ' + refId(l.from) + ' -> ' + refId(l.to) + ' · ' + typeOf(l) + (l.label ? ' · ' + q(l.label) : '');
+    const linksAdded = (data.links || []).filter((l) => l.origin === 'user').map(linkLine);
+    const linksRemoved = (data.removedLinks || []).map((r) => linkLine(r) + (r.suggested ? ' (Claude\'s suggestion)' : ''));
 
     const meta = data.meta || {};
     const out = ['Changes in the doc-to-map map ' + q(meta.title)];
@@ -1757,7 +2060,8 @@ const Edit = (() => {
     out.push('Map id: ' + (meta.id || ''));
     if (opts.unsaved) out.push('Not saved yet: these changes are only in the browser, not in the file.');
     const sections = [['Added by the user', added], ['Changed by the user', changed], ['Moved by the user', moved],
-      ['Reordered by the user', reordered], ['Removed by the user', removed], ['Notes by the user', notes]];
+      ['Reordered by the user', reordered], ['Removed by the user', removed], ['Notes by the user', notes],
+      ['Links added by the user', linksAdded], ['Links removed by the user', linksRemoved]];
     if (sections.some((s) => s[1].length)) {
       sections.forEach(([title, lines]) => { if (lines.length) out.push('', title + ':', ...lines); });
     } else {
@@ -1821,9 +2125,10 @@ const Edit = (() => {
   }
 
   return {
-    EditError, History, TRACKED, FIELDS, MAX_LABEL,
+    EditError, History, TRACKED, FIELDS, MAX_LABEL, LINK_TYPES, UNDIRECTED, MAX_LINK_LABEL,
     copy, check, addChild, addSibling, update, remove, dissolve, move, setSide, setPosition, resetPositions,
-    setLayout, setAngle, LAYOUTS, clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash
+    setLayout, setAngle, setColor, COLORS, LAYOUTS, addLink, updateLink, removeLink, acceptLink, sameLink,
+    clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash
   };
 })();
 
@@ -1893,6 +2198,9 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
       ['Drag', 'Drop an item on another to move it there, or on the board to place it.'],
       ['Layout', 'Two sides puts the branches left and right of the centre; All around spreads them all around it.'],
       ['All around', 'Drag a branch around the centre to turn it, or press Alt+← and Alt+→. Drop it on the centre to let the layout place it again.'],
+      ['L', 'Link the item to another: choose it in the panel, or click it on the map. Edit changes or deletes links.'],
+      ['F', 'Focus: everything dims except the item, what’s inside it and what it links to. F again, or Esc on the board, leaves it.'],
+      ['Links', 'Dotted: suggested by Claude, not in the source. Accept or Reject it in the panel. Red with ≠: a contradiction.'],
       ['Ctrl+Z, Ctrl+Y', 'Undo, redo.'],
       ['Ctrl+S', 'Save.'],
       ['On the board', 'Arrows pan, + and − zoom, 0 fits.'],
@@ -1913,6 +2221,26 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
     credit: 'Made with doc-to-map',
     linkOut: { relates: 'relates to', 'depends-on': 'depends on', blocks: 'blocks', contradicts: 'contradicts', 'example-of': 'is an example of', supports: 'supports' },
     linkIn: { relates: 'related to', 'depends-on': 'needed by', blocks: 'blocked by', contradicts: 'contradicted by', 'example-of': 'has the example', supports: 'supported by' },
+    suggested: 'Suggested by Claude: the source doesn’t say this.',
+    accept: 'Accept',
+    reject: 'Reject',
+    yours: 'yours',
+    addLink: '+ Link',
+    linkFrom: (label) => 'Link from “' + label + '”',
+    linkTo: 'To',
+    linkPick: 'Choose an item',
+    linkPickHint: 'Or click the item on the map.',
+    linkType: 'Type',
+    linkLabel: 'Label (optional)',
+    add: 'Add',
+    linked: (a, b) => 'Linked “' + a + '” to “' + b + '”.',
+    unlinked: 'Deleted the link.',
+    accepted: 'Accepted: the link is yours now.',
+    rejected: 'Rejected the suggestion. A refresh won’t bring it back.',
+    reverse: 'Turn the link round',
+    deleteLink: 'Delete the link',
+    focusMode: 'Focus',
+    focusOn: (label) => 'Focus on “' + label + '”. F again, or Esc on the board, leaves it.',
     newItem: 'New item',
     edit: 'Edit',
     done: 'Done',
@@ -1929,6 +2257,10 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
     tags: 'Tags',
     tagsHint: 'Separate tags with commas.',
     moveUnder: 'Move under',
+    colour: 'Colour',
+    colourHint: 'What’s inside takes it too, unless it has its own.',
+    colourNames: ['blue', 'teal', 'lavender', 'pink', 'orange', 'green', 'coral', 'grey', 'yellow'],
+    likeParent: 'Like its parent',
     up: 'Move up',
     down: 'Move down',
     undo: 'Undo',
@@ -2074,6 +2406,8 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
   const recs = new Map();      // node id -> its elements, reused across edits
   const openState = new Map(); // node id -> open; the fold state isn't saved
   let selectedId = null, editing = false, copyText = null, helpOpen = false, changesOpen = false, askDelete = null;
+  let linking = null;            // the "+ Link" form: { from, to, type, label }
+  let focusId = null, focusSet = null; // focus mode: the item in focus, and the nodes it keeps lit
   const byId = (id) => (tree && tree.byId.get(id)) || null;
   const aroundMode = () => !!(data.view && data.view.layout === 'around');
   const layoutPick = $('layoutPick');
@@ -2124,8 +2458,9 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
       const wrap = el('div', 'node');
       const sel = button('sel');
       sel.tabIndex = -1;
-      sel.addEventListener('click', () => select(wrap.node, true));
-      sel.addEventListener('focus', () => { if (selectedId !== wrap.node.id) select(wrap.node, false); });
+      sel.addEventListener('click', () => { if (!pickTarget(wrap.node)) select(wrap.node, true); });
+      // While the link form is open, a click picks the other end instead of selecting.
+      sel.addEventListener('focus', () => { if (!linking && selectedId !== wrap.node.id) select(wrap.node, false); });
       sel.addEventListener('dblclick', () => startRename(wrap.node, false));
       wrap.append(sel);
       stage.append(wrap);
@@ -2181,25 +2516,40 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
     wrap.node = n;
   }
 
+  // Each link: its line, a wider invisible line for the pointer, and its label.
   function drawLinks() {
     linkEdges.replaceChildren();
     links = (data.links || [])
-      .filter((l) => tree.byId.has(l.from) && tree.byId.has(l.to))
+      .filter((l) => tree.byId.has(l.from) && tree.byId.has(l.to) && l.from !== l.to)
       .map((l) => {
         const type = T.linkOut[l.type] ? l.type : 'relates';
-        const o = { raw: l, type, from: tree.byId.get(l.from), to: tree.byId.get(l.to) };
-        o.path = svgEl('path', 'xlink ' + type);
-        if (type !== 'relates' && type !== 'contradicts') o.path.setAttribute('marker-end', 'url(#arrow)');
-        linkEdges.append(o.path);
-        if (l.label) {
-          o.text = svgEl('text', 'xlabel ' + type);
-          o.text.setAttribute('text-anchor', 'middle');
-          o.text.setAttribute('dominant-baseline', 'middle');
-          o.text.textContent = l.label;
-          linkEdges.append(o.text);
-        }
+        const o = { raw: l, id: l.id, type, from: tree.byId.get(l.from), to: tree.byId.get(l.to), hover: false };
+        const kind = type + (l.suggested ? ' suggested' : '');
+        o.path = svgEl('path', 'xlink ' + kind);
+        if (!Edit.UNDIRECTED.includes(type)) o.path.setAttribute('marker-end', 'url(#arrow)');
+        o.hit = svgEl('path', 'xhit');
+        o.hit.addEventListener('pointerenter', () => { o.hover = true; linkState(o); });
+        o.hit.addEventListener('pointerleave', () => { o.hover = false; linkState(o); });
+        o.text = svgEl('text', 'xlabel ' + kind);
+        o.text.setAttribute('text-anchor', 'middle');
+        o.text.setAttribute('dominant-baseline', 'middle');
+        linkEdges.append(o.path, o.hit, o.text);
         return o;
       });
+  }
+
+  // A link's label shows when either end is selected, when the link is in focus, or while the
+  // pointer is on it. A contradiction always shows its ≠ mark; a suggestion's label starts with ?.
+  function linkState(o) {
+    const sel = byId(selectedId);
+    const on = !!sel && (o.from === sel || o.to === sel);
+    const lit = !!focusSet && focusSet.has(o.from) && focusSet.has(o.to);
+    const show = on || lit || o.hover;
+    o.path.classList.toggle('on', on);
+    o.path.classList.toggle('hover', o.hover);
+    o.text.classList.toggle('on', on || o.hover);
+    const mark = o.type === 'contradicts' ? '≠' : o.raw.suggested && show ? '?' : '';
+    o.text.textContent = [mark, show ? o.raw.label || '' : ''].filter(Boolean).join(' ');
   }
 
   function measure() {
@@ -2229,6 +2579,7 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
     shown = res.shown;
     bounds = res.bounds;
     shown.forEach((n) => n.el.classList.toggle('left', n.depth > 0 && n.dir === 'left'));
+    planLinks();
     if (autoFit) fit(); else applyView();
 
     cancelAnimationFrame(raf);
@@ -2314,34 +2665,107 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
       ' H' + x2);
   }
 
+  // ---------------------------------------------------------------- link routes
+
+  // A link's curve between two boxes (x: left edge, y: middle, w: width). Boxes side by side
+  // are joined from the sides that face each other; the curve bends up or down by plan.bend.
+  // Boxes above each other (the same column, or a list) are joined by a loop on the side away
+  // from the centre (mid), reaching plan.reach past the nearer end.
+  function curve(A, B, plan, mid) {
+    const ac = A.x + A.w / 2, bc = B.x + B.w / 2, y1 = A.y, y2 = B.y;
+    if (Math.abs(ac - bc) < (A.w + B.w) / 2) {
+      const out = (ac + bc) / 2 >= mid ? 1 : -1;
+      const x1 = out > 0 ? A.x + A.w : A.x, x2 = out > 0 ? B.x + B.w : B.x;
+      const reach = plan && plan.loop ? plan.reach : 0;
+      const peak = (out > 0 ? Math.max(x1, x2) : Math.min(x1, x2)) + out * (18 + reach);
+      // The curve's farthest point is (x1 + x2) / 8 + 0.75 * c, so this puts it at `peak`.
+      const c = (peak - (x1 + x2) / 8) / 0.75;
+      return { loop: true, out, x1, y1, c1x: c, c1y: y1, c2x: c, c2y: y2, x2, y2 };
+    }
+    const right = bc > ac;
+    const x1 = right ? A.x + A.w : A.x, x2 = right ? B.x : B.x + B.w;
+    const dx = (x2 - x1) / 2, bend = plan && !plan.loop ? plan.bend : 0;
+    return { loop: false, x1, y1, c1x: x1 + dx, c1y: y1 + bend, c2x: x2 - dx, c2y: y2 + bend, x2, y2 };
+  }
+
+  const bez = (p0, p1, p2, p3, t) => {
+    const u = 1 - t;
+    return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+  };
+
+  // How many points along the curve fall inside other items' boxes.
+  function hits(c, boxes) {
+    const xs = [c.x1, c.c1x, c.c2x, c.x2], ys = [c.y1, c.c1y, c.c2y, c.y2];
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const near = boxes.filter((q) => q.x1 > x0 && q.x0 < x1 && q.y1 > y0 && q.y0 < y1);
+    if (!near.length) return 0;
+    let k = 0;
+    for (let i = 1; i < 16; i++) {
+      const t = i / 16, x = bez(c.x1, c.c1x, c.c2x, c.x2, t), y = bez(c.y1, c.c1y, c.c2y, c.y2, t);
+      if (near.some((q) => x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1)) k++;
+    }
+    return k;
+  }
+
+  // How far out a loop must go (from x0, on side `out`) to pass every box between two heights
+  // that would be in its way.
+  function clearOut(x0, y1, y2, out, boxes) {
+    const top = Math.min(y1, y2), bottom = Math.max(y1, y2);
+    const list = boxes.filter((q) => q.y1 > top && q.y0 < bottom).sort((p, q) => (out > 0 ? p.x0 - q.x0 : q.x1 - p.x1));
+    let edge = x0;
+    list.forEach((q) => {
+      if (out > 0 && q.x0 < edge + 24) edge = Math.max(edge, q.x1);
+      if (out < 0 && q.x1 > edge - 24) edge = Math.min(edge, q.x0);
+    });
+    return edge;
+  }
+
+  // Where each link goes, worked out once per layout from where the items are going: how far a
+  // loop reaches, or how much a curve across bends to miss the items in its way.
+  function planLinks() {
+    if (!links.length) return;
+    const boxes = shown.filter((m) => !m.el.hidden)
+      .map((m) => ({ m, x0: m.tx - 3, x1: m.tx + m.w + 3, y0: m.ty - m.h / 2 - 3, y1: m.ty + m.h / 2 + 3 }));
+    const mid = root.tx + root.w / 2;
+    links.forEach((o) => {
+      const a = o.from, b = o.to;
+      o.plan = null;
+      if (a.el.hidden || b.el.hidden) return;
+      const A = { x: a.tx, y: a.ty, w: a.w }, B = { x: b.tx, y: b.ty, w: b.w };
+      const others = boxes.filter((q) => q.m !== a && q.m !== b);
+      const c0 = curve(A, B, null, mid);
+      if (c0.loop) {
+        const from = c0.out > 0 ? Math.max(c0.x1, c0.x2) : Math.min(c0.x1, c0.x2);
+        o.plan = { loop: true, reach: Math.abs(clearOut(from, c0.y1, c0.y2, c0.out, others) - from) };
+        return;
+      }
+      // Each 30px of bend costs about as much as one point inside a box, so a link bends only
+      // when that clearly pays, and never more than 120px: a long detour reads worse than a
+      // crossing. Away from the centre first: up when the link is above it, else down.
+      let best = { loop: false, bend: 0 }, cost = hits(c0, others);
+      const first = (c0.y1 + c0.y2) / 2 < root.ty ? -1 : 1;
+      for (let k = 1; k <= 4 && cost > 0; k++) {
+        for (const s of [first, -first]) {
+          const plan = { loop: false, bend: s * k * 30 / 0.75 };
+          const c = hits(curve(A, B, plan, mid), others) + k * 0.75;
+          if (c < cost) { best = plan; cost = c; }
+        }
+      }
+      o.plan = best;
+    });
+  }
+
   function drawLink(o) {
     const a = o.from, b = o.to;
-    const show = !a.el.hidden && !b.el.hidden && a !== b;
-    o.path.style.display = show ? '' : 'none';
-    if (o.text) o.text.style.display = show ? '' : 'none';
+    const show = !a.el.hidden && !b.el.hidden;
+    [o.path, o.hit, o.text].forEach((e) => { e.style.display = show ? '' : 'none'; });
     if (!show) return;
-    const ac = a.cx + a.w / 2, bc = b.cx + b.w / 2;
-    let x1, x2, c1, c2;
-    if (Math.abs(ac - bc) < (a.w + b.w) / 2) {
-      // Same column: loop out on the outer side.
-      const out = ac >= 0 ? 1 : -1;
-      x1 = out > 0 ? a.cx + a.w : a.cx;
-      x2 = out > 0 ? b.cx + b.w : b.cx;
-      const edge = out > 0 ? Math.max(x1, x2) + 60 : Math.min(x1, x2) - 60;
-      c1 = edge; c2 = edge;
-    } else {
-      const right = bc > ac;
-      x1 = right ? a.cx + a.w : a.cx;
-      x2 = right ? b.cx : b.cx + b.w;
-      const dx = (x2 - x1) / 2;
-      c1 = x1 + dx; c2 = x2 - dx;
-    }
-    const y1 = a.cy, y2 = b.cy;
-    o.path.setAttribute('d', 'M' + x1 + ' ' + y1 + ' C' + c1 + ' ' + y1 + ' ' + c2 + ' ' + y2 + ' ' + x2 + ' ' + y2);
-    if (o.text) {
-      o.text.setAttribute('x', (x1 + 3 * c1 + 3 * c2 + x2) / 8);
-      o.text.setAttribute('y', (y1 + y2) / 2);
-    }
+    const c = curve({ x: a.cx, y: a.cy, w: a.w }, { x: b.cx, y: b.cy, w: b.w }, o.plan, root.cx + root.w / 2);
+    const d = 'M' + c.x1 + ' ' + c.y1 + ' C' + c.c1x + ' ' + c.c1y + ' ' + c.c2x + ' ' + c.c2y + ' ' + c.x2 + ' ' + c.y2;
+    o.path.setAttribute('d', d);
+    o.hit.setAttribute('d', d);
+    o.text.setAttribute('x', bez(c.x1, c.c1x, c.c2x, c.x2, 0.5));
+    o.text.setAttribute('y', bez(c.y1, c.c1y, c.c2y, c.y2, 0.5));
   }
 
   function draw() {
@@ -2843,6 +3267,8 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
       else if (e.key === '-') { e.preventDefault(); zoomCentre(1 / 1.15); }
       else if (e.key === '0') { e.preventDefault(); fit(); }
       else if (e.key === 'Enter') { e.preventDefault(); focusNode(selectedId || root.id); }
+      else if (e.key === 'Escape' && linking) { e.preventDefault(); stopLink(); }
+      else if (e.key === 'Escape' && focusId) { e.preventDefault(); setFocus(null); }
       return;
     }
     if (!e.target.classList || !e.target.classList.contains('sel') || e.ctrlKey || e.metaKey) return;
@@ -2857,7 +3283,9 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
       case 'F2': startRename(n, false); break;
       case 'Delete': case 'Backspace': removeNode(n, e.shiftKey ? 'keep' : null); break;
       case ' ': toggle(n); break;
-      case 'Escape': mapEl.focus(); break;
+      case 'l': case 'L': startLink(n); break;
+      case 'f': case 'F': setFocus(focusId ? null : n.id); break;
+      case 'Escape': if (linking) { stopLink(); focusNode(n.id); } else mapEl.focus(); break;
       case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight': navigate(n, e.key); break;
       default: return;
     }
@@ -2924,11 +3352,20 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
     selectedId = n.id;
     n.el.classList.add('selected');
     recs.forEach((rec, id) => { rec.sel.tabIndex = id === n.id ? 0 : -1; });
+    // Neighbour highlight: the items this one links to get a ring.
+    const linked = new Set();
     links.forEach((o) => {
-      const on = o.from === n || o.to === n;
-      o.path.classList.toggle('on', on);
-      if (o.text) o.text.classList.toggle('on', on);
+      if (o.from === n) linked.add(o.to);
+      if (o.to === n) linked.add(o.from);
     });
+    nodes.forEach((m) => m.el.classList.toggle('linked', linked.has(m)));
+    // Focus mode follows the selection.
+    if (focusId && focusId !== n.id) {
+      focusId = n.id;
+      filter(true);
+      fitTo(Array.from(focusSet));
+    }
+    links.forEach(linkState);
     if (panelToo !== false) renderPanel();
     if (scroll && window.innerWidth < NARROW && n.depth > 0) {
       panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
@@ -2941,10 +3378,12 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
     const refocus = a && panel.contains(a) && a.dataset ? a.dataset.field : null;
     panel.replaceChildren();
     if (askDelete !== null && askDelete !== n.id) askDelete = null;
+    if (linking && !byId(linking.from)) stopLink(false);
     if (copyText !== null) renderCopyBox();
     else if (helpOpen) renderHelp();
     else if (changesOpen) renderChanges();
     else if (askDelete !== null) renderAskDelete(n);
+    else if (linking) renderLinkForm();
     else if (editing) renderForm(n);
     else renderRead(n);
     $('changes').setAttribute('aria-pressed', String(changesOpen));
@@ -2968,9 +3407,13 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
       : button('btn small', T.edit, () => setEditing(true), 'edit'));
     bar.append(button('btn small', T.addChild, () => addChild(byId(n.id)), 'add-child'));
     if (n.depth > 0) {
-      bar.append(button('btn small', T.addSibling, () => addSibling(byId(n.id)), 'add-sibling'),
-        button('btn small danger', T.remove, () => removeNode(byId(n.id)), 'remove'));
+      bar.append(button('btn small', T.addSibling, () => addSibling(byId(n.id)), 'add-sibling'));
     }
+    bar.append(button('btn small', T.addLink, () => startLink(byId(n.id)), 'add-link'));
+    const focus = button('btn small', T.focusMode, () => setFocus(focusId ? null : n.id), 'focus');
+    focus.setAttribute('aria-pressed', String(!!focusId));
+    bar.append(focus);
+    if (n.depth > 0) bar.append(button('btn small danger', T.remove, () => removeNode(byId(n.id)), 'remove'));
     return bar;
   }
 
@@ -3038,19 +3481,7 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
       panel.append(box);
     }
 
-    const out = links.filter((o) => o.from === n), inc = links.filter((o) => o.to === n);
-    if (out.length || inc.length) {
-      panel.append(el('h3', '', T.links));
-      const ul = el('ul', 'nav');
-      const row = (target, prefix, note) => {
-        const li = el('li');
-        li.append(navButton(target, prefix, note));
-        ul.append(li);
-      };
-      out.forEach((o) => row(o.to, '→ ' + T.linkOut[o.type], o.raw.label));
-      inc.forEach((o) => row(o.from, '← ' + T.linkIn[o.type], o.raw.label));
-      panel.append(ul);
-    }
+    linkList(n, false);
     if (n.kids.length) {
       panel.append(el('h3', '', T.inside));
       const ul = el('ul', 'nav');
@@ -3133,6 +3564,7 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
     if (Object.keys(KINDS).length) field(T.kind, choice('kind', (KINDS.topic && KINDS.topic.label) || T.noKind, KINDS, 'topic'));
     if (Object.keys(STATUSES).length) field(T.status, choice('status', T.noStatus, STATUSES));
     field(T.tags, textControl('tags', 'input'), T.tagsHint);
+    if (n.depth > 0) panel.append(colourField(n));
 
     if (n.depth > 0) {
       const where = placeChoice(n, 'parent', n.parent);
@@ -3148,8 +3580,176 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
       row.append(where, up, down);
       field(T.moveUnder, row);
     }
+    linkList(n, true);
     const src = sourceLine(n);
     if (src) panel.append(src);
+  }
+
+  // The colour swatches: the branch palette, and for an item "Like its parent". A group, not a
+  // label, so a click on the heading doesn't press the first swatch.
+  function colourField(n) {
+    const id = n.id, own = n.raw.color, branch = n.depth === 1;
+    const wrap = el('div', 'field');
+    wrap.setAttribute('role', 'group');
+    wrap.setAttribute('aria-label', T.colour);
+    const row = el('div', 'swatches');
+    for (let c = 1; c <= Edit.COLORS; c++) {
+      const b = button('swatch', '', () => runEdit(() => Edit.setColor(data, id, c)), 'colour-' + c);
+      b.style.setProperty('--c', 'var(--b' + c + ')');
+      b.title = T.colourNames[c - 1] || String(c);
+      b.setAttribute('aria-label', b.title);
+      b.setAttribute('aria-pressed', String(branch ? n.color === c : own === c));
+      row.append(b);
+    }
+    if (!branch) {
+      const like = button('btn small likeparent', T.likeParent, () => runEdit(() => Edit.setColor(data, id, null)), 'colour-parent');
+      like.style.setProperty('--c', 'var(--b' + n.parent.color + ')');
+      like.setAttribute('aria-pressed', String(!own));
+      row.append(like);
+    }
+    wrap.append(el('span', '', T.colour), row, el('small', '', T.colourHint));
+    return wrap;
+  }
+
+  // ---------------------------------------------------------------- links in the panel
+
+  // The node's links, going out first. In Edit mode each can change type, label and direction,
+  // or go. A suggestion from Claude can be accepted or rejected either way.
+  function linkList(n, edit) {
+    const mine = links.filter((o) => o.from === n).concat(links.filter((o) => o.to === n));
+    if (!mine.length) return;
+    const ul = el('ul', 'nav links');
+    mine.forEach((o) => ul.append(linkRow(n, o, edit)));
+    panel.append(el('h3', '', T.links), ul);
+  }
+
+  const phrase = (out, type) => (out ? '→ ' + T.linkOut[type] : '← ' + T.linkIn[type]);
+
+  function linkRow(n, o, edit) {
+    const out = o.from === n, other = out ? o.to : o.from, id = o.id;
+    const li = el('li', 'linkrow' + (o.raw.suggested ? ' suggested' : '') + (o.type === 'contradicts' ? ' contradicts' : ''));
+    if (!edit) {
+      li.append(navButton(other, phrase(out, o.type), [o.raw.label, o.raw.origin === 'user' ? T.yours : ''].filter(Boolean).join(' · ')));
+    } else {
+      const type = el('select');
+      type.dataset.field = 'link-type-' + id;
+      type.setAttribute('aria-label', T.linkType);
+      Edit.LINK_TYPES.forEach((k) => type.append(new Option(phrase(out, k), k)));
+      type.value = o.type;
+      type.addEventListener('change', () => runEdit(() => Edit.updateLink(data, id, { type: type.value })));
+      const reverse = button('btn small', '⇄', () => runEdit(() => Edit.updateLink(data, id, { reverse: true })), 'link-reverse-' + id);
+      reverse.setAttribute('aria-label', T.reverse);
+      reverse.title = T.reverse;
+      const del = button('btn small danger', '×', () => deleteLink(id, T.unlinked), 'link-delete-' + id);
+      del.setAttribute('aria-label', T.deleteLink);
+      del.title = T.deleteLink;
+      const label = el('input');
+      label.dataset.field = 'link-label-' + id;
+      label.value = o.raw.label || '';
+      label.maxLength = Edit.MAX_LINK_LABEL;
+      label.placeholder = T.linkLabel;
+      label.setAttribute('aria-label', T.linkLabel);
+      label.addEventListener('change', () => runEdit(() => Edit.updateLink(data, id, { label: label.value })));
+      label.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); label.blur(); } });
+      const row = el('div', 'linkedit');
+      row.append(type, reverse, del);
+      li.append(navButton(other, '', ''), row, label);
+    }
+    if (o.raw.suggested) {
+      const box = el('div', 'suggest');
+      const bar = el('div', 'actions');
+      bar.append(button('btn small', T.accept, () => { if (runEdit(() => Edit.acceptLink(data, id))) message(T.accepted); }, 'accept-' + id),
+        button('btn small danger', T.reject, () => deleteLink(id, T.rejected), 'reject-' + id));
+      box.append(el('small', '', T.suggested), bar);
+      li.append(box);
+    }
+    return li;
+  }
+
+  function deleteLink(id, text) {
+    if (runEdit(() => Edit.removeLink(data, id))) message(text, { actions: [[T.undo, undo]], tag: 'undo' });
+  }
+
+  // The "+ Link" form. While it's open, clicking an item on the map picks it as the other end.
+  function startLink(n) {
+    if (!n) return;
+    finishTyping();
+    linking = { from: n.id, to: null, type: 'relates', label: '' };
+    helpOpen = false;
+    changesOpen = false;
+    copyText = null;
+    askDelete = null;
+    if (selectedId !== n.id) select(n, false, false);
+    mapEl.classList.add('picking');
+    renderPanel();
+    const first = panel.querySelector('[data-field="link-to"]');
+    if (first) first.focus({ preventScroll: true });
+    if (window.innerWidth < NARROW) panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+  }
+
+  function stopLink(redraw) {
+    linking = null;
+    mapEl.classList.remove('picking');
+    if (redraw !== false) renderPanel();
+  }
+
+  function pickTarget(n) {
+    if (!linking) return false;
+    if (n.id !== linking.from) {
+      linking.to = n.id;
+      renderPanel();
+      const add = panel.querySelector('[data-field="link-add"]');
+      if (add) add.focus({ preventScroll: true });
+    }
+    return true;
+  }
+
+  function renderLinkForm() {
+    const from = byId(linking.from), state = linking;
+    panel.append(heading(from), el('h2', '', T.linkFrom(from.raw.label)));
+    const field = (labelText, control, hint) => {
+      const wrap = el('label', 'field');
+      wrap.append(el('span', '', labelText), control);
+      if (hint) wrap.append(el('small', '', hint));
+      panel.append(wrap);
+    };
+    const add = button('btn small', T.add, finishLink, 'link-add');
+    add.disabled = !state.to;
+    const to = el('select');
+    to.dataset.field = 'link-to';
+    to.append(new Option(T.linkPick, ''));
+    nodes.forEach((m) => { if (m !== from) to.append(new Option('  '.repeat(m.depth) + m.raw.label, m.id)); });
+    to.value = state.to || '';
+    to.addEventListener('change', () => { state.to = to.value || null; add.disabled = !state.to; });
+    field(T.linkTo, to, T.linkPickHint);
+    const type = el('select');
+    type.dataset.field = 'link-type';
+    Edit.LINK_TYPES.forEach((k) => type.append(new Option(phrase(true, k), k)));
+    type.value = state.type;
+    type.addEventListener('change', () => { state.type = type.value; });
+    field(T.linkType, type);
+    const label = el('input');
+    label.dataset.field = 'link-label';
+    label.value = state.label;
+    label.maxLength = Edit.MAX_LINK_LABEL;
+    label.addEventListener('input', () => { state.label = label.value; });
+    label.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finishLink(); } });
+    field(T.linkLabel, label);
+    const bar = el('div', 'actions');
+    bar.append(add, button('btn small', T.cancel, () => { stopLink(); focusNode(from.id); }, 'link-cancel'));
+    panel.append(bar);
+  }
+
+  function finishLink() {
+    const l = linking;
+    if (!l || !l.to) return;
+    const res = attempt(() => Edit.addLink(data, l.from, l.to, l.type, l.label));
+    if (!res) return;
+    const a = byId(l.from).raw.label, b = byId(l.to).raw.label;
+    stopLink(false);
+    commit(res.data, { panel: true });
+    message(T.linked(a, b), { actions: [[T.undo, undo]], tag: 'undo' });
+    focusNode(l.from);
   }
 
   function renderHelp() {
@@ -3210,7 +3810,7 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
 
   function runEdit(fn) {
     const next = attempt(fn);
-    if (next) commit(next, { panel: true });
+    return !!next && commit(next, { panel: true });
   }
 
   function showValue(v) {
@@ -3347,6 +3947,37 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
 
   let activeStatus = 'all';
 
+  const open = (n) => { if (n.depth > 0 && !n.open && n.kids.length) { n.open = true; openState.set(n.id, true); } };
+
+  // Focus mode lights the item's path to the centre, everything inside it, the items those link
+  // to and the paths to them. The paths to linked items are unfolded, so they show.
+  function focusLit(n) {
+    const lit = new Set(), inside = new Set();
+    const up = (m, unfold) => {
+      for (let p = m; p; p = p.parent) {
+        lit.add(p);
+        if (unfold && p !== m) open(p);
+      }
+    };
+    (function walk(m) { inside.add(m); lit.add(m); m.kids.forEach(walk); })(n);
+    up(n, false);
+    links.forEach((o) => {
+      if (inside.has(o.from)) up(o.to, true);
+      if (inside.has(o.to)) up(o.from, true);
+    });
+    return lit;
+  }
+
+  function setFocus(id) {
+    focusId = id && byId(id) ? id : null;
+    filter(true);
+    if (focusId) fitTo(Array.from(focusSet));
+    links.forEach(linkState);
+    renderPanel();
+  }
+
+  // Search and the status chips dim what doesn't match; focus mode dims what's outside it. An
+  // item is dimmed if either dims it.
   function filter(animate) {
     const q = $('search').value.trim().toLowerCase();
     const on = q !== '' || activeStatus !== 'all';
@@ -3358,21 +3989,46 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
       hits++;
       for (let p = n; p; p = p.parent) {
         lit.add(p);
-        if (on && p !== n && !p.open) { p.open = true; openState.set(p.id, true); }
+        if (on && p !== n) open(p);
       }
     });
+    const focused = focusId ? byId(focusId) : null;
+    if (focusId && !focused) focusId = null;
+    focusSet = focused ? focusLit(focused) : null;
+    const dims = (n) => (on && !lit.has(n)) || (!!focusSet && !focusSet.has(n));
     nodes.forEach((n) => {
-      const dim = on && !lit.has(n);
+      const dim = dims(n);
       n.el.classList.toggle('dim', dim);
       if (n.path) n.path.classList.toggle('dim', dim);
     });
     links.forEach((o) => {
-      const dim = on && !(lit.has(o.from) && lit.has(o.to));
-      o.path.classList.toggle('dim', dim);
-      if (o.text) o.text.classList.toggle('dim', dim);
+      const dim = dims(o.from) || dims(o.to);
+      [o.path, o.text].forEach((e) => e.classList.toggle('dim', dim));
     });
-    $('result').textContent = !on ? '' : hits ? T.matches(hits, items.length) : T.noMatch;
+    const says = [];
+    if (on) says.push(hits ? T.matches(hits, items.length) : T.noMatch);
+    if (focused) says.push(T.focusOn(focused.raw.label));
+    $('result').textContent = says.join(' ');
     layout(animate);
+  }
+
+  // Zooms to show these nodes (where the layout is taking them), if any of them is out of view.
+  function fitTo(list) {
+    const vis = list.filter((n) => !n.el.hidden);
+    if (!vis.length) return;
+    const vw = mapEl.clientWidth || 1, vh = mapEl.clientHeight || 1;
+    const minX = Math.min(...vis.map((n) => n.tx)), maxX = Math.max(...vis.map((n) => n.tx + n.w));
+    const minY = Math.min(...vis.map((n) => n.ty - n.h / 2)), maxY = Math.max(...vis.map((n) => n.ty + n.h / 2));
+    const inView = minX * view.z + view.x >= 0 && maxX * view.z + view.x <= vw &&
+      minY * view.z + view.y >= 0 && maxY * view.z + view.y <= vh;
+    if (inView) return;
+    const W = maxX - minX, H = maxY - minY;
+    const z = Math.max(0.25, Math.min(1, (vw - PAD * 2) / W, (vh - PAD * 2) / H));
+    view.z = z;
+    view.x = vw / 2 - (minX + W / 2) * z;
+    view.y = vh / 2 - (minY + H / 2) * z;
+    autoFit = false;
+    applyView();
   }
 
   function buildChips() {
@@ -3714,6 +4370,13 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
   $('copyClaude').addEventListener('click', copyForClaude);
   $('help').addEventListener('click', () => toggleHelp());
   $('changes').addEventListener('click', () => toggleChanges());
+  panel.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !linking) return;
+    e.preventDefault();
+    const from = linking.from;
+    stopLink();
+    focusNode(from);
+  });
 
   startDraft();
   render(false);
