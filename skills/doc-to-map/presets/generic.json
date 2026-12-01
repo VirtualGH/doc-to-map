@@ -3,22 +3,22 @@
   "name": "Generic",
   "about": "Any document. The map follows the document's own structure.",
   "kinds": {
-    "topic": { "label": "Topic" },
-    "note": { "label": "Note", "badge": "NOTE" },
-    "term": { "label": "Term", "badge": "TERM" },
-    "example": { "label": "Example", "badge": "EX" },
-    "question": { "label": "Question", "badge": "?" },
-    "task": { "label": "Task", "badge": "TASK" },
-    "decision": { "label": "Decision", "badge": "DEC" },
-    "risk": { "label": "Risk", "badge": "RISK" },
-    "idea": { "label": "Idea", "badge": "IDEA" }
+    "topic": {"label": "Topic", "it": {"label": "Argomento"}},
+    "note": {"label": "Note", "badge": "NOTE", "it": {"label": "Nota", "badge": "NOTA"}},
+    "term": {"label": "Term", "badge": "TERM", "it": {"label": "Termine", "badge": "TERM"}},
+    "example": {"label": "Example", "badge": "EX", "it": {"label": "Esempio", "badge": "ES"}},
+    "question": {"label": "Question", "badge": "?", "it": {"label": "Domanda", "badge": "?"}},
+    "task": {"label": "Task", "badge": "TASK", "it": {"label": "Attività", "badge": "ATTIVITÀ"}},
+    "decision": {"label": "Decision", "badge": "DEC", "it": {"label": "Decisione", "badge": "DEC"}},
+    "risk": {"label": "Risk", "badge": "RISK", "it": {"label": "Rischio", "badge": "RISCHIO"}},
+    "idea": {"label": "Idea", "badge": "IDEA", "it": {"label": "Idea", "badge": "IDEA"}}
   },
   "statuses": {
-    "todo": { "label": "To do", "tone": "todo" },
-    "doing": { "label": "In progress", "tone": "partial" },
-    "done": { "label": "Done", "tone": "done" },
-    "blocked": { "label": "Blocked", "tone": "blocked" },
-    "open": { "label": "Open", "tone": "open" },
-    "closed": { "label": "Closed", "tone": "closed" }
+    "todo": {"label": "To do", "tone": "todo", "it": {"label": "Da fare"}},
+    "doing": {"label": "In progress", "tone": "partial", "it": {"label": "In corso"}},
+    "done": {"label": "Done", "tone": "done", "it": {"label": "Fatto"}},
+    "blocked": {"label": "Blocked", "tone": "blocked", "it": {"label": "Bloccato"}},
+    "open": {"label": "Open", "tone": "open", "it": {"label": "Aperto"}},
+    "closed": {"label": "Closed", "tone": "closed", "it": {"label": "Chiuso"}}
   }
 }

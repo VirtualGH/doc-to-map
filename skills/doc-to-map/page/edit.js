@@ -9,18 +9,56 @@ const Edit = (() => {
   const FIELDS = TRACKED.concat(['notes']);
   const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
   const BAD_LABEL = /(?:^|\s)::(?:\s|$)/;
-  const BROKEN = 'That change would break the map, so it wasn’t made: ';
   const LINK_TYPES = ['relates', 'depends-on', 'blocks', 'contradicts', 'example-of', 'supports']; // LINK_TYPES in dtm.py
   const UNDIRECTED = ['relates', 'contradicts']; // no arrow: B -> A is the same link as A -> B
   const MAX_LINK_LABEL = 80;
   const COLORS = 9; // the branch palette, --b1 to --b9 in style.css
 
+  // Why an edit was refused, by code. The page shows these in English; i18n.js has the same
+  // codes in other languages (EditError keeps the code and its arguments).
+  const MESSAGES = {
+    gone: () => 'That item is no longer in the map.',
+    broken: (detail) => 'That change would break the map, so it wasn’t made: ' + detail,
+    labelEmpty: () => 'A label can’t be empty.',
+    labelLines: () => 'A label must be one line.',
+    labelColons: () => 'A label can’t contain “ :: ”.',
+    labelLong: (max) => 'Keep a label under ' + max + ' characters, and put the detail in the text.',
+    unknownKind: (v) => '“' + v + '” isn’t a kind this map knows.',
+    unknownStatus: (v) => '“' + v + '” isn’t a status this map knows.',
+    unknownLinkType: (v) => '“' + v + '” isn’t a link type this map knows.',
+    unknownLayout: (v) => '“' + v + '” isn’t a layout this map knows.',
+    linkLabelLines: () => 'A link label must be one line.',
+    linkLabelLong: (max) => 'Keep a link label under ' + max + ' characters.',
+    linkGone: () => 'That link is no longer in the map.',
+    tagComma: () => 'A tag can’t contain a comma.',
+    notEditable: (field) => '“' + field + '” can’t be edited here.',
+    rootNoSiblings: () => 'The root has no siblings. Add a child instead.',
+    rootNoDelete: () => 'The root can’t be deleted.',
+    insideIntoItself: () => 'What’s inside can’t move into the item being deleted.',
+    noSourceValue: () => 'There’s no source value to go back to.',
+    sourcePlaceGone: () => 'The place the source gives is no longer in the map.',
+    onlyStale: () => 'Only items marked “Not in source” can be made yours.',
+    rootNoMove: () => 'The root can’t move.',
+    moveInsideItself: () => 'An item can’t move inside itself.',
+    onlyBranchesSide: () => 'Only branches (the root’s children) have a side.',
+    rootNoColour: () => 'The root has no colour of its own.',
+    branchNeedsColour: () => 'A branch always has a colour. Pick another one.',
+    colourRange: (max) => 'A colour is a number from 1 to ' + max + '.',
+    onlyBranchesTurn: () => 'Only branches (the root’s children) turn around the root.',
+    linkToItself: () => 'An item can’t link to itself.',
+    linkExists: () => 'Those two items already have that link.',
+    onlySuggestions: () => 'Only Claude’s suggestions can be accepted.'
+  };
+
   class EditError extends Error {
-    constructor(message) {
+    constructor(message, code, args) {
       super(message);
       this.name = 'EditError';
+      this.code = code || null;
+      this.args = args || [];
     }
   }
+  const fail = (code, ...args) => new EditError(MESSAGES[code](...args), code, args);
 
   const copy = (x) => JSON.parse(JSON.stringify(x));
   const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
@@ -40,7 +78,7 @@ const Edit = (() => {
 
   function find(t, id) {
     const n = t.byId.get(id);
-    if (!n) throw new EditError('That item is no longer in the map.');
+    if (!n) throw fail('gone');
     return n;
   }
 
@@ -54,7 +92,7 @@ const Edit = (() => {
   // Writes the nodes back in document order: each node, then everything inside it.
   function flatten(data, t) {
     const out = t.root ? subtree(t, t.root) : [];
-    if (out.length !== data.nodes.length) throw new EditError(BROKEN + 'some items would be cut off from the root.');
+    if (out.length !== data.nodes.length) throw fail('broken', 'some items would be cut off from the root.');
     data.nodes = out;
   }
 
@@ -64,9 +102,9 @@ const Edit = (() => {
   }
 
   function labelProblem(label) {
-    if (typeof label !== 'string' || !label.trim()) return 'A label can’t be empty.';
-    if (/[\r\n]/.test(label)) return 'A label must be one line.';
-    if (BAD_LABEL.test(label)) return 'A label can’t contain “ :: ”.';
+    if (typeof label !== 'string' || !label.trim()) return 'labelEmpty';
+    if (/[\r\n]/.test(label)) return 'labelLines';
+    if (BAD_LABEL.test(label)) return 'labelColons';
     return null;
   }
 
@@ -77,29 +115,29 @@ const Edit = (() => {
     const ids = new Set();
     let roots = 0;
     data.nodes.forEach((n) => {
-      if (typeof n.id !== 'string' || !ID_RE.test(n.id)) throw new EditError(BROKEN + 'an item has a bad id.');
-      if (ids.has(n.id)) throw new EditError(BROKEN + 'two items would share the id ' + n.id + '.');
+      if (typeof n.id !== 'string' || !ID_RE.test(n.id)) throw fail('broken', 'an item has a bad id.');
+      if (ids.has(n.id)) throw fail('broken', 'two items would share the id ' + n.id + '.');
       ids.add(n.id);
       const bad = labelProblem(n.label);
-      if (bad) throw new EditError(bad);
+      if (bad) throw fail(bad);
       if (n.parent == null) roots++;
-      if (n.kind !== undefined && !Object.prototype.hasOwnProperty.call(kinds, n.kind)) throw new EditError('“' + n.kind + '” isn’t a kind this map knows.');
-      if (n.status !== undefined && !Object.prototype.hasOwnProperty.call(statuses, n.status)) throw new EditError('“' + n.status + '” isn’t a status this map knows.');
-      if (n.color !== undefined && (n.parent == null || !Number.isInteger(n.color) || n.color < 1 || n.color > COLORS)) throw new EditError(BROKEN + 'an item would have a bad colour.');
+      if (n.kind !== undefined && !Object.prototype.hasOwnProperty.call(kinds, n.kind)) throw fail('unknownKind', n.kind);
+      if (n.status !== undefined && !Object.prototype.hasOwnProperty.call(statuses, n.status)) throw fail('unknownStatus', n.status);
+      if (n.color !== undefined && (n.parent == null || !Number.isInteger(n.color) || n.color < 1 || n.color > COLORS)) throw fail('broken', 'an item would have a bad colour.');
     });
-    if (roots !== 1) throw new EditError(BROKEN + 'a map needs exactly one root.');
+    if (roots !== 1) throw fail('broken', 'a map needs exactly one root.');
     data.nodes.forEach((n) => {
-      if (n.parent != null && !ids.has(n.parent)) throw new EditError(BROKEN + 'an item would lose its parent.');
+      if (n.parent != null && !ids.has(n.parent)) throw fail('broken', 'an item would lose its parent.');
     });
     const t = index(data);
-    if (subtree(t, t.root).length !== data.nodes.length) throw new EditError(BROKEN + 'items would form a loop.');
+    if (subtree(t, t.root).length !== data.nodes.length) throw fail('broken', 'items would form a loop.');
     const linkIds = new Set();
     (data.links || []).forEach((l) => {
-      if (typeof l.id !== 'string' || linkIds.has(l.id)) throw new EditError(BROKEN + 'two links would share an id.');
+      if (typeof l.id !== 'string' || linkIds.has(l.id)) throw fail('broken', 'two links would share an id.');
       linkIds.add(l.id);
-      if (!ids.has(l.from) || !ids.has(l.to)) throw new EditError(BROKEN + 'a link would point nowhere.');
-      if (l.from === l.to) throw new EditError(BROKEN + 'a link would point back to its own item.');
-      if (!LINK_TYPES.includes(typeOf(l))) throw new EditError('“' + l.type + '” isn’t a link type this map knows.');
+      if (!ids.has(l.from) || !ids.has(l.to)) throw fail('broken', 'a link would point nowhere.');
+      if (l.from === l.to) throw fail('broken', 'a link would point back to its own item.');
+      if (!LINK_TYPES.includes(typeOf(l))) throw fail('unknownLinkType', l.type);
     });
     return data;
   }
@@ -120,20 +158,20 @@ const Edit = (() => {
     if (value === null || value === undefined) return undefined;
     const s = String(value).trim();
     if (!s) return undefined;
-    if (/[\r\n]/.test(s)) throw new EditError('A link label must be one line.');
-    if (s.length > MAX_LINK_LABEL) throw new EditError('Keep a link label under ' + MAX_LINK_LABEL + ' characters.');
+    if (/[\r\n]/.test(s)) throw fail('linkLabelLines');
+    if (s.length > MAX_LINK_LABEL) throw fail('linkLabelLong', MAX_LINK_LABEL);
     return s;
   }
 
   function linkType(value) {
     const s = value === null || value === undefined || value === '' ? 'relates' : String(value);
-    if (!LINK_TYPES.includes(s)) throw new EditError('“' + s + '” isn’t a link type this map knows.');
+    if (!LINK_TYPES.includes(s)) throw fail('unknownLinkType', s);
     return s;
   }
 
   function findLink(d, id) {
     const l = (d.links || []).find((x) => x.id === id);
-    if (!l) throw new EditError('That link is no longer in the map.');
+    if (!l) throw fail('linkGone');
     return l;
   }
 
@@ -170,8 +208,8 @@ const Edit = (() => {
     if (field === 'label') {
       const s = String(value).trim();
       const bad = labelProblem(s);
-      if (bad) throw new EditError(bad);
-      if (s.length > MAX_LABEL) throw new EditError('Keep a label under ' + MAX_LABEL + ' characters, and put the detail in the text.');
+      if (bad) throw fail(bad);
+      if (s.length > MAX_LABEL) throw fail('labelLong', MAX_LABEL);
       return s;
     }
     if (field === 'text' || field === 'notes') {
@@ -182,7 +220,7 @@ const Edit = (() => {
       const s = String(value).trim();
       if (!s) return undefined;
       const table = (preset && preset[field === 'kind' ? 'kinds' : 'statuses']) || {};
-      if (!Object.prototype.hasOwnProperty.call(table, s)) throw new EditError('“' + s + '” isn’t a ' + field + ' this map knows.');
+      if (!Object.prototype.hasOwnProperty.call(table, s)) throw fail(field === 'kind' ? 'unknownKind' : 'unknownStatus', s);
       return s;
     }
     if (field === 'tags') {
@@ -190,12 +228,12 @@ const Edit = (() => {
       const out = [];
       list.forEach((tag) => {
         const s = String(tag).trim();
-        if (s.includes(',')) throw new EditError('A tag can’t contain a comma.');
+        if (s.includes(',')) throw fail('tagComma');
         if (s && !out.some((x) => x.toLowerCase() === s.toLowerCase())) out.push(s);
       });
       return out.length ? out : undefined;
     }
-    throw new EditError('“' + field + '” can’t be edited here.');
+    throw fail('notEditable', field);
   }
 
   // On a source or Claude node, the first change to a field keeps its old value in orig and marks
@@ -275,7 +313,7 @@ const Edit = (() => {
 
   function setFields(n, fields, preset) {
     Object.keys(fields).forEach((key) => {
-      if (!FIELDS.includes(key)) throw new EditError('“' + key + '” can’t be edited here.');
+      if (!FIELDS.includes(key)) throw fail('notEditable', key);
       const v = clean(key, fields[key], preset);
       if (v === undefined) delete n[key]; else n[key] = v;
     });
@@ -336,7 +374,7 @@ const Edit = (() => {
   function addSibling(data, id, fields) {
     const t = index(data);
     const n = find(t, id);
-    if (n.parent == null) throw new EditError('The root has no siblings. Add a child instead.');
+    if (n.parent == null) throw fail('rootNoSiblings');
     return addChild(data, n.parent, fields, kidsOf(t, n.parent).indexOf(n) + 1);
   }
 
@@ -359,7 +397,7 @@ const Edit = (() => {
   function remove(data, id) {
     const d = copy(data), t = index(d);
     const n = find(t, id);
-    if (n === t.root) throw new EditError('The root can’t be deleted.');
+    if (n === t.root) throw fail('rootNoDelete');
     const gone = subtree(t, n), ids = new Set(gone.map((m) => m.id));
     const sibs = kidsOf(t, n.parent), i = sibs.indexOf(n);
     const next = (sibs[i - 1] || sibs[i + 1] || t.byId.get(n.parent)).id;
@@ -379,9 +417,9 @@ const Edit = (() => {
   function dissolve(data, id, intoId) {
     const d = copy(data), t = index(d);
     const n = find(t, id);
-    if (n === t.root) throw new EditError('The root can’t be deleted.');
+    if (n === t.root) throw fail('rootNoDelete');
     const into = find(t, intoId == null ? n.parent : intoId);
-    if (subtree(t, n).includes(into)) throw new EditError('What’s inside can’t move into the item being deleted.');
+    if (subtree(t, n).includes(into)) throw fail('insideIntoItself');
     const parent = t.byId.get(n.parent);
     const inside = kidsOf(t, n.id).slice();
     const sibs = kidsOf(t, parent.id).slice(), at = sibs.indexOf(n);
@@ -438,9 +476,9 @@ const Edit = (() => {
     const n = find(index(d), id);
     if (choice === 'source') {
       const orig = n.orig || {};
-      if (!own(orig, field)) throw new EditError('There’s no source value to go back to.');
+      if (!own(orig, field)) throw fail('noSourceValue');
       if (field === 'parent') {
-        if (!index(d).byId.has(orig.parent)) throw new EditError('The place the source gives is no longer in the map.');
+        if (!index(d).byId.has(orig.parent)) throw fail('sourcePlaceGone');
         d = move(d, id, orig.parent);
       } else {
         d = update(d, id, { [field]: orig[field] });
@@ -458,7 +496,7 @@ const Edit = (() => {
   function adopt(data, id) {
     const d = copy(data);
     const n = find(index(d), id);
-    if (!n.stale) throw new EditError('Only items marked “Not in source” can be made yours.');
+    if (!n.stale) throw fail('onlyStale');
     n.origin = 'user';
     ['edited', 'orig', 'src', 'stale'].forEach((k) => { delete n[k]; });
     if (d.refresh && Array.isArray(d.refresh.stale)) d.refresh.stale = d.refresh.stale.filter((x) => x !== id);
@@ -469,8 +507,8 @@ const Edit = (() => {
   function move(data, id, parentId, at) {
     const d = copy(data), t = index(d);
     const n = find(t, id), p = find(t, parentId);
-    if (n === t.root) throw new EditError('The root can’t move.');
-    if (subtree(t, n).includes(p)) throw new EditError('An item can’t move inside itself.');
+    if (n === t.root) throw fail('rootNoMove');
+    if (subtree(t, n).includes(p)) throw fail('moveInsideItself');
     const old = t.byId.get(n.parent);
     const before = claudeKids(kidsOf(t, old.id));
     const from = kidsOf(t, old.id).filter((m) => m !== n);
@@ -494,7 +532,7 @@ const Edit = (() => {
   function setSide(data, id, side) {
     const d = copy(data), t = index(d);
     const n = find(t, id);
-    if (n.parent !== t.root.id) throw new EditError('Only branches (the root’s children) have a side.');
+    if (n.parent !== t.root.id) throw fail('onlyBranchesSide');
     n.side = side === 'left' ? 'left' : 'right';
     dropPositions(d, [n.id]);
     return check(d);
@@ -505,13 +543,13 @@ const Edit = (() => {
   function setColor(data, id, color) {
     const d = copy(data), t = index(d);
     const n = find(t, id);
-    if (n === t.root) throw new EditError('The root has no colour of its own.');
+    if (n === t.root) throw fail('rootNoColour');
     if (color === null || color === undefined || color === '') {
-      if (n.parent === t.root.id) throw new EditError('A branch always has a colour. Pick another one.');
+      if (n.parent === t.root.id) throw fail('branchNeedsColour');
       delete n.color;
     } else {
       const c = Number(color);
-      if (!Number.isInteger(c) || c < 1 || c > COLORS) throw new EditError('A colour is a number from 1 to ' + COLORS + '.');
+      if (!Number.isInteger(c) || c < 1 || c > COLORS) throw fail('colourRange', COLORS);
       n.color = c;
     }
     return check(d);
@@ -544,7 +582,7 @@ const Edit = (() => {
 
   // 'sides' (the default, left and right of the root) or 'around' (branches all around it).
   function setLayout(data, layout) {
-    if (!LAYOUTS.includes(layout)) throw new EditError('“' + layout + '” isn’t a layout this map knows.');
+    if (!LAYOUTS.includes(layout)) throw fail('unknownLayout', layout);
     const d = copy(data);
     const v = viewOf(d);
     if (layout === 'sides') delete v.layout; else v.layout = layout;
@@ -557,7 +595,7 @@ const Edit = (() => {
   function setAngle(data, id, angle) {
     const d = copy(data), t = index(d);
     const n = find(t, id);
-    if (n.parent !== t.root.id) throw new EditError('Only branches (the root’s children) turn around the root.');
+    if (n.parent !== t.root.id) throw fail('onlyBranchesTurn');
     const v = viewOf(d);
     v.around = Object.assign({}, v.around);
     const angles = v.around.angles = Object.assign({}, v.around.angles);
@@ -577,13 +615,13 @@ const Edit = (() => {
     const d = copy(data), t = index(d);
     find(t, from);
     find(t, to);
-    if (from === to) throw new EditError('An item can’t link to itself.');
+    if (from === to) throw fail('linkToItself');
     const link = { id: newLinkId(d), from, to, type: linkType(type) };
     const text = linkLabel(label);
     if (text) link.label = text;
     link.origin = 'user';
     d.links = (d.links || []).slice();
-    if (d.links.some((l) => sameLink(l, link))) throw new EditError('Those two items already have that link.');
+    if (d.links.some((l) => sameLink(l, link))) throw fail('linkExists');
     d.links.push(link);
     return { data: check(d), id: link.id };
   }
@@ -601,7 +639,7 @@ const Edit = (() => {
     }
     if (patch.reverse) { next.from = l.to; next.to = l.from; }
     if (same(next, l)) return d;
-    if (d.links.some((x) => x !== l && sameLink(x, next))) throw new EditError('Those two items already have that link.');
+    if (d.links.some((x) => x !== l && sameLink(x, next))) throw fail('linkExists');
     if (l.origin !== 'user') {
       forget(d, l);
       next.origin = 'user';
@@ -623,7 +661,7 @@ const Edit = (() => {
   function acceptLink(data, id) {
     const d = copy(data);
     const l = findLink(d, id);
-    if (!l.suggested) throw new EditError('Only Claude’s suggestions can be accepted.');
+    if (!l.suggested) throw fail('onlySuggestions');
     delete l.suggested;
     l.origin = 'user';
     return check(d);
@@ -797,7 +835,7 @@ const Edit = (() => {
   }
 
   return {
-    EditError, History, TRACKED, FIELDS, MAX_LABEL, LINK_TYPES, UNDIRECTED, MAX_LINK_LABEL,
+    EditError, MESSAGES, History, TRACKED, FIELDS, MAX_LABEL, LINK_TYPES, UNDIRECTED, MAX_LINK_LABEL,
     copy, check, addChild, addSibling, update, remove, dissolve, move, setSide, setPosition, resetPositions,
     setLayout, setAngle, setColor, COLORS, LAYOUTS, addLink, updateLink, removeLink, acceptLink, sameLink,
     clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash

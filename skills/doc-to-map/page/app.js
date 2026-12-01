@@ -24,175 +24,41 @@
     };
   })();
 
+  // The theme: kept by this browser for every map, never in the file, so switching it doesn't
+  // make unsaved changes. Auto follows the system (more contrast, then dark or light).
+  const THEMES = ['auto', 'light', 'dark', 'contrast', 'blueprint'];
+  const THEME_KEY = 'doc-to-map:theme';
+  const query = (q) => (window.matchMedia ? window.matchMedia(q) : null);
+  let themeChoice = 'auto';
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (THEMES.includes(saved)) themeChoice = saved;
+  } catch (e) { /* no storage: Auto */ }
+  function applyTheme() {
+    const on = (q) => { const m = query(q); return !!(m && m.matches); };
+    const theme = themeChoice !== 'auto' ? themeChoice
+      : on('(prefers-contrast: more)') ? 'contrast' : on('(prefers-color-scheme: dark)') ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', theme);
+  }
+  applyTheme();
+  ['(prefers-contrast: more)', '(prefers-color-scheme: dark)'].forEach((q) => {
+    const m = query(q);
+    if (m && m.addEventListener) m.addEventListener('change', () => { if (themeChoice === 'auto') applyTheme(); });
+  });
+
   const FILE = JSON.parse(document.getElementById('dtm-data').textContent);
   const META = FILE.meta || {};
   const PRESET = FILE.preset || {};
   const KINDS = PRESET.kinds || {};
   const STATUSES = PRESET.statuses || {};
   const REPO = 'https://github.com/VirtualGH/doc-to-map';
-  const T = {
-    overview: 'Overview',
-    all: 'All',
-    expand: 'Expand',
-    collapse: 'Collapse',
-    items: (n) => n + (n === 1 ? ' item' : ' items'),
-    matches: (hits, total) => hits + ' of ' + total + ' items match.',
-    noMatch: 'Nothing matches. Try another word, or set the status back to All.',
-    topicNotice: 'Claude made this map from its own knowledge, not from a document. Check the facts that matter.',
-    byClaude: 'Added by Claude: this is not in the source.',
-    byUser: 'Added by you.',
-    youChanged: (list) => 'You changed the ' + list + '.',
-    fieldNames: { label: 'label', text: 'text', kind: 'kind', status: 'status', tags: 'tags', parent: 'place in the map',
-      order: 'order of what’s inside', list: 'list', facts: 'facts' },
-    claude: 'Claude (no document)',
-    claudeKey: 'Dashed border: added by Claude',
-    userKey: 'Yellow corner: added or changed by you',
-    hint: 'Drag the board or items · scroll to zoom · ? for keys',
-    helpTitle: 'Keys and mouse',
-    help: [
-      ['Click', 'Select an item and show it here.'],
-      ['Double-click, F2', 'Rename it.'],
-      ['Tab', 'Add a child.'],
-      ['Enter', 'Add a sibling.'],
-      ['Delete', 'Delete it. If it has items inside, you choose: delete them too, or keep them under another item. Undo brings it back.'],
-      ['Shift+Delete', 'Delete it but keep what’s inside: it moves up to the parent.'],
-      ['Space', 'Fold or unfold.'],
-      ['Arrows', 'Go to the next item. Esc goes back to the board.'],
-      ['Alt+arrows', 'Move the item: up and down among its siblings, left and right toward or away from the centre.'],
-      ['Drag', 'Drop an item on another to move it there, or on the board to place it.'],
-      ['Layout', 'Two sides puts the branches left and right of the centre; All around spreads them all around it.'],
-      ['All around', 'Drag a branch around the centre to turn it, or press Alt+← and Alt+→. Drop it on the centre to let the layout place it again.'],
-      ['L', 'Link the item to another: choose it in the panel, or click it on the map. Edit changes or deletes links.'],
-      ['F', 'Focus: everything dims except the item, what’s inside it and what it links to. F again, or Esc on the board, leaves it.'],
-      ['Links', 'Dotted: suggested by Claude, not in the source. Accept or Reject it in the panel. Red with ≠: a contradiction.'],
-      ['Ctrl+Z, Ctrl+Y', 'Undo, redo.'],
-      ['Ctrl+S', 'Save.'],
-      ['On the board', 'Arrows pan, + and − zoom, 0 fits.'],
-      ['Dashed border', 'Added by Claude: not in the source.'],
-      ['Yellow corner', 'Added or changed by you.']
-    ],
-    source: 'Source',
-    noSource: 'No source document: Claude made this map from its own knowledge.',
-    built: 'Built',
-    focus: 'Focus',
-    links: 'Links',
-    inside: 'Inside',
-    notes: 'Your notes',
-    page: 'page',
-    line: 'line',
-    cell: 'cell',
-    region: 'area',
-    credit: 'Made with doc-to-map',
-    linkOut: { relates: 'relates to', 'depends-on': 'depends on', blocks: 'blocks', contradicts: 'contradicts', 'example-of': 'is an example of', supports: 'supports' },
-    linkIn: { relates: 'related to', 'depends-on': 'needed by', blocks: 'blocked by', contradicts: 'contradicted by', 'example-of': 'has the example', supports: 'supported by' },
-    suggested: 'Suggested by Claude: the source doesn’t say this.',
-    accept: 'Accept',
-    reject: 'Reject',
-    yours: 'yours',
-    addLink: '+ Link',
-    linkFrom: (label) => 'Link from “' + label + '”',
-    linkTo: 'To',
-    linkPick: 'Choose an item',
-    linkPickHint: 'Or click the item on the map.',
-    linkType: 'Type',
-    linkLabel: 'Label (optional)',
-    add: 'Add',
-    linked: (a, b) => 'Linked “' + a + '” to “' + b + '”.',
-    unlinked: 'Deleted the link.',
-    accepted: 'Accepted: the link is yours now.',
-    rejected: 'Rejected the suggestion. A refresh won’t bring it back.',
-    reverse: 'Turn the link round',
-    deleteLink: 'Delete the link',
-    focusMode: 'Focus',
-    focusOn: (label) => 'Focus on “' + label + '”. F again, or Esc on the board, leaves it.',
-    newItem: 'New item',
-    edit: 'Edit',
-    done: 'Done',
-    addChild: '+ Child',
-    addSibling: '+ Sibling',
-    remove: 'Delete',
-    label: 'Label',
-    text: 'Text',
-    textHint: 'From the source. Your change is marked, so a refresh keeps it.',
-    kind: 'Kind',
-    noKind: 'None',
-    status: 'Status',
-    noStatus: 'No status',
-    tags: 'Tags',
-    tagsHint: 'Separate tags with commas.',
-    moveUnder: 'Move under',
-    colour: 'Colour',
-    colourHint: 'What’s inside takes it too, unless it has its own.',
-    colourNames: ['blue', 'teal', 'lavender', 'pink', 'orange', 'green', 'coral', 'grey', 'yellow'],
-    likeParent: 'Like its parent',
-    up: 'Move up',
-    down: 'Move down',
-    undo: 'Undo',
-    removed: (label, inside) => 'Deleted “' + label + '”' + (inside ? ' and ' + T.items(inside) + ' inside it' : '') + '.',
-    unsaved: 'Unsaved changes',
-    downloadedState: 'Downloaded, not saved here',
-    savedTo: (name) => 'Saved to ' + name + '.',
-    downloaded: (name) => 'Downloaded ' + name + '. Replace the old file with it to keep your changes.',
-    pickFile: (name) => 'Choose this map’s file (' + name + ') to save over it.',
-    otherMap: 'That file holds a different map, so nothing was saved. Choose this map’s own file.',
-    fileChanged: 'The file changed since you opened it (perhaps Claude rebuilt it), so nothing was saved.',
-    saveAnyway: 'Save anyway',
-    downloadCopy: 'Download a copy',
-    saveFailed: (why) => 'Couldn’t save: ' + why,
-    notAllowed: 'The browser didn’t allow saving to that file. Check it isn’t read-only, then try again.',
-    gone: 'The file has moved or been deleted. Save again to choose it.',
-    checkFailed: 'The saved file doesn’t match the map. Check it, then save again.',
-    cantSave: 'This page can’t save itself. Rebuild it with build.py.',
-    restored: (when) => 'Restored your unsaved changes from ' + when + '.',
-    olderDraft: (when) => 'You have unsaved changes from ' + when + ', made on an older version of this file.',
-    restore: 'Restore',
-    discard: 'Discard',
-    noDraft: 'This browser can’t keep a draft of your changes, so save often.',
-    copyTitle: 'Copy for Claude',
-    copied: 'Copied your changes. Paste them into Claude Code.',
-    copyHere: 'Copy this text and paste it into Claude Code:',
-    close: 'Close',
-    // Deleting a node with items inside
-    deleteAsk: (label) => 'Delete “' + label + '”?',
-    deleteHas: (k) => 'It has ' + T.items(k) + ' inside.',
-    keepInside: 'Keep what’s inside',
-    deleteAll: 'Delete everything inside',
-    moveInsideUnder: 'Move what’s inside under',
-    cancel: 'Cancel',
-    dissolved: (label, k, into) => 'Deleted “' + label + '”. ' + (k === 1 ? 'The item' : 'The ' + k + ' items') +
-      ' inside ' + (k === 1 ? 'is' : 'are') + ' now under “' + into + '”.',
-    // After Claude refreshed the map from its source
-    changes: 'What changed',
-    changesCount: (k) => 'What changed · ' + k,
-    refreshedOn: (at, since) => 'Claude refreshed this map from its source on ' + at +
-      (since ? '. It was built on ' + since + '.' : '.'),
-    groupAdded: 'New from the source',
-    groupUpdated: 'Updated from the source',
-    groupMoved: 'Moved by the source',
-    groupRemoved: 'Removed from the source',
-    groupLook: 'Needs a look',
-    dropped: (k) => (k === 1 ? '1 new item in the source was' : k + ' new items in the source were') +
-      ' left out, because they’re under parts you deleted.',
-    markSeen: 'Mark all as seen',
-    seen: 'Marked the changes as seen.',
-    tag: { added: 'New', updated: 'Updated', moved: 'Moved', check: 'Check', stale: 'Not in source' },
-    newFromSource: (at) => 'New from the source on ' + at + '.',
-    updatedOn: (at) => 'Updated from the source on ' + at + '.',
-    before: (field) => 'Before (' + (T.fieldNames[field] || field) + ')',
-    noValue: 'none',
-    movedBySource: (from) => 'The source moved this here. It was under “' + from + '”.',
-    conflict: (field, value) => 'The source changed the ' + (T.fieldNames[field] || field) + ' to “' + value + '”. Yours is kept.',
-    conflictPlace: (where) => 'The source moved this under “' + where + '”. Your place is kept.',
-    useSource: 'Use the source’s',
-    keepMine: 'Keep mine',
-    stale: 'No longer in the source. Kept because it has your changes.',
-    keepAsMine: 'Keep as mine',
-    undone: 'Your move was undone, because the source now puts its new parent inside it.',
-    rehomed: 'Its place in the map was gone, so it moved here.',
-    olderDraftRefresh: (when) => 'You have unsaved changes from ' + when +
-      ', made before Claude refreshed this map. Restoring them would undo the refresh.',
-    copiedDraft: 'Copied those changes. Paste them into Claude Code to apply them again.'
-  };
+  const T = I18N.strings(META.lang);
+  // The template's fixed text, in the page's language. PARTS was taken first, so the saved file
+  // keeps the template as it is.
+  document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = T[e.dataset.t]; });
+  [['data-t-title', 'title'], ['data-t-aria', 'aria-label'], ['data-t-placeholder', 'placeholder']].forEach(([attr, to]) => {
+    document.querySelectorAll('[' + attr + ']').forEach((e) => e.setAttribute(to, T[e.getAttribute(attr)]));
+  });
 
   const $ = (id) => document.getElementById(id);
   const stage = $('stage'), mapEl = $('map'), panel = $('panel'), toast = $('toast');
@@ -256,7 +122,7 @@
   $('eyebrow').textContent = META.subtitle || [sourceNames.join(', '), META.built].filter(Boolean).join(' · ');
   if (META.topic) $('notice').textContent = T.topicNotice;
   const block = $('titleblock');
-  [['MAP', title], ['SOURCE', sourceNames.length ? sourceNames.join(', ') : T.claude], ['BUILT', META.built || '']]
+  [[T.blockMap, title], [T.blockSource, sourceNames.length ? sourceNames.join(', ') : T.claude], [T.blockBuilt, META.built || '']]
     .forEach(([k, v]) => block.append(el('span', '', k), el('b', '', v)));
   const keyLines = [];
   if (!META.topic && FILE.nodes.some((n) => n.origin === 'claude')) keyLines.push(el('span', '', T.claudeKey));
@@ -377,6 +243,7 @@
     n.tog = rec.tog;
     n.path = rec.path;
     n.hay = Core.hay(r);
+    if (far) sel.title = r.label; else sel.removeAttribute('title');
     wrap.node = n;
   }
 
@@ -425,6 +292,7 @@
   let bounds = { minX: 0, minY: 0, W: 1, H: 1 }, autoFit = true, raf = 0;
 
   function layout(animate) {
+    updateLevels();
     nodes.forEach((n) => {
       if (n.tog) {
         n.tog.textContent = n.open ? '−' : String(n.kids.length);
@@ -445,6 +313,7 @@
     shown.forEach((n) => n.el.classList.toggle('left', n.depth > 0 && n.dir === 'left'));
     planLinks();
     if (autoFit) fit(); else applyView();
+    renderOutline();
 
     cancelAnimationFrame(raf);
     if (!animate || reduced) {
@@ -639,6 +508,7 @@
       if (n.path) drawEdge(n);
     });
     links.forEach(drawLink);
+    placeFarLabels();
   }
 
   function applyView() {
@@ -646,9 +516,95 @@
     mapEl.style.setProperty('--z', view.z);
     mapEl.style.setProperty('--gx', view.x + 'px');
     mapEl.style.setProperty('--gy', view.y + 'px');
+    setFar(view.z < FAR && !printing);
+    placeFarLabels();
+  }
+
+  // ---------------------------------------------------------------- print
+
+  // Print gives the map as shown (folds, layout, positions) on one landscape page, in the light
+  // theme and with every label, then the whole outline with every item open on portrait pages.
+  // The map is fitted to the space that A4 and Letter landscape share after the margins: the
+  // size .map has in @media print (style.css).
+  const PRINT_MAP = { w: 259 * 96 / 25.4, h: 160 * 96 / 25.4 };
+  let printOut = null, viewBeforePrint = null;
+
+  function beforePrint() {
+    if (printing) return;
+    finishTyping();
+    printing = true;
+    viewBeforePrint = Object.assign({}, view);
+    const pad = 12;
+    const z = Math.min(1.25, (PRINT_MAP.w - pad * 2) / bounds.W, (PRINT_MAP.h - pad * 2) / bounds.H);
+    view.z = z;
+    view.x = (PRINT_MAP.w - bounds.W * z) / 2 - bounds.minX * z;
+    view.y = (PRINT_MAP.h - bounds.H * z) / 2 - bounds.minY * z;
+    applyView();
+    printOut = el('div', 'print-outline');
+    printOut.append(outlineTree(root, { all: true, print: true }));
+    document.body.append(printOut);
+  }
+
+  function afterPrint() {
+    if (!printing) return;
+    printing = false;
+    if (printOut) printOut.remove();
+    printOut = null;
+    Object.assign(view, viewBeforePrint);
+    applyView();
+  }
+  window.addEventListener('beforeprint', beforePrint);
+  window.addEventListener('afterprint', afterPrint);
+
+  // ---------------------------------------------------------------- semantic zoom
+
+  // Below this zoom an item's text would be under about 7px on screen. Items then turn into bars
+  // in their branch's colour (the label stays as a tooltip, and a click still selects), and the
+  // root's and branches' names show at screen size over their place, like the names on a city map.
+  const FAR = 0.45;
+  const farLayer = $('farLabels');
+  const farRecs = new Map(); // node id -> its name on the overlay
+  let far = false, printing = false;
+
+  function setFar(on) {
+    if (on === far) return;
+    far = on;
+    mapEl.classList.toggle('far', far);
+    nodes.forEach((n) => { if (far) n.sel.title = n.raw.label; else n.sel.removeAttribute('title'); });
+    if (!far) { farLayer.replaceChildren(); farRecs.clear(); }
+  }
+
+  function placeFarLabels() {
+    if (!far) return;
+    const want = nodes.filter((n) => n.depth <= 1 && !n.el.hidden);
+    const keep = new Set(want.map((n) => n.id));
+    farRecs.forEach((e, id) => { if (!keep.has(id)) { e.remove(); farRecs.delete(id); } });
+    const placed = [];
+    want.forEach((n) => {
+      let e = farRecs.get(n.id);
+      if (!e) {
+        e = el('div', 'farlabel');
+        farLayer.append(e);
+        farRecs.set(n.id, e);
+      }
+      if (e.textContent !== n.raw.label) e.textContent = n.raw.label;
+      e.className = 'farlabel' + (n.depth ? '' : ' root') + (n.el.classList.contains('dim') ? ' dim' : '');
+      if (n.depth) e.style.setProperty('--c', 'var(--b' + n.color + ')');
+      const w = e.offsetWidth, h = e.offsetHeight;
+      const x = view.x + (n.cx + n.w / 2) * view.z - w / 2, y0 = view.y + n.cy * view.z - h / 2;
+      // A name that would cover one already placed moves down or up a line, a few times at most.
+      // One that finds no free place isn't shown: zoom in a little to see it.
+      const free = [0, 1, -1, 2, -2].map((k) => y0 + k * (h + 3))
+        .find((y) => !placed.some((r) => x < r[0] + r[2] && r[0] < x + w && y < r[1] + r[3] && r[1] < y + h));
+      e.hidden = free === undefined;
+      if (e.hidden) return;
+      placed.push([x, free, w, h]);
+      e.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(free) + 'px)';
+    });
   }
 
   function fit() {
+    if (printing) return;
     const vw = mapEl.clientWidth || 1, vh = mapEl.clientHeight || 1;
     const z = Math.max(0.45, Math.min(1, (vw - PAD * 2) / bounds.W, (vh - PAD * 2) / bounds.H));
     view.z = z;
@@ -659,7 +615,7 @@
   }
 
   function zoomAt(cx, cy, factor) {
-    const z = Math.min(2, Math.max(0.25, view.z * factor));
+    const z = Math.min(2, Math.max(0.1, view.z * factor));
     view.x = cx - (cx - view.x) * z / view.z;
     view.y = cy - (cy - view.y) * z / view.z;
     view.z = z;
@@ -719,12 +675,19 @@
 
   // ---------------------------------------------------------------- edits
 
+  // Why an edit was refused, in the page's language when it has that message (else English).
+  function refusal(code, ...args) {
+    const say = T.errors && T.errors[code];
+    return say ? say(...args) : Edit.MESSAGES[code](...args);
+  }
+  const errorText = (e) => (e.code && Edit.MESSAGES[e.code] ? refusal(e.code, ...e.args) : e.message);
+
   function attempt(fn) {
     try {
       return fn();
     } catch (e) {
       if (!(e instanceof Edit.EditError)) throw e;
-      message(e.message, { error: true });
+      message(errorText(e), { error: true });
       return null;
     }
   }
@@ -802,7 +765,7 @@
   // how: 'all' deletes everything; 'keep' keeps what's inside (under intoId, default the parent).
   function removeNode(n, how, intoId) {
     if (!n) return;
-    if (n.depth === 0) { message('The root can’t be deleted.', { error: true }); return; }
+    if (n.depth === 0) { message(refusal('rootNoDelete'), { error: true }); return; }
     if (!how && n.kids.length) { askToDelete(n); return; }
     finishTyping();
     const label = n.raw.label;
@@ -1130,6 +1093,7 @@
       else if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomCentre(1.15); }
       else if (e.key === '-') { e.preventDefault(); zoomCentre(1 / 1.15); }
       else if (e.key === '0') { e.preventDefault(); fit(); }
+      else if (/^[1-4]$/.test(e.key)) { e.preventDefault(); setLevel(Number(e.key)); }
       else if (e.key === 'Enter') { e.preventDefault(); focusNode(selectedId || root.id); }
       else if (e.key === 'Escape' && linking) { e.preventDefault(); stopLink(); }
       else if (e.key === 'Escape' && focusId) { e.preventDefault(); setFocus(null); }
@@ -1149,6 +1113,7 @@
       case ' ': toggle(n); break;
       case 'l': case 'L': startLink(n); break;
       case 'f': case 'F': setFocus(focusId ? null : n.id); break;
+      case '1': case '2': case '3': case '4': setLevel(Number(e.key)); break;
       case 'Escape': if (linking) { stopLink(); focusNode(n.id); } else mapEl.focus(); break;
       case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight': navigate(n, e.key); break;
       default: return;
@@ -1205,6 +1170,7 @@
     }
     if (opened) layout(false);
     select(n, false);
+    if (outlineOn) { focusOutline(); return; }
     showNode(n);
     n.sel.focus({ preventScroll: true });
   }
@@ -1223,6 +1189,11 @@
       if (o.to === n) linked.add(o.from);
     });
     nodes.forEach((m) => m.el.classList.toggle('linked', linked.has(m)));
+    outlineEl.querySelectorAll('.o-sel').forEach((b) => {
+      const on = b.dataset.id === n.id;
+      b.tabIndex = on ? 0 : -1;
+      b.closest('.o-node').classList.toggle('selected', on);
+    });
     // Focus mode follows the selection.
     if (focusId && focusId !== n.id) {
       focusId = n.id;
@@ -1260,7 +1231,10 @@
     const crumbs = [];
     for (let p = n.parent; p; p = p.parent) if (p.depth > 0 || n.depth === 1) crumbs.unshift(p.raw.label);
     const kicker = el('div', 'kicker', n.depth === 0 ? T.overview : crumbs.join(' › '));
-    if (n.depth) kicker.style.color = 'var(--b' + n.color + ')';
+    if (n.depth) {
+      kicker.classList.add('branch');
+      kicker.style.setProperty('--c', 'var(--b' + n.color + ')');
+    }
     return kicker;
   }
 
@@ -1312,8 +1286,7 @@
     if (r.origin === 'user') panel.append(el('p', 'origin', T.byUser));
     if (r.origin !== 'user' && r.edited && r.edited.length) {
       const names = r.edited.map((f) => T.fieldNames[f] || f);
-      const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
-      panel.append(el('p', 'origin', T.youChanged(list)));
+      panel.append(el('p', 'origin', T.youChanged(T.list(names))));
     }
     const box = refreshBox(n);
     if (box) panel.append(box);
@@ -1862,6 +1835,8 @@
     const dims = (n) => (on && !lit.has(n)) || (!!focusSet && !focusSet.has(n));
     nodes.forEach((n) => {
       const dim = dims(n);
+      n.filtered = on && !lit.has(n); // the outline leaves these out
+      n.dimmed = dim;
       n.el.classList.toggle('dim', dim);
       if (n.path) n.path.classList.toggle('dim', dim);
     });
@@ -1874,6 +1849,170 @@
     if (focused) says.push(T.focusOn(focused.raw.label));
     $('result').textContent = says.join(' ');
     layout(animate);
+  }
+
+  // ---------------------------------------------------------------- outline view
+
+  // The same tree as nested lists, for reading on a phone or with a screen reader. It shares
+  // the selection, the folds, search and the panel with the map, and is drawn again after each
+  // layout while it shows. The map stays laid out behind it (hidden and inert), so switching
+  // back is instant. The pick is kept by this browser, like the theme.
+  const VIEW_KEY = 'doc-to-map:view';
+  const outlineEl = $('outline');
+  let outlineOn = false;
+  try { outlineOn = localStorage.getItem(VIEW_KEY) === 'outline'; } catch (e) { /* the map */ }
+
+  function setView(outline) {
+    if (outline === outlineOn) return;
+    outlineOn = outline;
+    try {
+      if (outline) localStorage.setItem(VIEW_KEY, 'outline'); else localStorage.removeItem(VIEW_KEY);
+    } catch (e) { /* kept for this visit only */ }
+    showView();
+    if (outline) {
+      renderOutline();
+      focusOutline();
+    } else {
+      layout(false);
+      const n = byId(selectedId);
+      if (n && !n.el.hidden) { showNode(n); n.sel.focus({ preventScroll: true }); }
+    }
+  }
+
+  function showView() {
+    outlineEl.hidden = !outlineOn;
+    mapEl.classList.toggle('behind', outlineOn);
+    mapEl.inert = outlineOn;
+    document.querySelector('.app').classList.toggle('outline-on', outlineOn);
+    $('viewPick').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.view === 'outline') === outlineOn)));
+  }
+
+  function renderOutline() {
+    if (!outlineOn) return;
+    const hadFocus = outlineEl.contains(document.activeElement);
+    const top = outlineEl.scrollTop;
+    outlineEl.replaceChildren(outlineTree(root, {}));
+    outlineEl.scrollTop = top;
+    if (hadFocus) focusOutline();
+  }
+
+  function focusOutline() {
+    const b = outlineEl.querySelector('.o-sel[tabindex="0"]') || outlineEl.querySelector('.o-sel');
+    if (!b) return;
+    b.focus({ preventScroll: true });
+    b.scrollIntoView({ block: 'nearest' });
+  }
+
+  // One node and what's inside it. opts.all ignores the folds and opts.print leaves out
+  // everything you'd click (print uses this too).
+  function outlineTree(n, opts) {
+    const r = n.raw, change = changeOf(r), st = statusOf(r), kind = kindOf(r);
+    const li = el(n.depth ? 'li' : 'div', 'o-node d' + Math.min(n.depth, 2) + (r.origin === 'claude' ? ' by-claude' : '') +
+      (touched(r) ? ' touched' : '') + (r.stale ? ' stale' : '') + (!opts.print && n.dimmed ? ' dim' : '') +
+      (!opts.print && n.id === selectedId ? ' selected' : ''));
+    if (n.depth) li.style.setProperty('--c', 'var(--b' + n.color + ')');
+    const row = el('div', 'o-row');
+    const showKids = n.kids.length > 0 && (opts.all || n.depth === 0 || n.open);
+    if (!opts.print) {
+      if (n.depth && n.kids.length) {
+        const tog = button('o-tog', n.open ? '▾' : '▸', () => { toggle(n); });
+        tog.tabIndex = -1;
+        tog.setAttribute('aria-expanded', String(n.open));
+        tog.setAttribute('aria-label', (n.open ? T.collapse : T.expand) + ' ' + r.label + ', ' + T.items(n.kids.length));
+        row.append(tog);
+      } else if (n.depth) {
+        row.append(el('span', 'o-tog'));
+      }
+    }
+    const head = el(opts.print ? 'div' : 'button', 'o-sel');
+    if (!opts.print) {
+      head.type = 'button';
+      head.dataset.id = n.id;
+      head.tabIndex = n.id === selectedId ? 0 : -1;
+      head.addEventListener('click', () => select(n, true));
+      head.addEventListener('focus', () => { if (selectedId !== n.id) select(n, false); });
+      head.addEventListener('keydown', (e) => outlineKey(e, n));
+    }
+    if (st) head.append(el('span', 'dot ' + toneOf(st)));
+    if (kind && kind.badge) head.append(el('span', 'badge', kind.badge));
+    head.append(el(n.depth < 2 ? 'b' : 'span', '', r.label));
+    if (st) head.append(el('span', 'o-status', STATUSES[st].label));
+    if (change) head.append(el('span', 'ctag ' + change, T.tag[change]));
+    if (!opts.print && !showKids && n.kids.length) head.append(el('span', 'o-count', T.items(n.kids.length)));
+    row.append(head);
+    li.append(row);
+
+    const body = el('div', 'o-body');
+    if (r.text) body.append(...paragraphs(r.text));
+    if (r.list && r.list.length) {
+      const ul = el('ul');
+      r.list.forEach((item) => ul.append(el('li', '', item)));
+      body.append(ul);
+    }
+    if (r.facts && r.facts.length) {
+      const dl = el('dl');
+      r.facts.forEach((f) => dl.append(el('dt', '', f[0]), el('dd', '', f[1])));
+      body.append(dl);
+    }
+    if (r.tags && r.tags.length) {
+      const tags = el('div', 'tags');
+      r.tags.forEach((t) => tags.append(el('span', 'badge', t)));
+      body.append(tags);
+    }
+    if (r.notes) {
+      const box = el('div', 'notes');
+      box.append(el('h3', '', T.notes), ...paragraphs(r.notes));
+      body.append(box);
+    }
+    const mine = links.filter((o) => o.from === n).concat(links.filter((o) => o.to === n));
+    if (mine.length) {
+      const ul = el('ul', 'o-links');
+      mine.forEach((o) => {
+        const out = o.from === n, other = out ? o.to : o.from;
+        const note = [o.raw.label, o.raw.suggested ? T.suggestedShort : ''].filter(Boolean).join(' · ');
+        const item = el('li', o.type === 'contradicts' ? 'contradicts' : '');
+        if (opts.print) item.append(el('small', '', phrase(out, o.type) + ' '), el('span', '', other.raw.label), note ? el('small', '', ' · ' + note) : '');
+        else item.append(navButton(other, phrase(out, o.type), note));
+        ul.append(item);
+      });
+      body.append(ul);
+    }
+    if (body.childElementCount) li.append(body);
+    if (showKids) {
+      const ul = el('ul', 'o-kids');
+      n.kids.forEach((k) => { if (opts.print || !k.filtered) ul.append(outlineTree(k, opts)); });
+      li.append(ul);
+    }
+    return li;
+  }
+
+  // Keys in the outline: Up and Down go between items, Left and Right fold and unfold (or go to
+  // the parent and the first item inside), Space folds, Home and End go to the ends.
+  function outlineKey(e, n) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const all = Array.from(outlineEl.querySelectorAll('.o-sel'));
+    const at = all.indexOf(e.currentTarget);
+    const go = (b) => { if (b) { b.focus(); b.scrollIntoView({ block: 'nearest' }); } };
+    const goId = (id) => go(outlineEl.querySelector('.o-sel[data-id="' + CSS.escape(id) + '"]'));
+    switch (e.key) {
+      case 'ArrowDown': go(all[at + 1]); break;
+      case 'ArrowUp': go(all[at - 1]); break;
+      case 'Home': go(all[0]); break;
+      case 'End': go(all[all.length - 1]); break;
+      case 'ArrowRight':
+        if (n.kids.length && n.depth && !n.open) toggle(n);
+        else if (n.kids.length) goId(n.kids[0].id);
+        break;
+      case 'ArrowLeft':
+        if (n.kids.length && n.depth && n.open) toggle(n);
+        else if (n.parent) goId(n.parent.id);
+        break;
+      case ' ': toggle(n); break;
+      case 'Enter': select(n, true); break;
+      case '1': case '2': case '3': case '4': setLevel(Number(e.key)); break;
+      default: return;
+    }
+    e.preventDefault();
   }
 
   // Zooms to show these nodes (where the layout is taking them), if any of them is out of view.
@@ -1918,11 +2057,45 @@
     });
   }
 
-  function setAll(open) {
+  // Level of detail: level N opens what's above depth N and folds the rest, so the map shows N
+  // levels below the centre (1: the branches only). 'all' opens everything. Levels that would
+  // show the whole map anyway aren't offered.
+  const levelsEl = $('levels');
+
+  function setLevel(level) {
     nodes.forEach((n) => {
-      if (n.depth > 0 && n.kids.length) { n.open = open; openState.set(n.id, open); }
+      if (n.depth > 0 && n.kids.length) {
+        n.open = level === 'all' || n.depth < level;
+        openState.set(n.id, n.open);
+      }
     });
     layout(true);
+  }
+
+  // Which level the folds match now, if any.
+  function levelNow() {
+    const folding = nodes.filter((n) => n.depth > 0 && n.kids.length);
+    if (folding.every((n) => n.open)) return 'all';
+    for (let k = 1; k <= 4; k++) if (folding.every((n) => n.open === n.depth < k)) return k;
+    return null;
+  }
+
+  function updateLevels() {
+    const deepest = nodes.reduce((d, n) => Math.max(d, n.depth), 0);
+    const wanted = [1, 2, 3, 4].filter((k) => k < deepest).concat(['all']);
+    const now = levelNow();
+    if (levelsEl.dataset.wanted !== wanted.join()) {
+      levelsEl.dataset.wanted = wanted.join();
+      levelsEl.setAttribute('aria-label', T.levels);
+      levelsEl.replaceChildren(el('span', 'cap', T.levelsShort));
+      wanted.forEach((k) => {
+        const b = button('btn', k === 'all' ? T.levelAll : String(k), () => setLevel(k));
+        b.dataset.level = String(k);
+        b.title = k === 'all' ? T.levelAllHint : T.levelHint(k);
+        levelsEl.append(b);
+      });
+    }
+    levelsEl.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.level === String(now))));
   }
 
   function resetLayout() {
@@ -2214,8 +2387,6 @@
   $('search').addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { $('search').value = ''; filter(true); }
   });
-  $('expandAll').addEventListener('click', () => setAll(true));
-  $('collapseAll').addEventListener('click', () => setAll(false));
   $('zoomIn').addEventListener('click', () => zoomCentre(1.15));
   $('zoomOut').addEventListener('click', () => zoomCentre(1 / 1.15));
   $('zoomFit').addEventListener('click', fit);
@@ -2227,10 +2398,32 @@
     autoFit = true;
     fit();
   });
+  [['map', T.viewMap], ['outline', T.viewOutline]].forEach(([v, label]) => {
+    const b = button('btn', label, () => setView(v === 'outline'));
+    b.dataset.view = v;
+    $('viewPick').append(b);
+  });
+  $('viewPick').setAttribute('aria-label', T.view);
+  showView();
+  const themePick = $('themePick');
+  THEMES.forEach((t) => {
+    const o = el('option', '', T.themes[t]);
+    o.value = t;
+    themePick.append(o);
+  });
+  themePick.value = themeChoice;
+  themePick.addEventListener('change', () => {
+    themeChoice = THEMES.includes(themePick.value) ? themePick.value : 'auto';
+    try {
+      if (themeChoice === 'auto') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, themeChoice);
+    } catch (e) { /* kept for this visit only */ }
+    applyTheme();
+  });
   $('undo').addEventListener('click', undo);
   $('redo').addEventListener('click', redo);
   $('save').addEventListener('click', () => save(false));
   $('download').addEventListener('click', download);
+  $('print').addEventListener('click', () => window.print());
   $('copyClaude').addEventListener('click', copyForClaude);
   $('help').addEventListener('click', () => toggleHelp());
   $('changes').addEventListener('click', () => toggleChanges());

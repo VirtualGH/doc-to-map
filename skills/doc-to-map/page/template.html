@@ -27,6 +27,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The fonts embedded in the style, Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono,
+are under the SIL Open Font License, Version 1.1:
+
+{{fontlicence}}
 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="generator" content="doc-to-map {{version}}">
@@ -44,37 +49,37 @@ SOFTWARE.
     <div class="filebar">
       <span class="savestate" id="saveState" role="status"></span>
       <div class="group">
-        <button class="btn" id="undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><span aria-hidden="true">↶</span><span class="wide">Undo</span></button>
-        <button class="btn" id="redo" type="button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled><span aria-hidden="true">↷</span><span class="wide">Redo</span></button>
+        <button class="btn" id="undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" data-t-title="undoTip" data-t-aria="undo" disabled><span aria-hidden="true">↶</span><span class="wide" data-t="undo">Undo</span></button>
+        <button class="btn" id="redo" type="button" title="Redo (Ctrl+Y)" aria-label="Redo" data-t-title="redoTip" data-t-aria="redo" disabled><span aria-hidden="true">↷</span><span class="wide" data-t="redo">Redo</span></button>
       </div>
       <div class="group">
-        <button class="btn" id="save" type="button" title="Save (Ctrl+S)">Save</button>
-        <button class="btn" id="download" type="button" title="Download a copy of this map">Download</button>
-        <button class="btn" id="copyClaude" type="button" title="Copy your changes as text to paste into Claude Code">Copy for Claude</button>
+        <button class="btn" id="save" type="button" title="Save (Ctrl+S)" data-t-title="saveTip" data-t="save">Save</button>
+        <button class="btn" id="download" type="button" title="Download a copy of this map" data-t-title="downloadTip" data-t="download">Download</button>
+        <button class="btn" id="print" type="button" title="Print (Ctrl+P)" data-t-title="printTip" data-t="print">Print</button>
+        <button class="btn" id="copyClaude" type="button" title="Copy your changes as text to paste into Claude Code" data-t-title="copyTip" data-t="copyTitle">Copy for Claude</button>
       </div>
     </div>
   </header>
 
   <div>
     <div class="tools">
-      <input id="search" type="search" placeholder="Search the map" aria-label="Search the map">
-      <div class="chips" id="chips" role="group" aria-label="Show by status"></div>
-      <button class="btn changes" id="changes" type="button" aria-pressed="false" hidden>What changed</button>
+      <input id="search" type="search" placeholder="Search the map" aria-label="Search the map" data-t-placeholder="search" data-t-aria="search">
+      <div class="chips" id="chips" role="group" aria-label="Show by status" data-t-aria="statusFilter"></div>
+      <button class="btn changes" id="changes" type="button" aria-pressed="false" data-t="changes" hidden>What changed</button>
       <div class="spacer"></div>
-      <select class="btn" id="layoutPick" aria-label="Layout" title="Layout">
-        <option value="sides">Two sides</option>
-        <option value="around">All around</option>
+      <div class="group" id="viewPick" role="group"></div>
+      <select class="btn map-only" id="layoutPick" aria-label="Layout" title="Layout" data-t-aria="layout" data-t-title="layout">
+        <option value="sides" data-t="layoutSides">Two sides</option>
+        <option value="around" data-t="layoutAround">All around</option>
       </select>
+      <label class="pick"><span class="cap" data-t="theme">Theme</span><select class="btn" id="themePick"></select></label>
+      <div class="group levels" id="levels" role="group"></div>
+      <button class="btn map-only" id="resetLayout" type="button" data-t="resetLayout">Reset layout</button>
       <div class="group">
-        <button class="btn" id="expandAll" type="button">Expand all</button>
-        <button class="btn" id="collapseAll" type="button">Collapse all</button>
-        <button class="btn" id="resetLayout" type="button">Reset layout</button>
-      </div>
-      <div class="group">
-        <button class="btn" id="zoomOut" type="button" aria-label="Zoom out">−</button>
-        <button class="btn" id="zoomFit" type="button">Fit</button>
-        <button class="btn" id="zoomIn" type="button" aria-label="Zoom in">+</button>
-        <button class="btn" id="help" type="button" aria-label="Keys and mouse" title="Keys and mouse (?)">?</button>
+        <button class="btn map-only" id="zoomOut" type="button" aria-label="Zoom out" data-t-aria="zoomOut" data-t-title="zoomOut">−</button>
+        <button class="btn map-only" id="zoomFit" type="button" data-t="fit" data-t-title="fitTip">Fit</button>
+        <button class="btn map-only" id="zoomIn" type="button" aria-label="Zoom in" data-t-aria="zoomIn" data-t-title="zoomIn">+</button>
+        <button class="btn" id="help" type="button" aria-label="Keys and mouse" title="Keys and mouse (?)" data-t-aria="helpTitle" data-t-title="helpTip">?</button>
       </div>
     </div>
     <p class="result" id="result" role="status"></p>
@@ -82,7 +87,7 @@ SOFTWARE.
   </div>
 
   <main class="work">
-    <div class="map" id="map" tabindex="0" aria-label="Map. Drag to move it, or use the arrow keys. Plus and minus zoom, 0 fits. Enter goes to the selected item.">
+    <div class="map" id="map" tabindex="0" aria-label="Map. Drag to move it, or use the arrow keys. Plus and minus zoom, 0 fits. Enter goes to the selected item." data-t-aria="mapLabel">
       <div class="stage" id="stage">
         <svg id="edges" width="1" height="1" aria-hidden="true">
           <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>
@@ -90,10 +95,12 @@ SOFTWARE.
           <g id="linkEdges"></g>
         </svg>
       </div>
+      <div class="farlabels" id="farLabels" aria-hidden="true"></div>
       <div class="titleblock" id="titleblock" aria-hidden="true"></div>
       <div class="toast" id="toast" role="status" hidden></div>
     </div>
-    <aside class="panel" id="panel" aria-live="polite" aria-label="Details"></aside>
+    <div class="outline" id="outline" hidden></div>
+    <aside class="panel" id="panel" aria-live="polite" aria-label="Details" data-t-aria="details"></aside>
   </main>
 </div>
 

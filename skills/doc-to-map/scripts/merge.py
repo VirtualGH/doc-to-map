@@ -440,7 +440,7 @@ class _Merge:
                              {k for k in ids if self.tp.get(k) == self.root})
         view = dtm.keep_layout(view, self.fresh.get("view"))
         data = dict(old)
-        data.update(meta=meta, preset=old["preset"], nodes=nodes, links=links + user_links, view=view,
+        data.update(meta=meta, preset=dtm.current_preset({"preset": old["preset"], "meta": meta}), nodes=nodes, links=links + user_links, view=view,
                     inbox=[x for x in old.get("inbox") or [] if isinstance(x, dict) and x.get("node") in ids],
                     study={k: v for k, v in (old.get("study") or {}).items() if k in ids})
         if not data.get("removed"):

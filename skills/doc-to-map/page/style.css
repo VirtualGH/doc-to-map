@@ -1,14 +1,52 @@
-/* doc-to-map page. Phase 0 has one theme: an engineering blueprint. The map is a drawing on a
-   pannable grid, with a title block and a detail panel. Light, dark and high-contrast themes come later. */
-:root {
-  --bg: #0f1b33; --surface: #172644; --ink: #eef2f9; --muted: #b0bdd4; --line: #465a7d;
-  --grid-minor: rgba(255, 255, 255, .035); --grid-major: rgba(255, 255, 255, .09);
-  --accent: #ffd35c; --on-accent: #0f1b33;
-  --b1: #9fd0ff; --b2: #84e6ee; --b3: #cdbdff; --b4: #f5b5e0; --b5: #ffc59b; --b6: #a5eebb; --b7: #ffb0a3; --b8: #cfdeec; --b9: #eedf8e;
-  --done: #7ee2a8; --todo: #ffd35c; --open: #ff9d8a; --parked: #cdbbff; --blocked: #a9c0d6; --closed: #c3d6e8; --risk: #ffb26b;
+/* doc-to-map page. The map is a drawing on a pannable grid, with a title block and a detail panel.
+   Themes: each is a full block of tokens. Light is the base, and the only one in print; the others
+   apply on screen through <html data-theme>, which the page sets (Auto follows the system).
+   tests/theme.test.js checks every theme's contrast and branch colours.
+   --tint: how much of the branch colour fills a branch box. --btext: how much of it colours the
+   branch's text (0% = ink). Both go through color-mix where --c (the node's colour) is set. */
+:root, :root[data-theme="light"] {
+  --bg: #ffffff; --surface: #f1f3f6; --ink: #15181e; --muted: #4c5463; --line: #7f8795;
+  --grid-minor: rgba(30, 50, 90, .045); --grid-major: rgba(30, 50, 90, .1);
+  --accent: #b04e00; --on-accent: #ffffff; --link: #0b5bc4;
+  --tint: 14%; --btext: 0%;
+  --b1: #0c87e5; --b2: #10a49e; --b3: #7f44d5; --b4: #ad4682; --b5: #e37742; --b6: #1f6d02; --b7: #cf5955; --b8: #534c4e; --b9: #94771a;
+  --done: #1c7a3c; --todo: #b06d00; --open: #c8321f; --parked: #7246c8; --blocked: #5a6878; --closed: #6c7787; --risk: #c05800;
+  --tag-ink: #ffffff; --tag-added: #1c7a3c; --tag-updated: #1f5fbf; --tag-moved: #6a42bd; --tag-check: #b04e00;
   --font-body: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
   --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
-  color-scheme: dark;
+  color-scheme: light;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    --bg: #16181d; --surface: #1f2228; --ink: #eceef2; --muted: #a9b1be; --line: #6b7383;
+    --grid-minor: rgba(255, 255, 255, .03); --grid-major: rgba(255, 255, 255, .07);
+    --accent: #ffd35c; --on-accent: #16181d; --link: #ffd35c;
+    --tint: 18%; --btext: 0%;
+    --b1: #177efe; --b2: #2dedcd; --b3: #c8a9f5; --b4: #d12eaa; --b5: #f8910a; --b6: #448c56; --b7: #ea2317; --b8: #867e80; --b9: #f2ee6d;
+    --done: #6fdc9a; --todo: #ffd35c; --open: #ff8a7a; --parked: #c4b0ff; --blocked: #9fb2c8; --closed: #b8c7d8; --risk: #ffae5c;
+    --tag-ink: #16181d; --tag-added: #6fdc9a; --tag-updated: #8cc4ff; --tag-moved: #c4b0ff; --tag-check: #ffd35c;
+    color-scheme: dark;
+  }
+  :root[data-theme="contrast"] {
+    --bg: #000000; --surface: #000000; --ink: #ffffff; --muted: #e4e4e4; --line: #c8c8c8;
+    --grid-minor: transparent; --grid-major: transparent;
+    --accent: #ffd400; --on-accent: #000000; --link: #ffd400;
+    --tint: 0%; --btext: 100%;
+    --b1: #229efa; --b2: #9dfcf8; --b3: #ccbdfd; --b4: #d874b9; --b5: #feaa44; --b6: #b1e59d; --b7: #ff6365; --b8: #a4a4a4; --b9: #fdfd01;
+    --done: #5df08f; --todo: #ffd400; --open: #ff6b6b; --parked: #d7b8ff; --blocked: #b8c4d0; --closed: #e0e0e0; --risk: #ffad4d;
+    --tag-ink: #000000; --tag-added: #5df08f; --tag-updated: #8cc8ff; --tag-moved: #d7b8ff; --tag-check: #ffd400;
+    color-scheme: dark;
+  }
+  :root[data-theme="blueprint"] {
+    --bg: #0f1b33; --surface: #172644; --ink: #eef2f9; --muted: #b0bdd4; --line: #6079a3;
+    --grid-minor: rgba(255, 255, 255, .035); --grid-major: rgba(255, 255, 255, .09);
+    --accent: #ffd35c; --on-accent: #0f1b33; --link: #ffd35c;
+    --tint: 0%; --btext: 100%;
+    --b1: #8ed3fb; --b2: #2ef9e7; --b3: #ada3ff; --b4: #dd96cd; --b5: #f7ba77; --b6: #d0f0b1; --b7: #f98e8b; --b8: #b9b9b9; --b9: #fdff4a;
+    --done: #7ee2a8; --todo: #ffd35c; --open: #ff9d8a; --parked: #cdbbff; --blocked: #a9c0d6; --closed: #c3d6e8; --risk: #ffb26b;
+    --tag-ink: #0f1b33; --tag-added: #7ee2a8; --tag-updated: #9fd0ff; --tag-moved: #cdbdff; --tag-check: #ffd35c;
+    color-scheme: dark;
+  }
 }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -58,6 +96,9 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .btn small { font: 400 12px var(--font-mono); opacity: .85; }
 .spacer { flex: 1 1 0; }
 .group { display: flex; gap: 4px; }
+.levels, .pick { display: flex; align-items: center; gap: 4px; }
+.levels .cap, .pick .cap { padding: 0 4px 0 2px; font-size: 13px; color: var(--muted); }
+.levels .btn { min-width: 34px; justify-content: center; }
 .result { min-height: 20px; margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .result:empty { display: none; }
 .notice {
@@ -121,6 +162,26 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .stage text.xlabel.contradicts { fill: var(--open); font-weight: 700; }
 #arrow path { fill: var(--muted); }
 
+/* Semantic zoom (.map.far): items are bars in their branch's colour, the same size, so nothing
+   moves; the root's and branches' names show on the overlay at screen size. */
+.map.far .node .sel > *, .map.far .node .tog { visibility: hidden; }
+.map.far .item .sel, .map.far .item .tog {
+  background: color-mix(in srgb, var(--c) 45%, var(--bg)); border-color: color-mix(in srgb, var(--c) 70%, var(--bg));
+}
+.map.far .node.selected .sel { outline-width: calc(3px / var(--z)); outline-offset: calc(3px / var(--z)); }
+.map.far .node.linked:not(.selected) .sel { outline-width: calc(2px / var(--z)); }
+.map.far .node.touched .sel { background-image: none; }
+.map.far .stage text.xlabel { display: none; }
+.farlabels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.farlabel {
+  position: absolute; left: 0; top: 0; max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 2px 8px; font: 700 15px/1.3 var(--font-body); border-radius: 2px; transition: opacity .15s;
+  color: color-mix(in srgb, var(--c) var(--btext), var(--ink)); background: color-mix(in srgb, var(--c) var(--tint), var(--bg));
+  border: 2px solid var(--c);
+}
+.farlabel.root { --c: var(--ink); padding: 3px 10px; font-size: 18px; color: var(--ink); background: var(--bg); border: 4px double var(--ink); }
+.farlabel.dim { opacity: .25; }
+
 .node { position: absolute; left: 0; top: 0; display: flex; white-space: nowrap; transition: opacity .15s; }
 .node.dim { opacity: .22; }
 .node.selected .sel { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -139,15 +200,20 @@ select.btn option { background: var(--surface); color: var(--ink); }
   background: var(--bg); color: var(--ink);
 }
 .d0 b { font: 700 22px/1.1 var(--font-body); }
-.d1 .sel, .d1 .tog { background: var(--bg); color: var(--c); border: 1.5px solid var(--c); }
-.d1 .sel { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; font: 700 14px var(--font-body); }
+/* A branch: its colour on the border and as a tint of the fill; the text is ink, or the colour
+   itself in themes whose colours are light enough (--btext). */
+.d1 .sel, .d1 .tog {
+  background: color-mix(in srgb, var(--c) var(--tint), var(--bg)); color: color-mix(in srgb, var(--c) var(--btext), var(--ink));
+  border: 2px solid var(--c);
+}
+.d1 .sel { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; font: 700 16px/1.3 var(--font-body); }
 .d1 .sel:hover, .d1 .tog:hover { background: var(--surface); }
 .item .sel, .item .tog {
   min-height: 30px; background: var(--bg); border: 1px solid color-mix(in srgb, var(--c) 60%, var(--line));
 }
-.item .sel { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; color: var(--ink); font: 600 13.5px var(--font-body); }
-.item .tog { color: var(--c); }
-.item.deep .sel { font-size: 13px; }
+.item .sel { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; color: var(--ink); font: 600 15px/1.35 var(--font-body); }
+.item .tog { color: color-mix(in srgb, var(--c) var(--btext), var(--ink)); }
+.item.deep .sel { font-size: 14px; }
 .item .sel:hover, .item .tog:hover { background: var(--surface); border-color: var(--c); }
 .by-claude .sel, .by-claude .tog { border-style: dashed !important; }
 /* Added or changed by the user: a small corner in the accent colour. */
@@ -156,11 +222,11 @@ select.btn option { background: var(--surface); color: var(--ink); }
 /* After a refresh: a word tag says what happened, so colour is never the only sign. */
 .ctag {
   flex: none; padding: 0 5px; font: 700 10.5px/1.55 var(--font-mono); letter-spacing: .04em; text-transform: uppercase;
-  color: var(--on-accent); background: var(--accent); border-radius: 2px;
+  color: var(--tag-ink); background: var(--tag-check); border-radius: 2px;
 }
-.ctag.added { background: var(--done); }
-.ctag.updated { background: var(--b1); }
-.ctag.moved { background: var(--b3); }
+.ctag.added { background: var(--tag-added); }
+.ctag.updated { background: var(--tag-updated); }
+.ctag.moved { background: var(--tag-moved); }
 .ctag.stale { color: var(--muted); background: none; border: 1px dotted var(--muted); }
 .node.stale .sel > span:not(.ctag), .node.stale .sel > b { opacity: .7; }
 .node.stale .sel, .node.stale .tog { border-style: dotted !important; }
@@ -185,14 +251,59 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .dot.closed { border: 2px solid var(--closed); border-radius: 2px; }
 .dot.risk { background: var(--risk); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 
+/* Outline view: the map stays laid out behind it, hidden and inert. */
+.work > .map, .work > .outline { grid-row: 1; grid-column: 1; }
+.map.behind { visibility: hidden; }
+.app.outline-on .map-only { display: none; }
+.outline {
+  overflow: auto; min-height: 0; min-width: 0; padding: 14px 18px 28px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 2px; font-size: 16px; line-height: 1.55;
+}
+.outline ul, .print-outline ul { margin: 0; padding: 0; list-style: none; }
+.o-kids { margin-left: 11px !important; padding-left: 14px !important; border-left: 2px solid color-mix(in srgb, var(--c, var(--line)) 55%, var(--bg)); }
+.o-node { margin: 3px 0; }
+.o-node.dim { opacity: .35; }
+.o-row { display: flex; align-items: flex-start; gap: 2px; }
+.o-tog { flex: none; width: 26px; min-height: 30px; padding: 0; border: 0; background: none; color: var(--muted); font: 400 18px/30px var(--font-body); text-align: center; }
+.o-tog:hover { color: var(--ink); }
+.o-sel {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 30px; padding: 2px 10px;
+  text-align: left; color: var(--ink); background: var(--bg); border: 1px solid transparent; border-radius: 2px; font: 600 16px/1.4 var(--font-body);
+}
+button.o-sel:hover { border-color: var(--line); }
+.o-node.d0 > .o-row .o-sel { padding: 4px 12px; font-size: 22px; border: 4px double var(--ink); }
+.o-node.d1 > .o-row .o-sel {
+  font-size: 17px; color: color-mix(in srgb, var(--c) var(--btext), var(--ink));
+  background: color-mix(in srgb, var(--c) var(--tint), var(--bg)); border: 2px solid var(--c);
+}
+.o-node.by-claude > .o-row .o-sel { border: 1px dashed var(--muted); }
+.o-node.d1.by-claude > .o-row .o-sel { border: 2px dashed var(--c); }
+.o-node.touched > .o-row .o-sel { background-image: linear-gradient(135deg, var(--accent) 0 6px, transparent 6px); }
+.o-node.stale > .o-row .o-sel { border-style: dotted; }
+.o-node.selected > .o-row .o-sel { outline: 2px solid var(--accent); outline-offset: 2px; }
+.o-status, .o-count { font-size: 13px; font-weight: 400; color: var(--muted); }
+.o-body { display: grid; gap: 6px; max-width: 68ch; margin: 2px 0 8px 38px; }
+.o-node.d0 > .o-body { margin-left: 4px; }
+.o-body p { margin: 0; }
+.o-body ul:not(.o-links) { list-style: disc; padding-left: 20px; }
+.o-body dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; }
+.o-body dt { color: var(--muted); font-size: 14px; }
+.o-body dd { margin: 0; }
+.o-body .notes h3 { margin: 0; font: 700 13px/1.4 var(--font-body); color: var(--muted); }
+.o-links { display: grid; gap: 2px; }
+.o-links small { color: var(--muted); }
+.o-links .contradicts small:first-child { color: var(--open); font-weight: 600; }
+
 .panel {
   overflow: auto; min-width: 0; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px;
+  font-size: 16px; line-height: 1.55;
   background: var(--surface); border: 1px solid var(--line); border-radius: 2px;
 }
 .panel h2 { margin: 0; font-size: 21px; line-height: 1.25; font-weight: 700; text-wrap: balance; }
 .panel h3 { margin: 4px 0 0; font: 700 13px/1.4 var(--font-body); color: var(--muted); }
 .panel p { margin: 0; }
 .kicker { font: 700 13px/1.4 var(--font-body); }
+.kicker.branch { color: color-mix(in srgb, var(--c) var(--btext), var(--ink)); padding-left: 8px; border-left: 4px solid var(--c); }
 .state { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
 .origin { font-size: 13px; color: var(--muted); font-style: italic; }
 .panel dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
@@ -203,7 +314,7 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .navlink {
   padding: 0; background: none; border: 0; text-align: left;
-  color: var(--accent); font: 600 14px/1.45 var(--font-body);
+  color: var(--link); font: 600 15px/1.45 var(--font-body);
 }
 .navlink:hover { text-decoration: underline; }
 .navlink small { color: var(--muted); font-weight: 400; }
@@ -217,7 +328,7 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .field small { font-weight: 400; font-size: 12px; }
 .field input, .field textarea, .field select, .copybox {
   width: 100%; min-width: 0; padding: 6px 8px; background: var(--bg); color: var(--ink);
-  border: 1px solid var(--line); border-radius: 2px; font: 400 15px/1.5 var(--font-body);
+  border: 1px solid var(--line); border-radius: 2px; font: 400 16px/1.5 var(--font-body);
 }
 .field input, .field select { height: 34px; padding-block: 0; }
 .field textarea, .copybox { resize: vertical; }
@@ -239,10 +350,11 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .moverow select { flex: 1 1 auto; }
 .moverow .btn { height: 34px; width: 34px; justify-content: center; padding: 0; }
 .swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.swatch { width: 30px; height: 30px; padding: 0; border: 2px solid var(--bg); border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--line); color: var(--on-accent); cursor: pointer; }
+.swatch { width: 30px; height: 30px; padding: 0; border: 2px solid var(--bg); border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--line); color: #fff; cursor: pointer; }
 .swatch:hover { box-shadow: 0 0 0 2px var(--accent); }
 .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
-.swatch[aria-pressed="true"]::after { content: "✓"; font: 700 15px/26px var(--font-body); }
+/* White with a dark outline, so the tick shows on every colour. */
+.swatch[aria-pressed="true"]::after { content: "✓"; font: 700 15px/26px var(--font-body); text-shadow: 0 0 2px #000, 0 0 1px #000; }
 .likeparent::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
 @media (pointer: coarse) { .swatch { width: 40px; height: 40px; } .swatch[aria-pressed="true"]::after { line-height: 36px; } }
 .source { margin-top: auto !important; padding-top: 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
@@ -260,4 +372,37 @@ select.btn option { background: var(--surface); color: var(--ink); }
   .filebar .wide { display: none; }
   .filebar .btn { padding: 0 9px; }
 }
-@media (prefers-reduced-motion: reduce) { .node, .stage path { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .node, .stage path, .farlabel { transition: none; } }
+/* Touch: buttons and fields at least 44px. */
+@media (pointer: coarse) {
+  .btn, .btn.small, .field input, .field select, .linkrow input, .linkedit select { height: 44px; }
+  .linkedit .btn, .moverow .btn { width: 44px; height: 44px; }
+  .navlink, .o-sel, .o-tog { min-height: 44px; }
+}
+/* Windows' forced colours: keep the selection and focus visible in the system's colours. */
+@media (forced-colors: active) {
+  :focus-visible, .node.selected .sel, .node.linked:not(.selected) .sel, .o-node.selected > .o-row .o-sel { outline-color: Highlight; }
+  .btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+/* Print: page 1 (landscape) has the title and the map as shown; then the outline, every item
+   open, on portrait pages. The light theme is the only one outside @media screen. The page
+   sets the map's view for this size on beforeprint (PRINT_MAP in app.js). */
+@page { margin: 12mm; }
+@page map { size: landscape; margin: 10mm; }
+@media screen { .print-outline { display: none; } }
+@media print {
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { height: auto; background: #fff; }
+  .app { display: block; height: auto; padding: 0; page: map; }
+  .top { margin-bottom: 3mm; }
+  .filebar, .tools, .result, .panel, .outline, .titleblock, .toast, .farlabels { display: none !important; }
+  .notice { margin: 0 0 3mm; }
+  .work { display: block; }
+  .map, .map.behind { visibility: visible; width: 259mm; height: 160mm; background-image: none; border: .3mm solid var(--line); break-inside: avoid; }
+  .node.selected .sel, .node.linked .sel { outline: none !important; }
+  .print-outline { break-before: page; font-size: 11pt; line-height: 1.45; }
+  .print-outline .o-sel { min-height: 0; }
+  .print-outline .o-row { break-after: avoid; }
+  .print-outline .o-body { margin-left: 4mm; }
+  .print-outline .o-kids { margin-left: 3mm !important; padding-left: 5mm !important; }
+}

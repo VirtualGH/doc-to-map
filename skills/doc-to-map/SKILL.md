@@ -44,7 +44,7 @@ lang: en
     - Rubisco {kind=term} :: The enzyme that fixes CO2.
 ```
 
-- **Header** (`key: value` lines, then `---`): `title` (required); `subtitle`; `source` (the file name; one line per file; none for a topic map); `lang` (the document's language code, default `en`); `focus` (the user's quoted text); `layout` (`around` or `sides`; only when asked for).
+- **Header** (`key: value` lines, then `---`): `title` (required); `subtitle`; `source` (the file name; one line per file; none for a topic map); `lang` (the document's language code, default `en`; the page's buttons are in Italian for `it`, English for any other); `focus` (the user's quoted text); `layout` (`around` or `sides`; only when asked for).
 - **Nodes:** `- Label {attributes} :: text`, indented 2 spaces per level. Exactly one top-level node, the root. Its children are the branches.
 - **Details**, one level deeper than their node: `+ list item`; `= Name: value` (a fact); `> more text` (a new paragraph); `~ note` (the user's own note, written in the page); `-> #id type :: label` (a link to another node); `-> #id type suggested :: label` (a link you suggest: see **Content rules**).
 - **Attributes** (all optional, separated by spaces; quote values that contain spaces):

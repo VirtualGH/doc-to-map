@@ -393,7 +393,8 @@ class MergeTest(unittest.TestCase):
     def test_items_keep_the_users_colour(self):
         data = build()
         node(data, "water")["color"] = 4
-        self.assertNotIn("c4", base_text(data), "an item's colour is the user's work, not in the base")
+        # Only in node attributes: the map's random id can contain "c4".
+        self.assertNotRegex(base_text(data), r"\{[^}]*\bc4\b", "an item's colour is the user's work, not in the base")
         new, report = refresh(data, replace(base_text(data), "Split for electrons.", "Split for its electrons."))
         self.assertEqual(node(new, "water")["color"], 4)
         self.assertStable(new)

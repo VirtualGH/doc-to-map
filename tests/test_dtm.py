@@ -429,6 +429,40 @@ class PageTest(unittest.TestCase):
         with self.assertRaises(dtm.MapError):
             dtm.extract_data("<html></html>")
 
+    def test_page_embeds_the_fonts_with_their_licence(self):
+        import base64
+        import re
+        page = dtm.render_page(parse())
+        style = page[page.index('<style id="dtm-style">'):page.index("</style>")]
+        fonts = re.findall(r'@font-face \{ font-family: "([^"]+)";.*?url\(data:font/woff2;base64,([A-Za-z0-9+/=]+)\)', style)
+        self.assertEqual(sorted({f for f, _ in fonts}), ["Atkinson Hyperlegible Mono", "Atkinson Hyperlegible Next"])
+        self.assertEqual(len(fonts), 4, "Latin and Latin Extended of each")
+        for _, b64 in fonts:
+            self.assertEqual(base64.b64decode(b64)[:4], b"wOF2")
+        comment = page[page.index("<!--"):page.index("-->")]
+        self.assertIn("The Atkinson Hyperlegible Next Project Authors", comment)
+        self.assertIn("The Atkinson Hyperlegible Mono Project Authors", comment)
+        self.assertIn("SIL OPEN FONT LICENSE Version 1.1", comment)
+        self.assertIn("OTHER DEALINGS IN THE FONT SOFTWARE.", comment, "the whole licence is inside the comment")
+
+
+class PresetLanguageTest(unittest.TestCase):
+    def test_load_preset_in_the_maps_language(self):
+        it = dtm.load_preset("generic", "it-IT")
+        self.assertEqual(it["kinds"]["note"], {"label": "Nota", "badge": "NOTA"})
+        self.assertEqual(it["statuses"]["doing"], {"label": "In corso", "tone": "partial"})
+        en = dtm.load_preset("generic", "pt-BR")
+        self.assertEqual(en["kinds"]["note"], {"label": "Note", "badge": "NOTE"}, "a language the preset hasn't gives English")
+        self.assertNotIn("it", json.dumps(en["kinds"]["note"]), "the other languages aren't embedded")
+
+    def test_outline_and_rebuild_use_the_maps_language(self):
+        data = parse(OUTLINE.replace("lang: en", "lang: it"))
+        self.assertEqual(data["preset"]["kinds"]["task"]["label"], "Attività")
+        old = dict(data, preset=dtm.load_preset("generic", "en"))  # a map built before the presets spoke Italian
+        self.assertEqual(dtm.current_preset(old)["statuses"]["todo"]["label"], "Da fare")
+        gone = dict(data, preset=dict(data["preset"], id="no-such-preset"))
+        self.assertEqual(dtm.current_preset(gone), gone["preset"], "a preset file that's gone keeps the embedded one")
+
 
 class MermaidTest(unittest.TestCase):
     def test_labels_are_safe(self):

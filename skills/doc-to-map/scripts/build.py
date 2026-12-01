@@ -31,7 +31,9 @@ def load(path):
     text = dtm.read_text(path)
     low = path.lower()
     if low.endswith((".html", ".htm")):
-        return dtm.validate_data(dtm.extract_data(text)), False
+        data = dtm.validate_data(dtm.extract_data(text))
+        data["preset"] = dtm.current_preset(data)
+        return dtm.validate_data(data), False
     if low.endswith(".json"):
         try:
             data = json.loads(text)

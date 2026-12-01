@@ -75,7 +75,7 @@ class Cdp {
 }
 
 const KEYS = {
-  Tab: 9, Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, F2: 113
+  Tab: 9, Enter: 13, Escape: 27, ' ': 32, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, F2: 113
 };
 const MOD = { alt: 1, ctrl: 2, shift: 8 };
 
@@ -477,7 +477,7 @@ async function main() {
     const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
     await pickLayout('around');
     check('the layout menu switches to All around, saved in the map', (await data()).view.layout === 'around' && await cdp.eval('docToMap.dirty()'));
-    await cdp.eval('document.getElementById("expandAll").click()');
+    await cdp.eval('document.querySelector("#levels button[data-level=all]").click()');
     await wait(400);
     check('All around: no two items overlap, all open', (await overlapsOnPage()) === 0, (await overlapsOnPage()) + ' overlaps');
     const rootAt = await centreOf('Photosynthesis');
@@ -629,12 +629,158 @@ async function main() {
     check('All around: every link has a path', await cdp.eval(`[...document.querySelectorAll('#linkEdges path.xlink')].every((p) => p.style.display === 'none' || /^M[-\\d.]+ [-\\d.]+ C/.test(p.getAttribute('d')))`));
     await shot(cdp, 'links-around');
 
+    // Themes: Auto follows the system; a pick is kept by the browser, never in the file.
+    await open(cdp, page);
+    const pickTheme = async (t) => {
+      await cdp.eval(`(() => { const s = document.getElementById('themePick'); s.value = ${JSON.stringify(t)}; s.dispatchEvent(new Event('change')); })()`);
+      await wait(100);
+    };
+    const themeNow = () => cdp.eval('document.documentElement.dataset.theme');
+    await pickTheme('auto');
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    await wait(100);
+    const autoDark = await themeNow();
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    await wait(100);
+    check('Auto follows the system, dark then light', autoDark === 'dark' && (await themeNow()) === 'light', autoDark);
+    await pickTheme('blueprint');
+    const dirtyAfterTheme = await cdp.eval('docToMap.dirty()');
+    await open(cdp, page);
+    check('a picked theme stays after a reload, and never makes unsaved changes', !dirtyAfterTheme &&
+      (await themeNow()) === 'blueprint' && (await cdp.eval('document.getElementById("themePick").value')) === 'blueprint');
+    await pickTheme('auto');
+    await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+
+    // Levels of detail.
+    const shownDepths = () => cdp.eval('[...document.querySelectorAll(".node")].filter((w) => !w.hidden).map((w) => w.node.depth)');
+    const level = async (k) => { await cdp.eval(`document.querySelector('#levels button[data-level="${k}"]').click()`); await wait(400); };
+    await level(1);
+    let depths = await shownDepths();
+    check('Levels 1 shows the branches only, and says so', depths.length > 1 && Math.max(...depths) === 1 &&
+      (await cdp.eval(`document.querySelector('#levels button[data-level="1"]').getAttribute('aria-pressed')`)) === 'true');
+    await cdp.eval('document.getElementById("map").focus()');
+    await press(cdp, '2');
+    await wait(300);
+    depths = await shownDepths();
+    check('key 2 on the board shows two levels', Math.max(...depths) === 2, JSON.stringify(depths));
+    await level('all');
+    check('All shows everything', (await shownDepths()).length === (await data()).nodes.length);
+
+    // Zoomed out: bars and names at screen size.
+    const far = await cdp.eval(`(() => {
+      const m = document.getElementById('map'), r = m.getBoundingClientRect();
+      let z = 1;
+      for (let i = 0; i < 40 && z >= 0.3; i++) {
+        m.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+        z = Number(getComputedStyle(m).getPropertyValue('--z'));
+      }
+      const item = [...document.querySelectorAll('.node.item')].find((w) => !w.hidden && w.node.raw.label === 'Reduction');
+      const text = [...item.querySelectorAll('.sel > span')].pop();
+      return { z, far: m.classList.contains('far'), visibility: getComputedStyle(text).visibility, title: item.querySelector('.sel').title,
+        names: [...document.querySelectorAll('.farlabel')].filter((e) => !e.hidden).map((e) => e.textContent),
+        size: getComputedStyle(document.querySelector('.farlabel:not(.root)')).fontSize };
+    })()`);
+    check('zoomed out, items turn into bars, with the label as a tooltip', far.far && far.visibility === 'hidden' && far.title === 'Reduction', JSON.stringify(far));
+    check('and the names of the centre and the branches show at screen size', far.names.includes('Photosynthesis') &&
+      far.names.length >= 4 && far.size === '15px', JSON.stringify(far));
+    await shot(cdp, 'far');
+    await click(cdp, 'Reduction');
+    check('a click on a bar selects it', (await cdp.eval('document.querySelector("#panel h2").textContent')) === 'Reduction');
+    await cdp.eval('document.getElementById("zoomFit").click()');
+    check('Fit brings the text back', !(await cdp.eval('document.getElementById("map").classList.contains("far")')) &&
+      (await cdp.eval('document.querySelectorAll(".farlabel").length')) === 0);
+
+    // Outline view: the same items as a list. The panel, the folds and search work the same.
+    const view = (v) => cdp.eval(`document.querySelector('#viewPick button[data-view="${v}"]').click()`);
+    const rows = () => cdp.eval('[...document.querySelectorAll(".o-sel")].map((b) => b.textContent)');
+    await view('outline');
+    await wait(300);
+    const outlineState = await cdp.eval(`({ shown: !document.getElementById('outline').hidden, inert: document.getElementById('map').inert,
+      rows: document.querySelectorAll('.o-sel').length, focus: document.activeElement.textContent, tools: getComputedStyle(document.getElementById('zoomFit')).display })`);
+    check('Outline shows the items as a list, on the selected one, without the map and its tools', outlineState.shown && outlineState.inert &&
+      outlineState.rows > 20 && outlineState.focus === 'Reduction' && outlineState.tools === 'none', JSON.stringify(outlineState));
+    await press(cdp, 'ArrowDown');
+    check('Down goes to the next item and shows it in the panel', (await h2()) === 'Regeneration' &&
+      (await cdp.eval('document.activeElement.textContent')) === 'Regeneration');
+    await cdp.eval('document.querySelector("[data-field=edit]").click()');
+    await setField('label', 'Regenerating RuBP');
+    await wait(200);
+    check('an edit in the panel shows in the outline', (await rows()).includes('Regenerating RuBP'), JSON.stringify(await rows()));
+    await cdp.eval('document.querySelector("[data-field=done]").click()');
+    await cdp.eval('document.getElementById("undo").click()');
+    await wait(200);
+    await cdp.eval(`document.querySelector('.o-sel[data-id="${(await find('Regeneration')).id}"]').focus()`);
+    await press(cdp, 'ArrowLeft');
+    const rowsBefore = (await rows()).length;
+    await press(cdp, 'ArrowLeft');
+    check('Left goes to the parent, then folds it', (await h2()) === 'Calvin cycle' && (await rows()).length === rowsBefore - 3, rowsBefore + ' → ' + (await rows()).length);
+    await press(cdp, 'ArrowRight');
+    await cdp.eval('(() => { const q = document.getElementById("search"); q.value = "rubisco"; q.dispatchEvent(new Event("input")); })()');
+    await wait(300);
+    const found = await rows();
+    check('search leaves the matches and the way to them', found.includes('TERMRubisco') && found.includes('Carbon fixation') && found.length <= 7, JSON.stringify(found));
+    await cdp.eval('(() => { const q = document.getElementById("search"); q.value = ""; q.dispatchEvent(new Event("input")); })()');
+    await shot(cdp, 'outline');
+    await open(cdp, page);
+    check('the outline is kept after a reload', !(await cdp.eval('document.getElementById("outline").hidden')));
+    await view('map');
+    await wait(300);
+    check('Map brings the map back', !(await cdp.eval('document.getElementById("map").inert')) && (await cdp.eval('document.getElementById("outline").hidden')) &&
+      (await overlapsOnPage()) === 0);
+
+    // Print: the map as shown on a landscape page (every label, never bars), then the outline.
+    const farBefore = await cdp.eval(`(() => {
+      const m = document.getElementById('map'), r = m.getBoundingClientRect();
+      for (let i = 0; i < 10; i++) m.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+      window.__print = null;
+      window.addEventListener('beforeprint', () => {
+        window.__print = { far: m.classList.contains('far'), items: document.querySelectorAll('.print-outline .o-node').length };
+      }, { once: true });
+      return m.classList.contains('far');
+    })()`);
+    const zBefore = await cdp.eval('getComputedStyle(document.getElementById("map")).getPropertyValue("--z")');
+    const pdf = Buffer.from((await cdp.send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true })).data, 'base64').toString('latin1');
+    const printed = await cdp.eval('window.__print');
+    const boxes = [...pdf.matchAll(/\/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]/g)].map((m) => Number(m[1]) > Number(m[2]) ? 'landscape' : 'portrait');
+    check('Print: every label, no bars, and the whole outline after the map', farBefore && printed && !printed.far &&
+      printed.items === (await data()).nodes.length, JSON.stringify({ farBefore, printed }));
+    check('the map page is landscape and the outline pages portrait', boxes.includes('landscape') && boxes.includes('portrait') && boxes.length >= 2, JSON.stringify(boxes));
+    check('after printing, the view is back as it was', (await cdp.eval('getComputedStyle(document.getElementById("map")).getPropertyValue("--z")')) === zBefore &&
+      !(await cdp.eval('!!document.querySelector(".print-outline")')));
+    await cdp.eval('document.getElementById("zoomFit").click()');
+
+    // An Italian map: the page speaks Italian, the preset too, and the saved file keeps the template.
+    const itOutline = path.join(tmp, 'italian.outline.txt');
+    fs.writeFileSync(itOutline, fs.readFileSync(path.join(ROOT, 'examples', 'photosynthesis.outline.txt'), 'utf8').replace('lang: en', 'lang: it'));
+    const itPage = path.join(tmp, 'italian.map.html');
+    python(path.join(SCRIPTS, 'build.py'), itOutline, '-o', itPage);
+    await open(cdp, itPage);
+    const words = await cdp.eval(`({ lang: document.documentElement.lang, save: document.getElementById('save').textContent,
+      saveTip: document.getElementById('save').title, levels: document.querySelector('#levels .cap').textContent,
+      views: [...document.querySelectorAll('#viewPick button')].map((b) => b.textContent).join('/'),
+      search: document.getElementById('search').placeholder, badges: [...document.querySelectorAll('.node .badge')].map((b) => b.textContent),
+      panel: document.querySelector('#panel .kicker').textContent })`);
+    check('an Italian map speaks Italian: buttons, tips, the panel and the preset', words.lang === 'it' && words.save === 'Salva' &&
+      words.saveTip === 'Salva (Ctrl+S)' && words.levels === 'Livelli' && words.views === 'Mappa/Schema' && words.search === 'Cerca nella mappa' &&
+      words.badges.includes('NOTA') && words.panel === 'Panoramica', JSON.stringify(words));
+    await click(cdp, 'Photosynthesis');
+    await press(cdp, 'Delete');
+    check('a refused edit says why in Italian', /Il centro non si può eliminare/.test(await toastNow()), await toastNow());
+    const itSaved = await cdp.eval('docToMap.pageText()');
+    check('the saved file keeps the template as it is', itSaved.includes('data-t="save">Save</button>') && !itSaved.includes('>Salva<'));
+
     // Phone width.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await open(cdp, page);
     const overflow = await cdp.eval('document.documentElement.scrollWidth - window.innerWidth');
     check('no sideways scroll at 390px', overflow <= 0, 'overflow ' + overflow + 'px');
     await shot(cdp, 'phone');
+    await view('outline');
+    await wait(300);
+    const overflowOutline = await cdp.eval('document.documentElement.scrollWidth - window.innerWidth');
+    check('Outline: no sideways scroll at 390px', overflowOutline <= 0, 'overflow ' + overflowOutline + 'px');
+    await shot(cdp, 'phone-outline');
+    await view('map');
     await open(cdp, around);
     await pickLayout('around');
     const overflowAround = await cdp.eval('document.documentElement.scrollWidth - window.innerWidth');

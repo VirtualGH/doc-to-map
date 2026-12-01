@@ -2,6 +2,7 @@
 
 Standard library only, Python 3.8 or later.
 """
+import base64
 import datetime
 import hashlib
 import html
@@ -60,14 +61,37 @@ def preset_names():
     return sorted(f[:-5] for f in os.listdir(PRESET_DIR) if f.endswith(".json"))
 
 
-def load_preset(name):
-    """The preset as embedded in a map: id, name, kinds and statuses."""
+def _lang_code(lang):
+    return re.split(r"[-_]", str(lang or "en").strip().lower())[0]
+
+
+def load_preset(name, lang="en"):
+    """The preset as embedded in a map: id, name, kinds and statuses, with the labels and badges
+    in the map's language when the preset has them (an entry keyed by language: "it": {...}),
+    else in English."""
     path = os.path.join(PRESET_DIR, f"{name}.json")
     if not re.fullmatch(r"[a-z0-9-]+", name or "") or not os.path.isfile(path):
         raise MapError([f"Unknown preset '{name}'. Use one of: {', '.join(preset_names())}."])
     with open(path, encoding="utf-8") as f:
         p = json.load(f)
-    return {"id": p["id"], "name": p["name"], "kinds": p.get("kinds", {}), "statuses": p.get("statuses", {})}
+    code = _lang_code(lang)
+
+    def entries(table):
+        out = {}
+        for key, entry in table.items():
+            words = entry.get(code) if isinstance(entry.get(code), dict) else {}
+            out[key] = {k: words.get(k, v) for k, v in entry.items() if not isinstance(v, dict)}
+        return out
+    return {"id": p["id"], "name": p["name"], "kinds": entries(p.get("kinds", {})), "statuses": entries(p.get("statuses", {}))}
+
+
+def current_preset(data):
+    """The map's preset loaded again from presets/ in the map's language, or the embedded one if
+    that preset file is gone (a rebuild and a refresh keep the page's words up to date)."""
+    try:
+        return load_preset(data["preset"]["id"], data["meta"].get("lang"))
+    except (MapError, KeyError, TypeError):
+        return data["preset"]
 
 
 # ---------------------------------------------------------------- outline -> data
@@ -82,7 +106,7 @@ def parse_outline(text, today=None, reserved=()):
 
     preset = None
     try:
-        preset = load_preset(header.get("preset") or "generic")
+        preset = load_preset(header.get("preset") or "generic", header.get("lang"))
     except MapError as e:
         problems.extend(e.problems)
 
@@ -1172,17 +1196,48 @@ def json_block(data):
     return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
+LATIN = ("U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,"
+         "U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD")
+LATIN_EXT = ("U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,"
+             "U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF")
+# The embedded fonts: variable woff2 (weights 200-800), Latin and Latin Extended subsets, under
+# the OFL (page/fonts/OFL.txt). Characters outside them fall back to the system font.
+FONTS = (
+    ("Atkinson Hyperlegible Next", "atkinson-next-latin.woff2", LATIN),
+    ("Atkinson Hyperlegible Next", "atkinson-next-latin-ext.woff2", LATIN_EXT),
+    ("Atkinson Hyperlegible Mono", "atkinson-mono-latin.woff2", LATIN),
+    ("Atkinson Hyperlegible Mono", "atkinson-mono-latin-ext.woff2", LATIN_EXT),
+)
+PAGE_SCRIPTS = ("i18n.js", "core.js", "edit.js", "app.js")
+
+
+def font_css():
+    """The @font-face rules, with each font inlined as a data URL, so the map works offline."""
+    rules = []
+    for family, name, unicode_range in FONTS:
+        with open(os.path.join(PAGE_DIR, "fonts", name), "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        rules.append(f'@font-face {{ font-family: "{family}"; font-style: normal; font-weight: 200 800; '
+                     f'font-display: swap; src: url(data:font/woff2;base64,{b64}) format("woff2"); '
+                     f'unicode-range: {unicode_range}; }}')
+    return "\n".join(rules) + "\n"
+
+
 def render_page(data):
     """Map data -> the whole HTML page. The page code comes from page/ and is never written by Claude."""
-    script = "\n".join(_read_page(name) for name in ("core.js", "edit.js", "app.js"))
-    style = _read_page("style.css")
+    script = "\n".join(_read_page(name) for name in PAGE_SCRIPTS)
+    style = font_css() + _read_page("style.css")
+    licence = _read_page(os.path.join("fonts", "OFL.txt")).strip()
     if "</script" in script.lower() or "</style" in style.lower():
         raise MapError(["The page code contains a closing </script> or </style> tag."])
+    if "-->" in licence or "<!--" in licence:
+        raise MapError(["page/fonts/OFL.txt can't go in an HTML comment."])
     parts = {
         "{{lang}}": html.escape(data["meta"].get("lang") or "en", quote=True),
         "{{title}}": html.escape(data["meta"]["title"]),
         "{{version}}": VERSION,
         "{{repo}}": REPO,
+        "{{fontlicence}}": licence,
         "/*@style@*/": style,
         "/*@script@*/": script,
         "/*@data@*/": json_block(data),

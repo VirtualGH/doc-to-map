@@ -2,7 +2,7 @@
 
 A [Claude Code](https://claude.com/claude-code) skill that turns any document into a mind map you can explore, saved as a single offline HTML file.
 
-> **Work in progress.** v0.1 isn't released yet. What works today: maps of any depth from md, txt, csv, pdf, docx, xlsx, pptx and images; labelled links between nodes, including links Claude suggests; search, folding, focus mode, drag and zoom; two layouts (left and right, or all around); editing in the page with undo and saving; refreshing a map from its source without losing your edits; and a Mermaid export. Next up: themes and readability work.
+> **Work in progress.** v0.1 isn't released yet. What works today: maps of any depth from md, txt, csv, pdf, docx, xlsx, pptx and images; labelled links between nodes, including links Claude suggests; search, folding, focus mode, drag and zoom; two layouts (left and right, or all around); an outline view; four themes; print; editing in the page with undo and saving; refreshing a map from its source without losing your edits; the page in English or Italian; and a Mermaid export. Next up: the v0.1 release.
 
 ![A map of study notes on photosynthesis](examples/photosynthesis.png)
 
@@ -10,7 +10,11 @@ A [Claude Code](https://claude.com/claude-code) skill that turns any document in
 - **One HTML file:** no server and no internet, and it opens in any modern browser. Send it to someone and it just works.
 - **Any document:** notes, PDFs, Word, Excel, PowerPoint, images and transcripts. If you give no file, Claude maps a topic from its own knowledge and the page says so.
 - **Nothing invented:** every node comes from the source, with its page, heading, line or cell. Anything Claude adds itself, such as a gap or a question, has a dashed border and a label saying it's Claude's.
-- **Built to read:** branches fold, search highlights the matches, a side panel shows the detail, and the map works on phones. Focus mode (`F`) dims everything except one item, what's inside it and what it links to.
+- **Built to read:** set in Atkinson Hyperlegible, a typeface made so similar letters are easy to tell apart, embedded so it works offline. Branches fold, the Levels buttons (or keys `1` to `4`) show as many levels as you want, search highlights the matches, and a side panel shows the detail. Zoomed far out, items turn into coloured bars and the branch names stay readable, like the names on a city map. Focus mode (`F`) dims everything except one item, what's inside it and what it links to.
+- **Outline view:** the same map as a list you read top to bottom, with all the text. Easier on a phone and with a screen reader, and the panel works the same.
+- **Themes:** Light, Dark, High contrast and Blueprint; Auto follows your system. Every theme is checked by a test for contrast (text at least 7:1) and for branch colours that stay apart with colour blindness.
+- **Print:** the map as you see it on one landscape page, then the whole outline with all the text.
+- **Your language:** the page's buttons and messages are in English or Italian, from the map's `lang`.
 - **Links that say why:** links between nodes have a type (depends on, blocks, supports, contradicts…) and a label, shown when they matter. Claude can also suggest links the document doesn't state, drawn dotted, for you to accept or reject; contradictions are marked in red.
 - **Two layouts:** Two sides puts the branches left and right of the centre; All around spreads them all around it, each growing outward. Drag a branch around the centre to turn it, and the map remembers it. Add `around` when you ask for a map and it opens that way.
 - **Yours to edit:** add, rename, move and delete nodes (or delete one and keep what's inside it), set a status, tags or a colour, write your own notes, and add or change links (`L`), with undo. Press `?` in the map for the keys.
