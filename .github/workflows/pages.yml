@@ -1,0 +1,41 @@
+# The live demo: the example map, served by GitHub Pages at https://virtualgh.github.io/doc-to-map/
+# It runs only on a public repo (Pages on a private repo needs a paid plan), so it skips until then.
+# Once public, turn Pages on with "GitHub Actions" as the source (Settings > Pages), then run it once.
+name: Demo on GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['examples/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Put the example map in the site
+        run: |
+          mkdir _site
+          cp examples/photosynthesis.map.html _site/index.html
+          cp examples/demo.gif _site/demo.gif
+          touch _site/.nojekyll
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v5
