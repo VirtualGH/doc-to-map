@@ -4,7 +4,7 @@ A [Claude Code](https://claude.com/claude-code) skill that turns any document in
 
 > **Work in progress.** v0.1 isn't released yet. What works today: maps of any depth from md, txt, csv, pdf, docx, xlsx, pptx and images; labelled links between nodes, including links Claude suggests; search, folding, focus mode, drag and zoom; two layouts (left and right, or all around); an outline view; four themes; print; editing in the page with undo and saving; refreshing a map from its source without losing your edits; the page in English or Italian; and a Mermaid export. Next up: the v0.1 release.
 
-![A map of study notes on photosynthesis](examples/photosynthesis.png)
+![A map of study notes on photosynthesis: adding an item, focus mode, the All around layout, levels, themes and the outline view](examples/demo.gif)
 
 ## What you get
 - **One HTML file:** no server and no internet, and it opens in any modern browser. Send it to someone and it just works.
@@ -75,6 +75,8 @@ node --test "tests/*.test.js"
 node tests/browser_smoke.mjs
 ```
 The last one edits a map in headless Chrome, Edge or Brave (set `CHROME` to pick one) and checks the saved page. It needs Node 22 or later.
+
+`node tools/demo_gif.mjs` records the GIF above from the example map (it also needs ffmpeg).
 
 ## Licence
 [MIT](LICENSE) © 2026 Andrea Fantini. The maps you make are yours. Each map carries the MIT notice for the page code inside it.
