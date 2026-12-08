@@ -24,7 +24,16 @@ A [Claude Code](https://claude.com/claude-code) skill that turns any document in
 - **Mermaid too:** `mermaid` writes a read-only Mermaid mind map note, which Obsidian displays.
 
 ## Install
-For now, copy the `skills/doc-to-map` folder into `~/.claude/skills/`. A plugin install comes with v0.1.
+In Claude Code:
+```
+/plugin marketplace add VirtualGH/doc-to-map
+/plugin install doc-to-map@doc-to-map
+```
+On Claude Code 2.1.275 or later, one line does both: `/plugin install doc-to-map --marketplace VirtualGH/doc-to-map`.
+
+As a plugin, the skill is called `/doc-to-map:doc-to-map`. Claude also uses it by itself when you ask for a mind map of a file.
+
+Without the plugin system, copy the `skills/doc-to-map` folder into `~/.claude/skills/`; then it's `/doc-to-map`, as in the examples below.
 
 You need Python 3.8 or later. The scripts use only the standard library.
 

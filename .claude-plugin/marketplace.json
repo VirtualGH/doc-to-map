@@ -1,0 +1,15 @@
+{
+  "name": "doc-to-map",
+  "owner": { "name": "Andrea Fantini", "url": "https://github.com/VirtualGH" },
+  "description": "doc-to-map: editable mind maps from any document.",
+  "plugins": [
+    {
+      "name": "doc-to-map",
+      "source": "./",
+      "description": "Turn a document or a topic into an editable mind map in one offline HTML file.",
+      "version": "0.1.0",
+      "category": "productivity",
+      "tags": ["mind-map", "documents", "study", "notes"]
+    }
+  ]
+}

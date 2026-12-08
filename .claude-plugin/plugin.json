@@ -1,0 +1,10 @@
+{
+  "name": "doc-to-map",
+  "version": "0.1.0",
+  "description": "Turn a document (md, txt, csv, pdf, docx, xlsx, pptx, image or transcript) or a topic into an editable mind map in one offline HTML file. Edit it in the browser, save it, and refresh it from the source without losing your edits.",
+  "author": { "name": "Andrea Fantini", "url": "https://github.com/VirtualGH" },
+  "homepage": "https://github.com/VirtualGH/doc-to-map",
+  "repository": "https://github.com/VirtualGH/doc-to-map",
+  "license": "MIT",
+  "keywords": ["mind-map", "mindmap", "diagram", "outline", "pdf", "docx", "notes", "study", "obsidian", "mermaid"]
+}
