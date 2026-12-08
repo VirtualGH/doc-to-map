@@ -88,6 +88,7 @@ def main(argv=None):
         return 1
     if is_outline and not a.keep_outline and os.path.abspath(a.input) != os.path.abspath(out):
         os.remove(a.input)
+        dtm.remove_extracts(data, a.input, os.path.dirname(os.path.abspath(a.input)), os.path.dirname(os.path.abspath(out)))
 
     print(out)
     print(dtm.summary(data))

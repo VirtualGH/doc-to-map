@@ -604,6 +604,8 @@ def main(argv=None):
             return 1
         if not a.keep_outline and os.path.abspath(a.outline) != os.path.abspath(a.map):
             os.remove(a.outline)
+            dtm.remove_extracts(data, a.outline, os.path.dirname(os.path.abspath(a.outline)),
+                                os.path.dirname(os.path.abspath(a.map)))
     sys.stdout.write(report(data, info, name, os.path.basename(backup), a.dry_run))
     return 0
 

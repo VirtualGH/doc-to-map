@@ -557,18 +557,23 @@ class MergeCliTest(unittest.TestCase):
             with open(outline, "w", encoding="utf-8") as f:
                 f.write(replace(text, "Absorbs light.", "Absorbs red light."))
             before = dtm.read_text(page)
+            extracted = os.path.join(tmp, "notes.dtm-extract.txt")
+            with open(extracted, "w", encoding="utf-8") as f:
+                f.write("# Plants\n")
 
             r = self.run_script("merge.py", page, outline, "--dry-run")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertTrue(r.stdout.startswith("Dry run, nothing was written."))
             self.assertEqual(dtm.read_text(page), before)
             self.assertTrue(os.path.exists(outline))
+            self.assertTrue(os.path.exists(extracted))
 
             r = self.run_script("merge.py", page, outline)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("Refreshed plants.map.html from notes.md. The old map is in plants.map.html.bak.", r.stdout)
             self.assertIn("1 updated", r.stdout)
             self.assertFalse(os.path.exists(outline))
+            self.assertFalse(os.path.exists(extracted))
             self.assertEqual(dtm.read_text(page + ".bak"), before)
             new = dtm.extract_data(dtm.read_text(page))
             self.assertEqual(node(new, "ps")["text"], "Absorbs red light.")

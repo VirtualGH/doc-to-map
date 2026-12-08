@@ -28,6 +28,12 @@ For now, copy the `skills/doc-to-map` folder into `~/.claude/skills/`. A plugin 
 
 You need Python 3.8 or later. The scripts use only the standard library.
 
+Optional, to spend fewer tokens: `pip install pypdf Pillow`.
+- **pypdf:** Claude reads a PDF's text instead of its page images, and looks at a page only when it has no text, a picture or a chart. That's often 5 to 10 times cheaper.
+- **Pillow:** big photos are shrunk to about half the tokens, and BMP and TIFF images (scans with several pages too) are converted so Claude can read them. Add `pillow-heif` for iPhone photos (HEIC).
+
+Without them, Claude reads PDFs and images as before, and says once that they'd help.
+
 ## Use
 ```
 /doc-to-map notes.pdf

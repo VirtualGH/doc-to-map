@@ -980,6 +980,33 @@ def _source_path(s, folders):
     return None
 
 
+EXTRACT_MARK = ".dtm-extract"  # extract.py names its long text and image copies <stem>.dtm-extract*
+
+
+def remove_extracts(data, outline_path, *folders):
+    """Deletes the files extract.py wrote (<stem>.dtm-extract*) for the outline's name and for
+    each source, in `folders`. -> the paths removed."""
+    base = os.path.basename(outline_path)
+    stems = {base[:-len(".outline.txt")] if base.lower().endswith(".outline.txt") else os.path.splitext(base)[0]}
+    stems |= {os.path.splitext(s["name"])[0] for s in data["meta"].get("sources") or [] if s.get("name")}
+    prefixes = tuple((stem + EXTRACT_MARK).lower() for stem in stems if stem)
+    removed = []
+    for folder in dict.fromkeys(os.path.abspath(f) for f in folders):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            if name.lower().startswith(prefixes) and os.path.isfile(path):
+                try:
+                    os.remove(path)
+                    removed.append(path)
+                except OSError:
+                    pass  # in use or read-only: leave it
+    return removed
+
+
 def add_source_hashes(data, *folders):
     """Stores the hash and size of each source found in `folders`, so a refresh can tell whether
     it changed. Only the file name is kept, never its folder."""

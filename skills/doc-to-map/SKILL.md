@@ -9,7 +9,7 @@ license: MIT
 
 You write a short outline. The scripts turn it into the page. Never write or edit HTML, CSS or JS for a map, and don't read the files in `page/`.
 
-**Scripts:** in `scripts/` inside this skill's base directory (`<skill>` below). Run them with `python3`, or on Windows with `py -3` (or `python`). They need only the standard library.
+**Scripts:** in `scripts/` inside this skill's base directory (`<skill>` below). Run them with `python3`, or on Windows with `py -3` (or `python`). They need only the standard library; `pypdf` and `Pillow`, if installed, make PDFs and images cheaper to read.
 
 ## Input
 - A file path → map that file. Text in quotes → the focus: what to keep and what to leave out. `out <folder>` → where to write (default: the file's folder). `around`, or the user wants the branches all around the centre → `layout: around` in the header; otherwise the map opens with branches left and right, and the user can switch in the page. `mermaid` → a Mermaid note instead of the page.
@@ -19,9 +19,12 @@ You write a short outline. The scripts turn it into the page. Never write or edi
 
 ## Read the source
 - md, txt, csv, html, json: Read. A csv over about 200 rows: the header and the first rows; map the columns and what the rows hold.
-- pdf: Read with `pages`, up to 20 pages per call. Over 60 pages → ask which pages or chapters to map.
-- Images: Read.
-- docx, xlsx, pptx: `python3 "<skill>/scripts/extract.py" "<file>"`. Old .doc, .xls or .ppt → ask the user to save it in the new format.
+- docx, xlsx, pptx, pdf and images (png, jpg, gif, webp, bmp, tiff, heic): `python3 "<skill>/scripts/extract.py" "<file>"`, with `--out "<out folder>"` when that isn't the file's folder. Old .doc, .xls or .ppt → ask the user to save it in the new format.
+  - Long text goes to a file it names: Read that file in parts.
+  - pdf: it prints the bookmarks and each page's text. Then Read with `pages` the pages it lists with no usable text, and those with images or drawings whose picture or layout matters (a chart, diagram, table, form or score), and any page whose text looks scrambled. Over 100 pages it shows only the bookmarks: ask which pages or chapters to map, then run it again with `--pages 1-40`.
+  - Images: it says which file to Read: the image, a smaller copy, or a copy in a format Read opens.
+  - Exit 4 (a library is missing): do what it says. A pdf then goes to Read with `pages`, up to 20 pages per call; over 60 pages, ask which pages or chapters to map.
+  - A line starting `Tip:`: repeat it once at the end of your reply.
 - Anything else: say the format isn't supported and stop.
 
 ## Write the outline
@@ -50,7 +53,7 @@ lang: en
 - **Attributes** (all optional, separated by spaces; quote values that contain spaces):
   - `#id`: only on nodes that a link points to.
   - `closed`: starts folded.
-  - Position in the source: `p=12` (page), `line=40-52`, `h="Heading"`, `cell=Sheet1!B4`, `region="top left"`. Add `src=s2` for the second `source:`.
+  - Position in the source: `p=12` (page; in a PDF, its place in the file, as extract.py and `pages` count), `line=40-52`, `h="Heading"`, `cell=Sheet1!B4`, `region="top left"`. Add `src=s2` for the second `source:`.
   - `kind=` topic, note, term, example, question, task, decision, risk or idea.
   - `status=` todo, doing, done, blocked, open or closed. Use it only when the document gives one.
   - `tags=a,b`.
