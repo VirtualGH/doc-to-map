@@ -1,0 +1,20 @@
+{
+  "id": "requirements",
+  "name": "Requirements",
+  "about": "Specs, tenders and RFPs: each requirement and the evidence that covers it.",
+  "it": {"name": "Requisiti", "about": "Capitolati, bandi e specifiche: ogni requisito e le prove che lo coprono."},
+  "guide": "One branch per area or section. Each requirement as kind=requirement with its anchor; evidence that covers it as kind=evidence, under it or linked with supports. Set covered, partial or missing only when a source lets you judge it (for example an offer checked against a tender).",
+  "kinds": {
+    "topic": {"label": "Topic", "it": {"label": "Argomento"}},
+    "requirement": {"label": "Requirement", "badge": "REQ", "it": {"label": "Requisito", "badge": "REQ"}},
+    "evidence": {"label": "Evidence", "badge": "EVIDENCE", "it": {"label": "Prova", "badge": "PROVA"}},
+    "question": {"label": "Question", "badge": "?", "it": {"label": "Domanda", "badge": "?"}},
+    "risk": {"label": "Risk", "badge": "RISK", "it": {"label": "Rischio", "badge": "RISCHIO"}},
+    "note": {"label": "Note", "badge": "NOTE", "it": {"label": "Nota", "badge": "NOTA"}}
+  },
+  "statuses": {
+    "covered": {"label": "Covered", "tone": "done", "it": {"label": "Coperto"}},
+    "partial": {"label": "Partial", "tone": "partial", "it": {"label": "Parziale"}},
+    "missing": {"label": "Missing", "tone": "blocked", "it": {"label": "Mancante"}}
+  }
+}

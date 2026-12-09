@@ -1,0 +1,19 @@
+{
+  "id": "process",
+  "name": "Process",
+  "about": "Procedures, SOPs and onboarding guides: the steps in order, with roles, tools, inputs and outputs.",
+  "it": {"name": "Processo", "about": "Procedure, istruzioni operative e guide: i passi in ordine, con ruoli, strumenti, ingressi e uscite."},
+  "guide": "Branches are the steps in order (kind=step); under each, its role, tools, inputs and outputs, as children or facts. Decisions as kind=decision, linked to the steps they lead to.",
+  "kinds": {
+    "topic": {"label": "Topic", "it": {"label": "Argomento"}},
+    "step": {"label": "Step", "badge": "STEP", "it": {"label": "Passo", "badge": "PASSO"}},
+    "role": {"label": "Role", "badge": "ROLE", "it": {"label": "Ruolo", "badge": "RUOLO"}},
+    "tool": {"label": "Tool", "badge": "TOOL", "it": {"label": "Strumento", "badge": "STRUMENTO"}},
+    "input": {"label": "Input", "badge": "IN", "it": {"label": "Ingresso", "badge": "IN"}},
+    "output": {"label": "Output", "badge": "OUT", "it": {"label": "Uscita", "badge": "OUT"}},
+    "decision": {"label": "Decision", "badge": "DEC", "it": {"label": "Decisione", "badge": "DEC"}},
+    "risk": {"label": "Risk", "badge": "RISK", "it": {"label": "Rischio", "badge": "RISCHIO"}},
+    "note": {"label": "Note", "badge": "NOTE", "it": {"label": "Nota", "badge": "NOTA"}}
+  },
+  "statuses": {}
+}

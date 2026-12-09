@@ -769,12 +769,92 @@ async function main() {
     const itSaved = await cdp.eval('docToMap.pageText()');
     check('the saved file keeps the template as it is', itSaved.includes('data-t="save">Save</button>') && !itSaved.includes('>Salva<'));
 
+    // Export: the menu lists every format; each downloads a file named after the map.
+    const downloads = path.join(tmp, 'downloads');
+    fs.mkdirSync(downloads);
+    await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+    await cdp.eval('document.getElementById("export").click()');
+    await wait(150);
+    const menu = await cdp.eval(`({ open: !document.getElementById('exportMenu').hidden, expanded: document.getElementById('export').getAttribute('aria-expanded'),
+      items: [...document.querySelectorAll('#exportMenu button')].map((b) => b.textContent), focus: document.activeElement.dataset.format || null })`);
+    check('Export opens a menu of the formats, in Italian, on the first one', menu.open && menu.expanded === 'true' && menu.items.length === 5 &&
+      menu.items[0].startsWith('Markdown') && menu.items[1].includes('app di schemi') && menu.focus === 'markdown', JSON.stringify(menu));
+    await shot(cdp, 'export-menu');
+    await press(cdp, 'Escape');
+    check('Esc closes the menu', await cdp.eval('document.getElementById("exportMenu").hidden'));
+    const exported = {};
+    for (const f of ['markdown', 'opml', 'canvas', 'mermaid', 'json']) {
+      await cdp.eval('document.getElementById("export").click()');
+      await wait(100);
+      await cdp.eval(`document.querySelector('#exportMenu [data-format="${f}"]').click()`);
+      await wait(250);
+      exported[f] = await cdp.eval('docToMap.lastExport()');
+    }
+    for (let i = 0; i < 30 && fs.readdirSync(downloads).filter((n) => !n.endsWith('.crdownload')).length < 5; i++) await wait(100);
+    const files = fs.readdirSync(downloads).sort();
+    check('each format downloads a file named after the map', JSON.stringify(files) ===
+      JSON.stringify(['italian.canvas', 'italian.json', 'italian.md', 'italian.mermaid.md', 'italian.opml']), JSON.stringify(files));
+    const canvasOut = JSON.parse(exported.canvas.text);
+    check('the exports hold the map, in the map’s words', exported.markdown.text.startsWith('# Photosynthesis') &&
+      /<outline text="Light reactions"/.test(exported.opml.text) && /mindmap\n {2}root\(\(Photosynthesis\)\)/.test(exported.mermaid.text) &&
+      JSON.parse(exported.json.text).meta.title === 'Photosynthesis' && canvasOut.nodes.length === (await cdp.eval('docToMap.data().nodes.length')) &&
+      canvasOut.nodes.filter((n) => /^#[0-9a-f]{6}$/.test(n.color || '')).length === canvasOut.nodes.length - 1 &&
+      canvasOut.edges.some((e) => /^(è collegato a|dipende da)/.test(e.label || '')) && /Scaricato italian\.json/.test(await toastNow()),
+      JSON.stringify(canvasOut.edges.filter((e) => e.label).map((e) => e.label)) + ' ' + (await toastNow()));
+    const mermaidOutline = path.join(tmp, 'it-mermaid.outline.txt');
+    fs.writeFileSync(mermaidOutline, fs.readFileSync(path.join(ROOT, 'examples', 'photosynthesis.outline.txt'), 'utf8').replace('lang: en', 'lang: it'));
+    python(path.join(SCRIPTS, 'build.py'), mermaidOutline, '--mermaid', '--keep-outline');
+    check('the Mermaid export is the same as build.py --mermaid',
+      exported.mermaid.text === fs.readFileSync(path.join(tmp, 'it-mermaid.mermaid.md'), 'utf8'));
+    check('exporting changes nothing in the map', !(await cdp.eval('docToMap.dirty()')));
+
+    // The Preset menu in the root's panel: another preset clears the kinds it lacks; Undo brings them back.
+    const presetState = () => cdp.eval(`({ id: docToMap.data().preset.id, was: docToMap.data().meta.presetWas || null,
+      pick: (document.querySelector('#panel .preset-pick') || {}).textContent || null,
+      value: (document.querySelector('#panel .preset-pick select') || {}).value || null,
+      terms: docToMap.data().nodes.filter((n) => n.kind === 'term').length })`);
+    const presetBefore = await presetState();
+    await cdp.eval(`(() => { const s = document.querySelector('#panel .preset-pick select'); s.value = 'meeting'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await wait(300);
+    const presetAfter = await presetState();
+    check('the root’s panel has the Preset menu, in Italian', presetBefore.pick && presetBefore.pick.startsWith('Tipo di mappa') &&
+      presetBefore.value === 'generic' && presetBefore.terms > 0, JSON.stringify(presetBefore));
+    check('another preset clears the kinds it lacks, and says so', presetAfter.id === 'meeting' && presetAfter.was === 'generic' &&
+      presetAfter.terms === 0 && presetAfter.value === 'meeting' && /Tipo di mappa: Riunione\. Tolti \d+ tipi e stati/.test(await toastNow()),
+      JSON.stringify(presetAfter) + ' ' + (await toastNow()));
+    const presetSaved = path.join(tmp, 'preset.map.html');
+    fs.writeFileSync(presetSaved, await cdp.eval('docToMap.pageText()'), 'utf8');
+    check('the saved page keeps the presets and reads back with the new preset', fs.readFileSync(presetSaved, 'utf8').includes('id="dtm-presets"') &&
+      /^preset: meeting$/m.test(python(path.join(SCRIPTS, 'read.py'), presetSaved)) &&
+      python(path.join(SCRIPTS, 'read.py'), presetSaved, '--changes').includes('- from generic to meeting'));
+    await press(cdp, 'z', ['ctrl']);
+    await wait(300);
+    const presetUndone = await presetState();
+    check('Undo brings the preset and the kinds back', presetUndone.id === 'generic' && presetUndone.terms === presetBefore.terms &&
+      !presetUndone.was, JSON.stringify(presetUndone));
+    const oldPage = path.join(tmp, 'old.map.html');
+    fs.writeFileSync(oldPage, fs.readFileSync(itPage, 'utf8').replace(/<script type="application\/json" id="dtm-presets">.*?<\/script>\n/s, ''));
+    await open(cdp, oldPage);
+    await click(cdp, 'Photosynthesis');
+    const oldState = await cdp.eval(`({ pick: !!document.querySelector('#panel .preset-pick'), block: !!document.getElementById('dtm-presets'),
+      saved: docToMap.pageText().includes('id="dtm-presets"'), url: location.pathname.split('/').pop() })`);
+    check('a map built before the presets were embedded shows no Preset menu', !oldState.pick && !oldState.block && !oldState.saved, JSON.stringify(oldState));
+
     // Phone width.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await open(cdp, page);
     const overflow = await cdp.eval('document.documentElement.scrollWidth - window.innerWidth');
     check('no sideways scroll at 390px', overflow <= 0, 'overflow ' + overflow + 'px');
     await shot(cdp, 'phone');
+    await cdp.eval('document.getElementById("export").click()');
+    await wait(150);
+    const phoneMenu = await cdp.eval(`(() => { const r = document.getElementById('exportMenu').getBoundingClientRect(),
+      b = [...document.querySelectorAll('.filebar .btn')].map((x) => x.getBoundingClientRect());
+      return { left: r.left, right: r.right, width: innerWidth, buttons: b.every((x) => x.left >= 0 && x.right <= innerWidth) }; })()`);
+    check('on a phone the toolbar wraps and the Export menu stays inside the window', phoneMenu.left >= 0 && phoneMenu.right <= phoneMenu.width &&
+      phoneMenu.buttons, JSON.stringify(phoneMenu));
+    await shot(cdp, 'phone-export');
+    await press(cdp, 'Escape');
     await view('outline');
     await wait(300);
     const overflowOutline = await cdp.eval('document.documentElement.scrollWidth - window.innerWidth');

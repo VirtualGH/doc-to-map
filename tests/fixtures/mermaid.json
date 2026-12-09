@@ -1,0 +1,17 @@
+{
+ "format": "doc-to-map",
+ "version": 1,
+ "meta": {"id": "fixture02", "title": "Tricky labels", "lang": "en", "topic": true, "focus": "only the odd ones", "built": "2026-12-09"},
+ "preset": {"id": "project", "name": "Project",
+  "kinds": {"topic": {"label": "Topic"}, "task": {"label": "Task", "badge": "TASK"}},
+  "statuses": {"todo": {"label": "To do", "tone": "todo"}, "doing": {"label": "In progress", "tone": "partial"},
+   "done": {"label": "Done", "tone": "done"}, "blocked": {"label": "Blocked", "tone": "blocked"}}},
+ "nodes": [
+  {"id": "r", "parent": null, "label": "Root (main) [x]", "origin": "claude"},
+  {"id": "a", "parent": "r", "label": "Ratio a:::b and {set}", "status": "doing", "origin": "claude", "side": "right", "color": 1},
+  {"id": "a1", "parent": "a", "label": "--- leading dashes", "status": "blocked", "origin": "claude"},
+  {"id": "a2", "parent": "a", "label": "()", "status": "done", "origin": "claude"},
+  {"id": "b", "parent": "r", "label": "Tabs\tand   spaces", "status": "todo", "origin": "claude", "side": "left", "color": 2},
+  {"id": "b1", "parent": "b", "label": "Città “quoted”", "origin": "claude"}
+ ]
+}

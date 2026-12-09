@@ -55,6 +55,10 @@ are under the SIL Open Font License, Version 1.1:
       <div class="group">
         <button class="btn" id="save" type="button" title="Save (Ctrl+S)" data-t-title="saveTip" data-t="save">Save</button>
         <button class="btn" id="download" type="button" title="Download a copy of this map" data-t-title="downloadTip" data-t="download">Download</button>
+        <span class="menu-wrap">
+          <button class="btn" id="export" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu" title="Save the map in a format for other apps" data-t-title="exportTip" data-t="export">Export</button>
+          <div class="menu" id="exportMenu" role="menu" hidden></div>
+        </span>
         <button class="btn" id="print" type="button" title="Print (Ctrl+P)" data-t-title="printTip" data-t="print">Print</button>
         <button class="btn" id="copyClaude" type="button" title="Copy your changes as text to paste into Claude Code" data-t-title="copyTip" data-t="copyTitle">Copy for Claude</button>
       </div>
@@ -104,6 +108,7 @@ are under the SIL Open Font License, Version 1.1:
   </main>
 </div>
 
+<script type="application/json" id="dtm-presets">/*@presets@*/</script>
 <script type="application/json" id="dtm-data">/*@data@*/</script>
 <script>
 /*@script@*/

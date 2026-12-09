@@ -555,6 +555,37 @@ const Edit = (() => {
     return check(d);
   }
 
+  // -> { data, cleared }: the map uses another preset (its kinds and statuses, as the page embeds
+  // it). Every kind or status the new preset lacks is dropped, in the node and in `orig`; a field
+  // left equal to its original leaves `edited`. It's a change of words, not the user's edit of
+  // each node: the next refresh lets Claude classify in the new preset. meta.presetWas keeps the
+  // preset Claude built with, for Copy for Claude.
+  function setPreset(data, preset) {
+    if (!preset || typeof preset.id !== 'string' || !ID_RE.test(preset.id) ||
+        typeof preset.kinds !== 'object' || typeof preset.statuses !== 'object') throw fail('broken', 'that preset is broken.');
+    const d = copy(data);
+    const from = (d.preset && d.preset.id) || 'generic';
+    let cleared = 0;
+    d.nodes.forEach((n) => {
+      [['kind', preset.kinds], ['status', preset.statuses]].forEach(([field, table]) => {
+        if (n[field] !== undefined && !own(table, n[field])) { delete n[field]; cleared++; }
+        if (!n.orig || !own(n.orig, field)) return;
+        if (n.orig[field] != null && !own(table, n.orig[field])) n.orig[field] = null;
+        if (n.edited && n.edited.includes(field) && same(n.orig[field], n[field])) {
+          delete n.orig[field];
+          n.edited = n.edited.filter((k) => k !== field);
+          if (!n.edited.length) delete n.edited;
+          if (!Object.keys(n.orig).length) delete n.orig;
+        }
+      });
+    });
+    d.preset = copy(preset);
+    d.meta = Object.assign({}, d.meta);
+    if (d.meta.presetWas === undefined) { if (from !== preset.id) d.meta.presetWas = from; }
+    else if (d.meta.presetWas === preset.id) delete d.meta.presetWas;
+    return { data: check(d), cleared };
+  }
+
   // A node's drag offset on the board, saved with the layout in use. [0, 0] clears it.
   function setPosition(data, id, xy) {
     const d = copy(data);
@@ -769,7 +800,11 @@ const Edit = (() => {
     if (opts.file) out.push('File: ' + opts.file);
     out.push('Map id: ' + (meta.id || ''));
     if (opts.unsaved) out.push('Not saved yet: these changes are only in the browser, not in the file.');
-    const sections = [['Added by the user', added], ['Changed by the user', changed], ['Moved by the user', moved],
+    const preset = [];
+    if (meta.presetWas && (data.preset || {}).id !== meta.presetWas) {
+      preset.push('- from ' + meta.presetWas + ' to ' + data.preset.id + ': kinds and statuses the new preset lacks were cleared');
+    }
+    const sections = [['Preset changed by the user', preset], ['Added by the user', added], ['Changed by the user', changed], ['Moved by the user', moved],
       ['Reordered by the user', reordered], ['Removed by the user', removed], ['Notes by the user', notes],
       ['Links added by the user', linksAdded], ['Links removed by the user', linksRemoved]];
     if (sections.some((s) => s[1].length)) {
@@ -807,6 +842,7 @@ const Edit = (() => {
       '<title>' + escText((data.meta && data.meta.title) || '') + '</title>\n' +
       parts.style + '\n\n' +
       parts.body + '\n\n' +
+      (parts.presets ? parts.presets + '\n' : '') +
       '<script type="application/json" id="dtm-data">' + blockJson(data) + '<\/script>\n' +
       parts.script + '\n';
   }
@@ -837,7 +873,7 @@ const Edit = (() => {
   return {
     EditError, MESSAGES, History, TRACKED, FIELDS, MAX_LABEL, LINK_TYPES, UNDIRECTED, MAX_LINK_LABEL,
     copy, check, addChild, addSibling, update, remove, dissolve, move, setSide, setPosition, resetPositions,
-    setLayout, setAngle, setColor, COLORS, LAYOUTS, addLink, updateLink, removeLink, acceptLink, sameLink,
+    setLayout, setAngle, setColor, setPreset, COLORS, LAYOUTS, addLink, updateLink, removeLink, acceptLink, sameLink,
     clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash
   };
 })();

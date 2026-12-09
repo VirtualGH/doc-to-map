@@ -68,7 +68,9 @@ def main(argv=None):
 
     out = a.output or default_output(a.input, a.mermaid)
     if is_outline:
-        dtm.add_source_hashes(data, os.path.dirname(os.path.abspath(a.input)), os.path.dirname(os.path.abspath(out)))
+        folders = (os.path.dirname(os.path.abspath(a.input)), os.path.dirname(os.path.abspath(out)))
+        dtm.add_source_hashes(data, *folders)
+        dtm.add_checkboxes(data, *folders)
     if os.path.exists(out) and not a.force:
         print(f"{out} already exists. Run again with --force to replace it.", file=sys.stderr)
         return 2

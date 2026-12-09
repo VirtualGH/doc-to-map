@@ -1,0 +1,18 @@
+{
+  "id": "paper",
+  "name": "Paper",
+  "about": "Research papers and reports: question, method, results, claims and limits.",
+  "it": {"name": "Articolo", "about": "Articoli scientifici e relazioni: domanda, metodo, risultati, tesi e limiti."},
+  "guide": "Branches: Question, Method, Results, Claims, Limits (and Terms if needed), in the paper's own words. Numbers go in facts. Link claims to the results that support them; with several papers, look for supports and contradicts links between them.",
+  "kinds": {
+    "topic": {"label": "Topic", "it": {"label": "Argomento"}},
+    "question": {"label": "Question", "badge": "?", "it": {"label": "Domanda", "badge": "?"}},
+    "method": {"label": "Method", "badge": "METHOD", "it": {"label": "Metodo", "badge": "METODO"}},
+    "result": {"label": "Result", "badge": "RESULT", "it": {"label": "Risultato", "badge": "RISULTATO"}},
+    "claim": {"label": "Claim", "badge": "CLAIM", "it": {"label": "Tesi", "badge": "TESI"}},
+    "limit": {"label": "Limit", "badge": "LIMIT", "it": {"label": "Limite", "badge": "LIMITE"}},
+    "term": {"label": "Term", "badge": "TERM", "it": {"label": "Termine", "badge": "TERM"}},
+    "note": {"label": "Note", "badge": "NOTE", "it": {"label": "Nota", "badge": "NOTA"}}
+  },
+  "statuses": {}
+}

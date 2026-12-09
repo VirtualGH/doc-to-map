@@ -1,0 +1,18 @@
+{
+  "id": "contract",
+  "name": "Contract",
+  "about": "Contracts and agreements: parties, obligations, rights, deadlines and money.",
+  "it": {"name": "Contratto", "about": "Contratti e accordi: parti, obblighi, diritti, scadenze e importi."},
+  "guide": "Branches: Parties, Obligations (one branch per party if it helps), Rights, Deadlines, Money, Risks, Terms. Who must do what by when: put the party and the date in facts. Anchor each item to its clause (h= or p=). Use contradicts links for clauses that conflict.",
+  "kinds": {
+    "topic": {"label": "Topic", "it": {"label": "Argomento"}},
+    "party": {"label": "Party", "badge": "PARTY", "it": {"label": "Parte", "badge": "PARTE"}},
+    "obligation": {"label": "Obligation", "badge": "MUST", "it": {"label": "Obbligo", "badge": "OBBLIGO"}},
+    "right": {"label": "Right", "badge": "RIGHT", "it": {"label": "Diritto", "badge": "DIRITTO"}},
+    "deadline": {"label": "Deadline", "badge": "DUE", "it": {"label": "Scadenza", "badge": "SCADENZA"}},
+    "payment": {"label": "Payment", "badge": "PAY", "it": {"label": "Pagamento", "badge": "PAGAMENTO"}},
+    "risk": {"label": "Risk", "badge": "RISK", "it": {"label": "Rischio", "badge": "RISCHIO"}},
+    "term": {"label": "Term", "badge": "TERM", "it": {"label": "Termine", "badge": "TERM"}}
+  },
+  "statuses": {}
+}

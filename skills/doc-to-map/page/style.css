@@ -91,6 +91,16 @@ select.btn { padding: 0 4px 0 8px; }
 select.btn option { background: var(--surface); color: var(--ink); }
 .btn.small { height: 30px; padding: 0 9px; font-size: 13.5px; }
 .btn.danger:hover { border-color: var(--open); }
+.menu-wrap { position: relative; display: inline-flex; }
+.menu {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 30; display: grid; min-width: 280px; padding: 4px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 2px; box-shadow: 0 6px 20px rgb(0 0 0 / .18);
+}
+.menu[hidden] { display: none; }
+.menu button {
+  min-height: 34px; padding: 4px 10px; text-align: left; background: none; border: 1px solid transparent; border-radius: 2px; color: var(--ink);
+}
+.menu button:hover, .menu button:focus-visible { border-color: var(--accent); }
 .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn[aria-pressed="true"] .dot { outline: 2px solid var(--surface); }
 .btn small { font: 400 12px var(--font-mono); opacity: .85; }
@@ -309,6 +319,8 @@ button.o-sel:hover { border-color: var(--line); }
 .panel dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .panel dt { color: var(--muted); font-size: 13px; }
 .panel dd { margin: 0; overflow-wrap: anywhere; }
+.preset-pick { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.preset-pick select { color: var(--ink); }
 .panel ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
 .panel ul.nav { list-style: none; padding-left: 0; gap: 3px; }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -371,6 +383,8 @@ button.o-sel:hover { border-color: var(--line); }
   .titleblock .hint, .titleblock .key { display: none; }
   .filebar .wide { display: none; }
   .filebar .btn { padding: 0 9px; }
+  .filebar .group { flex-wrap: wrap; }
+  .menu { min-width: min(280px, calc(100vw - 16px)); }
 }
 @media (prefers-reduced-motion: reduce) { .node, .stage path, .farlabel { transition: none; } }
 /* Touch: buttons and fields at least 44px. */

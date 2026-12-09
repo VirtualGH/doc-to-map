@@ -436,3 +436,36 @@ test('hash tells strings apart and is stable', () => {
   assert.strictEqual(Edit.hash('abc'), Edit.hash('abc'));
   assert.notStrictEqual(Edit.hash('abc'), Edit.hash('abd'));
 });
+
+test('setPreset clears the kinds and statuses the new preset lacks, also in orig, and can be undone by switching back', () => {
+  const MEETING = {
+    id: 'meeting', name: 'Meeting',
+    kinds: { topic: { label: 'Topic' }, action: { label: 'Action item', badge: 'ACTION' } },
+    statuses: { todo: { label: 'To do', tone: 'todo' }, done: { label: 'Done', tone: 'done' } }
+  };
+  let d = map();
+  d = Edit.update(d, 'a1', { kind: 'task', status: 'done' }); // edited: kind (was none), status (was none)
+  d = Edit.update(d, 'a2', { status: 'todo' });               // kind=term from the source stays as it was
+  const before = JSON.stringify(d);
+  const res = Edit.setPreset(d, MEETING);
+  const m = res.data;
+  assert.strictEqual(JSON.stringify(d), before, 'the input is never changed');
+  assert.strictEqual(m.preset.id, 'meeting');
+  assert.strictEqual(m.meta.presetWas, 'generic');
+  assert.strictEqual(res.cleared, 2, 'a1 kind=task and a2 kind=term');
+  assert.deepStrictEqual(node(m, 'a1'), { id: 'a1', parent: 'a', label: 'A1', text: 'From the source.', status: 'done',
+    edited: ['status'], orig: { status: null } }, 'kind gone, and with it the edit (none, as it was)');
+  assert.deepStrictEqual(node(m, 'a2'), { id: 'a2', parent: 'a', label: 'A2', status: 'todo', edited: ['status'], orig: { status: null } });
+  assert.match(Edit.changesText(m), /Preset changed by the user:\n- from generic to meeting/);
+
+  // An original value the new preset lacks becomes none, so the base outline stays valid.
+  let e = map();
+  e = Edit.update(e, 'a2', { kind: 'task' });                 // orig.kind = term
+  const f = Edit.setPreset(e, Object.assign({}, MEETING, { kinds: { topic: {}, task: {} } })).data;
+  assert.deepStrictEqual(node(f, 'a2'), { id: 'a2', parent: 'a', label: 'A2', kind: 'task', edited: ['kind'], orig: { kind: null } });
+
+  const back = Edit.setPreset(m, PRESET).data;
+  assert.strictEqual(back.meta.presetWas, undefined, 'back to the preset Claude built with');
+  assert.doesNotMatch(Edit.changesText(back), /Preset changed/);
+  throwsEdit(() => Edit.setPreset(d, { id: 'x' }), /preset is broken/);
+});

@@ -5,6 +5,7 @@ Run from the repo root: python -m unittest discover -s tests
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -415,7 +416,7 @@ class PageTest(unittest.TestCase):
         data = parse("title: A <b>bold</b> & title\n---\n- Root :: </script><script>alert(1)</script>\n")
         page = dtm.render_page(data)
         self.assertEqual(dtm.extract_data(page), data)
-        self.assertEqual(page.lower().count("</script>"), 2)
+        self.assertEqual(page.lower().count("</script>"), 3, "the presets, the data and the code")
         self.assertIn("<title>A &lt;b&gt;bold&lt;/b&gt; &amp; title</title>", page)
         self.assertNotIn("{{", page)
         self.assertNotIn("/*@", page)
@@ -464,6 +465,58 @@ class PresetLanguageTest(unittest.TestCase):
         self.assertEqual(dtm.current_preset(gone), gone["preset"], "a preset file that's gone keeps the embedded one")
 
 
+class PresetsTest(unittest.TestCase):
+    TONES = {"todo", "partial", "done", "blocked", "open", "closed"}
+
+    def test_every_preset_is_complete_in_both_languages(self):
+        names = dtm.preset_names()
+        self.assertEqual(set(names), {"generic", "study", "paper", "meeting", "project", "requirements", "contract", "process"})
+        for name in names:
+            with open(os.path.join(dtm.PRESET_DIR, name + ".json"), encoding="utf-8") as f:
+                raw = json.load(f)
+            self.assertEqual(raw["id"], name)
+            self.assertTrue(raw.get("guide"), f"{name} has a guide for Claude")
+            self.assertTrue(raw.get("it", {}).get("name"), f"{name} has an Italian name")
+            self.assertIn("topic", raw["kinds"], f"{name}: every preset has the plain kind")
+            for table in ("kinds", "statuses"):
+                for key, entry in raw[table].items():
+                    self.assertRegex(key, r"^[a-z][a-z0-9-]*$")
+                    self.assertTrue(entry["it"]["label"], f"{name}.{table}.{key} has an Italian label")
+                    self.assertEqual("badge" in entry, "badge" in entry["it"], f"{name}.{table}.{key}: badge in both")
+            for key, entry in raw["statuses"].items():
+                self.assertIn(entry["tone"], self.TONES, f"{name}.{key}: a tone the page draws")
+            it = dtm.load_preset(name, "it")
+            self.assertEqual(it["name"], raw["it"]["name"])
+            self.assertNotIn("guide", it, "the guide is for Claude, not embedded in maps")
+
+    def test_an_outline_can_use_a_preset(self):
+        data = parse("title: T\npreset: meeting\n---\n- Call\n  - Ship it {kind=action status=todo}\n    = Owner: Ann\n")
+        self.assertEqual(data["preset"]["id"], "meeting")
+        with self.assertRaises(dtm.MapError) as e:
+            parse("title: T\npreset: meeting\n---\n- Call\n  - Ship it {kind=task}\n")
+        self.assertIn("unknown kind 'task'", str(e.exception))
+
+    def test_the_page_embeds_every_preset_in_its_language(self):
+        page = dtm.render_page(parse(OUTLINE.replace("lang: en", "lang: it")))
+        m = re.search(r'<script type="application/json" id="dtm-presets">(.*?)</script>', page, re.S)
+        catalogue = json.loads(m.group(1))
+        self.assertEqual(list(catalogue)[0], "generic")
+        self.assertEqual(set(catalogue), set(dtm.preset_names()))
+        self.assertEqual(catalogue["meeting"]["name"], "Riunione")
+        self.assertEqual(catalogue["study"]["statuses"]["review"]["label"], "Da ripassare")
+        self.assertLess(page.index('id="dtm-presets"'), page.index('id="dtm-data"'), "edit.js pageText keeps this order")
+
+    def test_a_preset_changed_in_the_page(self):
+        data = parse()
+        data["preset"] = dtm.load_preset("project")
+        data["meta"]["presetWas"] = "generic"
+        dtm.validate_data(data)
+        self.assertIn("Preset changed by the user:\n- from generic to project", dtm.changes_text(data))
+        data["meta"]["presetWas"] = "no good!"
+        with self.assertRaises(dtm.MapError):
+            dtm.validate_data(data)
+
+
 class MermaidTest(unittest.TestCase):
     def test_labels_are_safe(self):
         text = "title: T\nsource: a.md\n---\n- Root (main)\n  - [Draft] {status=done}\n  - -dash::icon x\n"
@@ -472,6 +525,14 @@ class MermaidTest(unittest.TestCase):
         self.assertIn("    ✅ Draft", note)
         self.assertIn("    dash:icon x", note)
         self.assertTrue(note.startswith("Source: a.md · 2026-11-23"))
+
+    def test_same_text_as_the_pages_export(self):
+        fixtures = os.path.join(ROOT, "tests", "fixtures")
+        with open(os.path.join(fixtures, "mermaid.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        dtm.validate_data(data)
+        with open(os.path.join(fixtures, "mermaid.md"), encoding="utf-8") as f:
+            self.assertEqual(dtm.to_mermaid(data), f.read(), "export.js mermaid() is checked against the same file")
 
 
 class CliTest(unittest.TestCase):

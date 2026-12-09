@@ -3,6 +3,7 @@
  "version": 1,
  "meta": {
   "id": "fixture01",
+  "presetWas": "study",
   "title": "Study \"notes\"",
   "lang": "en",
   "sources": [{"id": "s1", "name": "notes.md", "type": "md"}],

@@ -2,6 +2,8 @@
   "id": "generic",
   "name": "Generic",
   "about": "Any document. The map follows the document's own structure.",
+  "it": {"name": "Generico", "about": "Qualsiasi documento. La mappa segue la struttura del documento."},
+  "guide": "Follow the document's own structure. Use kinds and statuses only where the document makes them clear.",
   "kinds": {
     "topic": {"label": "Topic", "it": {"label": "Argomento"}},
     "note": {"label": "Note", "badge": "NOTE", "it": {"label": "Nota", "badge": "NOTA"}},

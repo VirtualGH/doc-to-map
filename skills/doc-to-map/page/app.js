@@ -8,6 +8,7 @@
   const PARTS = (() => {
     const script = document.currentScript, style = document.getElementById('dtm-style');
     const app = document.querySelector('.app'), charset = document.querySelector('meta[charset]');
+    const presets = document.getElementById('dtm-presets');
     if (!script || !style || !app) return null;
     const html = document.documentElement;
     const comment = Array.from(html.childNodes).concat(Array.from(document.head ? document.head.childNodes : []))
@@ -20,6 +21,7 @@
         .filter(Boolean).map((m) => m.outerHTML),
       style: style.outerHTML,
       body: app.outerHTML,
+      presets: presets ? presets.outerHTML : '',
       script: script.outerHTML
     };
   })();
@@ -48,9 +50,18 @@
 
   const FILE = JSON.parse(document.getElementById('dtm-data').textContent);
   const META = FILE.meta || {};
-  const PRESET = FILE.preset || {};
-  const KINDS = PRESET.kinds || {};
-  const STATUSES = PRESET.statuses || {};
+  // The map's preset can change in the page (the Preset menu), so these follow data.preset:
+  // render() sets them again. CATALOGUE is every preset, as the page embeds them.
+  let PRESET = FILE.preset || {};
+  let KINDS = PRESET.kinds || {};
+  let STATUSES = PRESET.statuses || {};
+  let CATALOGUE = {};
+  try { CATALOGUE = JSON.parse((document.getElementById('dtm-presets') || {}).textContent || '{}') || {}; } catch (e) { /* none */ }
+  function usePreset(p) {
+    PRESET = p || {};
+    KINDS = PRESET.kinds || {};
+    STATUSES = PRESET.statuses || {};
+  }
   const REPO = 'https://github.com/VirtualGH/doc-to-map';
   const T = I18N.strings(META.lang);
   // The template's fixed text, in the page's language. PARTS was taken first, so the saved file
@@ -150,6 +161,7 @@
   // Rebuilds the tree from the data. Elements are reused by node id, so focus, the fold state
   // and positions in flight carry over, and new nodes grow out of their parent.
   function render(animate, panelToo) {
+    usePreset(data.preset);
     const prev = new Map(nodes.map((n) => [n.id, n]));
     tree = Core.buildTree(data);
     root = tree.root;
@@ -1255,6 +1267,35 @@
     return bar;
   }
 
+  // The Preset menu (in the root's panel): the kinds and statuses the map uses. Shown when the
+  // page embeds the presets (maps built before Phase 5 have only their own, until rebuilt).
+  function presetPick() {
+    const ids = Object.keys(CATALOGUE);
+    if (ids.length < 2) return null;
+    const row = el('label', 'preset-pick');
+    row.title = T.presetTip;
+    const sel = el('select', 'btn small');
+    sel.dataset.field = 'preset';
+    const current = PRESET.id || 'generic';
+    if (!own(CATALOGUE, current)) ids.unshift(current);
+    ids.forEach((id) => {
+      const o = el('option', '', (own(CATALOGUE, id) ? CATALOGUE[id].name : PRESET.name) || id);
+      o.value = id;
+      sel.append(o);
+    });
+    sel.value = current;
+    sel.addEventListener('change', () => {
+      if (!own(CATALOGUE, sel.value)) { sel.value = current; return; }
+      const res = attempt(() => Edit.setPreset(data, CATALOGUE[sel.value]));
+      if (!res) { sel.value = current; return; }
+      if (commit(res.data, { panel: true })) {
+        message(T.presetChanged(res.data.preset.name || res.data.preset.id, res.cleared), { actions: [[T.undo, undo]], tag: 'undo' });
+      }
+    });
+    row.append(el('span', '', T.preset), sel);
+    return row;
+  }
+
   function setEditing(on) {
     finishTyping();
     editing = on;
@@ -1307,6 +1348,7 @@
       facts.forEach((f) => dl.append(el('dt', '', f[0]), el('dd', '', f[1])));
       panel.append(dl);
     }
+    if (n.depth === 0) { const pick = presetPick(); if (pick) panel.append(pick); }
     if (r.tags && r.tags.length) {
       const tags = el('div', 'tags');
       r.tags.forEach((t) => tags.append(el('span', 'badge', t)));
@@ -2165,6 +2207,74 @@
     message(T.downloaded(fileName()));
   }
 
+  // ---------------------------------------------------------------- export
+
+  // The Export menu: the map as Markdown, OPML, JSON Canvas, Mermaid or JSON (export.js), as a
+  // download named after this file. Nothing changes in the map.
+  const exportBtn = $('export'), exportMenu = $('exportMenu');
+
+  // The light theme's branch colours, as #rrggbb (JSON Canvas wants hex), from the page's style.
+  function lightColours() {
+    const style = $('dtm-style') ? $('dtm-style').textContent : '';
+    const light = /:root, :root\[data-theme="light"\] \{([\s\S]*?)\}/.exec(style);
+    const out = [];
+    if (light) for (const m of light[1].matchAll(/--b(\d): (#[0-9a-fA-F]{6})/g)) out[Number(m[1]) - 1] = m[2].toLowerCase();
+    return out;
+  }
+
+  function exportAs(format) {
+    finishTyping();
+    showExportMenu(false);
+    const [, ext, type, make] = format;
+    const text = make(data, { words: { notes: T.notes, linkOut: T.linkOut }, colours: lightColours() });
+    const name = fileName().replace(/(\.map)?\.html?$/i, '') + ext;
+    const a = el('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' }));
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    lastExport = { name, text };
+    message(T.exported(name));
+  }
+  let lastExport = null;
+
+  function showExportMenu(on, focusFirst) {
+    exportMenu.hidden = !on;
+    exportBtn.setAttribute('aria-expanded', String(on));
+    if (on) {
+      // Right-aligned with the button, then nudged to stay inside the window (phones).
+      exportMenu.style.right = '0px';
+      const r = exportMenu.getBoundingClientRect(), edge = 8;
+      if (r.left < edge) exportMenu.style.right = (r.left - edge) + 'px';
+      else if (r.right > window.innerWidth - edge) exportMenu.style.right = (r.right - window.innerWidth + edge) + 'px';
+    }
+    if (on && focusFirst) exportMenu.querySelector('button').focus();
+  }
+
+  Export.FORMATS.forEach((f) => {
+    const b = button('', T.exportFormats[f[0]], () => exportAs(f));
+    b.setAttribute('role', 'menuitem');
+    b.dataset.format = f[0];
+    exportMenu.append(b);
+  });
+  exportBtn.addEventListener('click', () => showExportMenu(exportMenu.hidden, true));
+  exportMenu.addEventListener('keydown', (e) => {
+    const list = [...exportMenu.querySelectorAll('button')], i = list.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); showExportMenu(false); exportBtn.focus(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      list[(i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length].focus();
+    }
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!exportMenu.hidden && !exportMenu.parentNode.contains(e.target)) showExportMenu(false);
+  });
+  exportMenu.addEventListener('focusout', (e) => {
+    if (!exportMenu.hidden && !exportMenu.parentNode.contains(e.relatedTarget)) showExportMenu(false);
+  });
+
   // The file handle (Chrome, Edge) is kept in IndexedDB for this page, so later saves skip the picker.
   let handle = null, saving = false;
 
@@ -2456,6 +2566,7 @@
   window.docToMap = Object.freeze({
     data: () => JSON.parse(JSON.stringify(data)),
     pageText: () => (PARTS ? Edit.pageText(PARTS, data) : null),
+    lastExport: () => lastExport,
     changes: () => Edit.changesText(data, { file: fileName(), unsaved: isDirty() }),
     dirty: isDirty
   });

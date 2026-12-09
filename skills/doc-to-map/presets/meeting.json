@@ -1,0 +1,22 @@
+{
+  "id": "meeting",
+  "name": "Meeting",
+  "about": "Meeting notes and call transcripts: decisions, action items, open questions.",
+  "it": {"name": "Riunione", "about": "Verbali e trascrizioni di chiamate: decisioni, azioni, domande aperte."},
+  "guide": "Branches: Decisions, Action items, Open questions, Parked, and one per topic discussed if that helps. Each action item: kind=action, status=todo (done if the meeting says so), with the owner and the due date as facts (= Owner: …, = Due: …). In a transcript, anchor items with line=.",
+  "kinds": {
+    "topic": {"label": "Topic", "it": {"label": "Argomento"}},
+    "decision": {"label": "Decision", "badge": "DEC", "it": {"label": "Decisione", "badge": "DEC"}},
+    "action": {"label": "Action item", "badge": "ACTION", "it": {"label": "Azione", "badge": "AZIONE"}},
+    "question": {"label": "Question", "badge": "?", "it": {"label": "Domanda", "badge": "?"}},
+    "parked": {"label": "Parked", "badge": "PARKED", "it": {"label": "Rimandato", "badge": "RIMANDATO"}},
+    "risk": {"label": "Risk", "badge": "RISK", "it": {"label": "Rischio", "badge": "RISCHIO"}},
+    "note": {"label": "Note", "badge": "NOTE", "it": {"label": "Nota", "badge": "NOTA"}}
+  },
+  "statuses": {
+    "todo": {"label": "To do", "tone": "todo", "it": {"label": "Da fare"}},
+    "done": {"label": "Done", "tone": "done", "it": {"label": "Fatto"}},
+    "open": {"label": "Open", "tone": "open", "it": {"label": "Aperto"}},
+    "closed": {"label": "Closed", "tone": "closed", "it": {"label": "Chiuso"}}
+  }
+}

@@ -227,6 +227,16 @@ select.btn { padding: 0 4px 0 8px; }
 select.btn option { background: var(--surface); color: var(--ink); }
 .btn.small { height: 30px; padding: 0 9px; font-size: 13.5px; }
 .btn.danger:hover { border-color: var(--open); }
+.menu-wrap { position: relative; display: inline-flex; }
+.menu {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 30; display: grid; min-width: 280px; padding: 4px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 2px; box-shadow: 0 6px 20px rgb(0 0 0 / .18);
+}
+.menu[hidden] { display: none; }
+.menu button {
+  min-height: 34px; padding: 4px 10px; text-align: left; background: none; border: 1px solid transparent; border-radius: 2px; color: var(--ink);
+}
+.menu button:hover, .menu button:focus-visible { border-color: var(--accent); }
 .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn[aria-pressed="true"] .dot { outline: 2px solid var(--surface); }
 .btn small { font: 400 12px var(--font-mono); opacity: .85; }
@@ -445,6 +455,8 @@ button.o-sel:hover { border-color: var(--line); }
 .panel dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .panel dt { color: var(--muted); font-size: 13px; }
 .panel dd { margin: 0; overflow-wrap: anywhere; }
+.preset-pick { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.preset-pick select { color: var(--ink); }
 .panel ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
 .panel ul.nav { list-style: none; padding-left: 0; gap: 3px; }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -507,6 +519,8 @@ button.o-sel:hover { border-color: var(--line); }
   .titleblock .hint, .titleblock .key { display: none; }
   .filebar .wide { display: none; }
   .filebar .btn { padding: 0 9px; }
+  .filebar .group { flex-wrap: wrap; }
+  .menu { min-width: min(280px, calc(100vw - 16px)); }
 }
 @media (prefers-reduced-motion: reduce) { .node, .stage path, .farlabel { transition: none; } }
 /* Touch: buttons and fields at least 44px. */
@@ -560,6 +574,10 @@ button.o-sel:hover { border-color: var(--line); }
       <div class="group">
         <button class="btn" id="save" type="button" title="Save (Ctrl+S)" data-t-title="saveTip" data-t="save">Save</button>
         <button class="btn" id="download" type="button" title="Download a copy of this map" data-t-title="downloadTip" data-t="download">Download</button>
+        <span class="menu-wrap">
+          <button class="btn" id="export" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu" title="Save the map in a format for other apps" data-t-title="exportTip" data-t="export">Export</button>
+          <div class="menu" id="exportMenu" role="menu" hidden></div>
+        </span>
         <button class="btn" id="print" type="button" title="Print (Ctrl+P)" data-t-title="printTip" data-t="print">Print</button>
         <button class="btn" id="copyClaude" type="button" title="Copy your changes as text to paste into Claude Code" data-t-title="copyTip" data-t="copyTitle">Copy for Claude</button>
       </div>
@@ -609,6 +627,7 @@ button.o-sel:hover { border-color: var(--line); }
   </main>
 </div>
 
+<script type="application/json" id="dtm-presets">{"generic":{"id":"generic","name":"Generic","kinds":{"topic":{"label":"Topic"},"note":{"label":"Note","badge":"NOTE"},"term":{"label":"Term","badge":"TERM"},"example":{"label":"Example","badge":"EX"},"question":{"label":"Question","badge":"?"},"task":{"label":"Task","badge":"TASK"},"decision":{"label":"Decision","badge":"DEC"},"risk":{"label":"Risk","badge":"RISK"},"idea":{"label":"Idea","badge":"IDEA"}},"statuses":{"todo":{"label":"To do","tone":"todo"},"doing":{"label":"In progress","tone":"partial"},"done":{"label":"Done","tone":"done"},"blocked":{"label":"Blocked","tone":"blocked"},"open":{"label":"Open","tone":"open"},"closed":{"label":"Closed","tone":"closed"}}},"contract":{"id":"contract","name":"Contract","kinds":{"topic":{"label":"Topic"},"party":{"label":"Party","badge":"PARTY"},"obligation":{"label":"Obligation","badge":"MUST"},"right":{"label":"Right","badge":"RIGHT"},"deadline":{"label":"Deadline","badge":"DUE"},"payment":{"label":"Payment","badge":"PAY"},"risk":{"label":"Risk","badge":"RISK"},"term":{"label":"Term","badge":"TERM"}},"statuses":{}},"meeting":{"id":"meeting","name":"Meeting","kinds":{"topic":{"label":"Topic"},"decision":{"label":"Decision","badge":"DEC"},"action":{"label":"Action item","badge":"ACTION"},"question":{"label":"Question","badge":"?"},"parked":{"label":"Parked","badge":"PARKED"},"risk":{"label":"Risk","badge":"RISK"},"note":{"label":"Note","badge":"NOTE"}},"statuses":{"todo":{"label":"To do","tone":"todo"},"done":{"label":"Done","tone":"done"},"open":{"label":"Open","tone":"open"},"closed":{"label":"Closed","tone":"closed"}}},"paper":{"id":"paper","name":"Paper","kinds":{"topic":{"label":"Topic"},"question":{"label":"Question","badge":"?"},"method":{"label":"Method","badge":"METHOD"},"result":{"label":"Result","badge":"RESULT"},"claim":{"label":"Claim","badge":"CLAIM"},"limit":{"label":"Limit","badge":"LIMIT"},"term":{"label":"Term","badge":"TERM"},"note":{"label":"Note","badge":"NOTE"}},"statuses":{}},"process":{"id":"process","name":"Process","kinds":{"topic":{"label":"Topic"},"step":{"label":"Step","badge":"STEP"},"role":{"label":"Role","badge":"ROLE"},"tool":{"label":"Tool","badge":"TOOL"},"input":{"label":"Input","badge":"IN"},"output":{"label":"Output","badge":"OUT"},"decision":{"label":"Decision","badge":"DEC"},"risk":{"label":"Risk","badge":"RISK"},"note":{"label":"Note","badge":"NOTE"}},"statuses":{}},"project":{"id":"project","name":"Project","kinds":{"topic":{"label":"Topic"},"task":{"label":"Task","badge":"TASK"},"bug":{"label":"Bug","badge":"BUG"},"question":{"label":"Question","badge":"?"},"risk":{"label":"Risk","badge":"RISK"},"idea":{"label":"Idea","badge":"IDEA"},"decision":{"label":"Decision","badge":"DEC"},"milestone":{"label":"Milestone","badge":"MILESTONE"}},"statuses":{"todo":{"label":"To do","tone":"todo"},"doing":{"label":"In progress","tone":"partial"},"done":{"label":"Done","tone":"done"},"blocked":{"label":"Blocked","tone":"blocked"}}},"requirements":{"id":"requirements","name":"Requirements","kinds":{"topic":{"label":"Topic"},"requirement":{"label":"Requirement","badge":"REQ"},"evidence":{"label":"Evidence","badge":"EVIDENCE"},"question":{"label":"Question","badge":"?"},"risk":{"label":"Risk","badge":"RISK"},"note":{"label":"Note","badge":"NOTE"}},"statuses":{"covered":{"label":"Covered","tone":"done"},"partial":{"label":"Partial","tone":"partial"},"missing":{"label":"Missing","tone":"blocked"}}},"study":{"id":"study","name":"Study","kinds":{"topic":{"label":"Topic"},"term":{"label":"Term","badge":"TERM"},"example":{"label":"Example","badge":"EX"},"formula":{"label":"Formula","badge":"FORMULA"},"question":{"label":"Question","badge":"?"},"note":{"label":"Note","badge":"NOTE"}},"statuses":{"understood":{"label":"Understood","tone":"done"},"unsure":{"label":"Unsure","tone":"partial"},"review":{"label":"To review","tone":"todo"}}}}</script>
 <script type="application/json" id="dtm-data">{
  "format": "doc-to-map",
  "version": 1,
@@ -1183,12 +1202,25 @@ const I18N = (() => {
       downloadTip: 'Download a copy of this map',
       print: 'Print',
       printTip: 'Print (Ctrl+P)',
+      export: 'Export',
+      exportTip: 'Save the map in a format for other apps',
+      exportFormats: {
+        markdown: 'Markdown (.md): a document',
+        opml: 'OPML (.opml): outliners and mind-map apps',
+        canvas: 'JSON Canvas (.canvas): Obsidian',
+        mermaid: 'Mermaid (.mermaid.md): Obsidian',
+        json: 'JSON (.json): the raw data'
+      },
+      exported: (name) => 'Downloaded ' + name + '.',
       copyTip: 'Copy your changes as text to paste into Claude Code',
       search: 'Search the map',
       statusFilter: 'Show by status',
       layout: 'Layout',
       layoutSides: 'Two sides',
       layoutAround: 'All around',
+      preset: 'Preset',
+      presetTip: 'The kinds and statuses this map uses',
+      presetChanged: (name, n) => 'Preset: ' + name + (n ? '. ' + n + (n === 1 ? ' kind or status' : ' kinds and statuses') + ' it doesn’t have were cleared.' : '.'),
       resetLayout: 'Reset layout',
       zoomOut: 'Zoom out',
       zoomIn: 'Zoom in',
@@ -1389,12 +1421,25 @@ const I18N = (() => {
       downloadTip: 'Scarica una copia di questa mappa',
       print: 'Stampa',
       printTip: 'Stampa (Ctrl+P)',
+      export: 'Esporta',
+      exportTip: 'Salva la mappa in un formato per altre app',
+      exportFormats: {
+        markdown: 'Markdown (.md): un documento',
+        opml: 'OPML (.opml): app di schemi e mappe mentali',
+        canvas: 'JSON Canvas (.canvas): Obsidian',
+        mermaid: 'Mermaid (.mermaid.md): Obsidian',
+        json: 'JSON (.json): i dati grezzi'
+      },
+      exported: (name) => 'Scaricato ' + name + '.',
       copyTip: 'Copia le tue modifiche come testo da incollare in Claude Code',
       search: 'Cerca nella mappa',
       statusFilter: 'Mostra per stato',
       layout: 'Disposizione',
       layoutSides: 'Due lati',
       layoutAround: 'Tutto intorno',
+      preset: 'Tipo di mappa',
+      presetTip: 'I tipi e gli stati che usa questa mappa',
+      presetChanged: (name, n) => 'Tipo di mappa: ' + name + (n ? '. ' + (n === 1 ? 'Tolto 1 tipo o stato' : 'Tolti ' + n + ' tipi e stati') + ' che non ha.' : '.'),
       resetLayout: 'Ripristina disposizione',
       zoomOut: 'Riduci',
       zoomIn: 'Ingrandisci',
@@ -2604,6 +2649,37 @@ const Edit = (() => {
     return check(d);
   }
 
+  // -> { data, cleared }: the map uses another preset (its kinds and statuses, as the page embeds
+  // it). Every kind or status the new preset lacks is dropped, in the node and in `orig`; a field
+  // left equal to its original leaves `edited`. It's a change of words, not the user's edit of
+  // each node: the next refresh lets Claude classify in the new preset. meta.presetWas keeps the
+  // preset Claude built with, for Copy for Claude.
+  function setPreset(data, preset) {
+    if (!preset || typeof preset.id !== 'string' || !ID_RE.test(preset.id) ||
+        typeof preset.kinds !== 'object' || typeof preset.statuses !== 'object') throw fail('broken', 'that preset is broken.');
+    const d = copy(data);
+    const from = (d.preset && d.preset.id) || 'generic';
+    let cleared = 0;
+    d.nodes.forEach((n) => {
+      [['kind', preset.kinds], ['status', preset.statuses]].forEach(([field, table]) => {
+        if (n[field] !== undefined && !own(table, n[field])) { delete n[field]; cleared++; }
+        if (!n.orig || !own(n.orig, field)) return;
+        if (n.orig[field] != null && !own(table, n.orig[field])) n.orig[field] = null;
+        if (n.edited && n.edited.includes(field) && same(n.orig[field], n[field])) {
+          delete n.orig[field];
+          n.edited = n.edited.filter((k) => k !== field);
+          if (!n.edited.length) delete n.edited;
+          if (!Object.keys(n.orig).length) delete n.orig;
+        }
+      });
+    });
+    d.preset = copy(preset);
+    d.meta = Object.assign({}, d.meta);
+    if (d.meta.presetWas === undefined) { if (from !== preset.id) d.meta.presetWas = from; }
+    else if (d.meta.presetWas === preset.id) delete d.meta.presetWas;
+    return { data: check(d), cleared };
+  }
+
   // A node's drag offset on the board, saved with the layout in use. [0, 0] clears it.
   function setPosition(data, id, xy) {
     const d = copy(data);
@@ -2818,7 +2894,11 @@ const Edit = (() => {
     if (opts.file) out.push('File: ' + opts.file);
     out.push('Map id: ' + (meta.id || ''));
     if (opts.unsaved) out.push('Not saved yet: these changes are only in the browser, not in the file.');
-    const sections = [['Added by the user', added], ['Changed by the user', changed], ['Moved by the user', moved],
+    const preset = [];
+    if (meta.presetWas && (data.preset || {}).id !== meta.presetWas) {
+      preset.push('- from ' + meta.presetWas + ' to ' + data.preset.id + ': kinds and statuses the new preset lacks were cleared');
+    }
+    const sections = [['Preset changed by the user', preset], ['Added by the user', added], ['Changed by the user', changed], ['Moved by the user', moved],
       ['Reordered by the user', reordered], ['Removed by the user', removed], ['Notes by the user', notes],
       ['Links added by the user', linksAdded], ['Links removed by the user', linksRemoved]];
     if (sections.some((s) => s[1].length)) {
@@ -2856,6 +2936,7 @@ const Edit = (() => {
       '<title>' + escText((data.meta && data.meta.title) || '') + '</title>\n' +
       parts.style + '\n\n' +
       parts.body + '\n\n' +
+      (parts.presets ? parts.presets + '\n' : '') +
       '<script type="application/json" id="dtm-data">' + blockJson(data) + '<\/script>\n' +
       parts.script + '\n';
   }
@@ -2886,12 +2967,258 @@ const Edit = (() => {
   return {
     EditError, MESSAGES, History, TRACKED, FIELDS, MAX_LABEL, LINK_TYPES, UNDIRECTED, MAX_LINK_LABEL,
     copy, check, addChild, addSibling, update, remove, dissolve, move, setSide, setPosition, resetPositions,
-    setLayout, setAngle, setColor, COLORS, LAYOUTS, addLink, updateLink, removeLink, acceptLink, sameLink,
+    setLayout, setAngle, setColor, setPreset, COLORS, LAYOUTS, addLink, updateLink, removeLink, acceptLink, sameLink,
     clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash
   };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = Edit;
+
+/* doc-to-map exports: the map as Markdown, OPML, JSON Canvas, Mermaid or JSON. Pure functions,
+   no DOM: the page passes what only it knows (the words in the map's language, the colours, the
+   layout in use). Tested with node --test. */
+const Export = (() => {
+  'use strict';
+  const CoreRef = typeof Core !== 'undefined' ? Core : require('./core.js');
+  const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+
+  const WORDS = {
+    notes: 'Your notes',
+    linkOut: { relates: 'relates to', 'depends-on': 'depends on', blocks: 'blocks', contradicts: 'contradicts', 'example-of': 'is an example of', supports: 'supports' }
+  };
+  const UNDIRECTED = ['relates', 'contradicts'];
+
+  // The tree in document order: root, byId, kids.
+  function index(data) {
+    const byId = new Map(), kids = new Map();
+    let root = null;
+    data.nodes.forEach((n) => { byId.set(n.id, n); kids.set(n.id, []); });
+    data.nodes.forEach((n) => {
+      if (n.parent == null) { if (!root) root = n; } else if (kids.has(n.parent)) kids.get(n.parent).push(n);
+    });
+    return { root, byId, kids };
+  }
+
+  const typeOf = (l) => l.type || 'relates';
+  const words = (opts) => Object.assign({}, WORDS, (opts && opts.words) || {});
+  const paras = (text) => String(text).split(/\n+/).map((p) => p.trim()).filter(Boolean);
+
+  // A node's details as lines of text: text, facts, list, notes and the links that go out of it.
+  function details(n, t, data, w, md, noLinks) {
+    const out = [];
+    if (n.text) out.push(...paras(n.text));
+    (n.facts || []).forEach(([k, v]) => out.push(md ? '**' + k + ':** ' + v : k + ': ' + v));
+    (n.list || []).forEach((x) => out.push('- ' + x));
+    if (n.notes) out.push((md ? '*' + w.notes + ':* ' : w.notes + ': ') + paras(n.notes).join(' '));
+    if (!noLinks) (data.links || []).filter((l) => l.from === n.id && t.byId.has(l.to)).forEach((l) => {
+      const to = t.byId.get(l.to).label;
+      const phrase = (w.linkOut && w.linkOut[typeOf(l)]) || typeOf(l);
+      out.push('→ ' + (l.suggested ? '? ' : '') + phrase + ' ' + (md ? '*' + to + '*' : to) + (l.label ? ' · ' + l.label : ''));
+    });
+    return out;
+  }
+
+  // Lines as Markdown blocks: a blank line between paragraphs, none between list items.
+  function blocks(lines) {
+    const out = [];
+    let inList = false;
+    lines.forEach((l) => {
+      const item = l.startsWith('- ');
+      if (out.length && !(item && inList)) out.push('');
+      out.push(l);
+      inList = item;
+    });
+    return out;
+  }
+
+  // ---------------------------------------------------------------- Markdown
+
+  // A document to read: headings down to level 6, then nested bullets. Under each node its text,
+  // facts, list, notes and links. Markmap and Obsidian show it.
+  function markdown(data, opts) {
+    const w = words(opts), t = index(data), meta = data.meta || {};
+    const out = [];
+    const walk = (n, depth) => {
+      const lines = details(n, t, data, w, true);
+      if (depth < 6) {
+        if (out.length) out.push('');
+        out.push('#'.repeat(depth + 1) + ' ' + n.label);
+        if (depth === 0 && meta.subtitle) out.push('', '*' + meta.subtitle + '*');
+        if (lines.length) out.push('', ...blocks(lines));
+      } else {
+        const pad = '  '.repeat(depth - 6);
+        if (depth === 6 && out[out.length - 1] !== '' && !/^\s*- /.test(out[out.length - 1])) out.push('');
+        out.push(pad + '- **' + n.label + '**');
+        lines.forEach((l) => out.push(pad + '  ' + (l.startsWith('- ') ? l : '- ' + l)));
+      }
+      t.kids.get(n.id).forEach((c) => walk(c, depth + 1));
+    };
+    walk(t.root, 0);
+    return out.join('\n') + '\n';
+  }
+
+  // ---------------------------------------------------------------- OPML
+
+  const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/\r?\n/g, '&#10;').replace(/\t/g, '&#9;');
+
+  // OPML 2.0: outliners and most mind-map apps open it. The note holds the details.
+  function opml(data, opts) {
+    opts = opts || {};
+    const w = words(opts), t = index(data), meta = data.meta || {};
+    const now = opts.now || new Date();
+    const out = ['<?xml version="1.0" encoding="UTF-8"?>', '<opml version="2.0">', '  <head>',
+      '    <title>' + xml(meta.title || t.root.label) + '</title>',
+      '    <dateModified>' + now.toUTCString() + '</dateModified>', '  </head>', '  <body>'];
+    const walk = (n, depth) => {
+      const pad = '  '.repeat(depth + 2);
+      const note = details(n, t, data, w, false).join('\n');
+      const attrs = 'text="' + xml(n.label) + '"' + (note ? ' _note="' + xml(note) + '"' : '');
+      const kids = t.kids.get(n.id);
+      if (!kids.length) { out.push(pad + '<outline ' + attrs + '/>'); return; }
+      out.push(pad + '<outline ' + attrs + '>');
+      kids.forEach((c) => walk(c, depth + 1));
+      out.push(pad + '</outline>');
+    };
+    walk(t.root, 0);
+    out.push('  </body>', '</opml>');
+    return out.join('\n') + '\n';
+  }
+
+  // ---------------------------------------------------------------- Mermaid
+
+  // The same text as to_mermaid in dtm.py (tests/fixtures/mermaid.md checks both).
+  const TONE_MARK = { done: '✅', partial: '🟡', todo: '⬜', open: '❓', parked: '⏸️', closed: '☑️', risk: '⚠️', blocked: '⛔' };
+
+  function mermaidLabel(s) {
+    s = String(s).replace(/[()[\]{}]/g, ' ').replace(/:{2,}/g, ':').replace(/\s+/g, ' ').trim().replace(/^-+/, '').trim();
+    return s || '·';
+  }
+
+  function mermaid(data) {
+    const meta = data.meta || {}, statuses = (data.preset && data.preset.statuses) || {};
+    const t = index(data);
+    const names = (meta.sources || []).map((s) => s.name).join(', ') || 'Claude\'s own knowledge, no source document';
+    const out = ['Source: ' + names + ' · ' + (meta.built || '')];
+    if (meta.focus) out.push(meta.focus);
+    out.push('', '```mermaid', 'mindmap');
+    const walk = (n, depth) => {
+      const label = mermaidLabel(n.label);
+      if (depth === 0) out.push('  root((' + label + '))');
+      else {
+        const tone = (statuses[n.status] || {}).tone;
+        const mark = n.status ? (TONE_MARK[tone] || '') + ' ' : '';
+        out.push('  '.repeat(depth + 1) + mark + label);
+      }
+      t.kids.get(n.id).forEach((c) => walk(c, depth + 1));
+    };
+    walk(t.root, 0);
+    out.push('```');
+    return out.join('\n') + '\n';
+  }
+
+  // ---------------------------------------------------------------- JSON Canvas
+
+  // A card's text and size in Obsidian: the label in bold (a heading for the root), then the
+  // details (not the links: they're edges). The size is an estimate from the text (Obsidian
+  // scrolls a card that's too small).
+  function card(n, t, data, w, depth) {
+    const lines = details(n, t, data, w, true, true);
+    const head = depth === 0 ? '## ' + n.label : '**' + n.label + '**';
+    const text = blocks([head].concat(lines)).join('\n');
+    const width = lines.length ? (depth === 0 ? 400 : 320) : Math.max(140, Math.min(320, Math.round(n.label.length * 9.5 + 48)));
+    const per = (width - 40) / 8.5;
+    const rows = (s, h) => Math.max(1, Math.ceil(s.length / per)) * h;
+    let height = 30 + rows(n.label, depth === 0 ? 34 : 26);
+    lines.forEach((l) => { height += rows(l, 24) + (l.startsWith('- ') ? 0 : 8); });
+    return { text, width, height: Math.round(height / 10) * 10 };
+  }
+
+  const SIDE_BACK = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' };
+
+  // The side of box a that faces box b.
+  function facing(a, b) {
+    const dx = (b.x + b.width / 2) - (a.x + a.width / 2), dy = (b.y + b.height / 2) - (a.y + a.height / 2);
+    if (Math.abs(dx) * 0.6 >= Math.abs(dy)) return dx >= 0 ? 'right' : 'left';
+    return dy >= 0 ? 'bottom' : 'top';
+  }
+
+  // JSON Canvas 1.0 (Obsidian): every item as a text card, laid out by the map's own layout
+  // (Two sides or All around, with the branches' pinned angles) with every item open, the tree
+  // as edges, and the links as labelled edges. opts.colours: the 9 branch colours as #rrggbb.
+  function canvas(data, opts) {
+    opts = opts || {};
+    const w = words(opts), t = index(data);
+    const tree = CoreRef.buildTree(data);
+    const cards = new Map();
+    tree.nodes.forEach((n) => {
+      n.open = true;
+      n.ox = 0;
+      n.oy = 0;
+      const c = card(n.raw, t, data, w, n.depth);
+      cards.set(n.id, c);
+      n.w = c.width;
+      n.h = c.height;
+    });
+    const view = data.view || {};
+    const around = view.layout === 'around';
+    CoreRef.layout(tree, false, around ? { mode: 'around', angles: (view.around || {}).angles } : { mode: 'sides' });
+    const colours = opts.colours || [];
+    const box = new Map();
+    const nodes = tree.nodes.map((n) => {
+      const c = cards.get(n.id);
+      const b = { id: n.id, type: 'text', text: c.text, x: Math.round(n.tx), y: Math.round(n.ty - n.h / 2), width: c.width, height: c.height };
+      if (n.depth > 0 && colours[n.color - 1]) b.color = colours[n.color - 1];
+      box.set(n.id, b);
+      return b;
+    });
+    const edges = [];
+    tree.nodes.forEach((n) => {
+      if (!n.parent) return;
+      const p = box.get(n.parent.id), c = box.get(n.id);
+      let fromSide, toSide;
+      if (n.depth === 1) { fromSide = facing(p, c); toSide = facing(c, p); }
+      else if (n.parent.grow === 'up' || n.parent.grow === 'down') {
+        fromSide = n.parent.grow === 'down' ? 'bottom' : 'top';
+        toSide = n.dir === 'left' ? 'right' : 'left';
+      } else {
+        fromSide = n.parent.grow === 'left' ? 'left' : 'right';
+        toSide = SIDE_BACK[fromSide];
+      }
+      const e = { id: 'e-' + n.id, fromNode: n.parent.id, fromSide, toNode: n.id, toSide, toEnd: 'none' };
+      if (c.color) e.color = c.color;
+      edges.push(e);
+    });
+    (data.links || []).forEach((l) => {
+      const a = box.get(l.from), b = box.get(l.to);
+      if (!a || !b) return;
+      const phrase = (w.linkOut && w.linkOut[typeOf(l)]) || typeOf(l);
+      const e = { id: 'l-' + l.id, fromNode: l.from, fromSide: facing(a, b), toNode: l.to, toSide: facing(b, a),
+        label: (l.suggested ? '? ' : '') + phrase + (l.label ? ' · ' + l.label : '') };
+      if (UNDIRECTED.includes(typeOf(l))) e.toEnd = 'none';
+      if (typeOf(l) === 'contradicts') e.color = '1';
+      edges.push(e);
+    });
+    return JSON.stringify({ nodes, edges }, null, '\t') + '\n';
+  }
+
+  // ---------------------------------------------------------------- JSON
+
+  const json = (data) => JSON.stringify(data, null, 1) + '\n';
+
+  // The formats, in menu order: [id, file extension, media type, function].
+  const FORMATS = [
+    ['markdown', '.md', 'text/markdown', markdown],
+    ['opml', '.opml', 'text/x-opml', opml],
+    ['canvas', '.canvas', 'application/json', canvas],
+    ['mermaid', '.mermaid.md', 'text/markdown', mermaid],
+    ['json', '.json', 'application/json', json]
+  ];
+
+  return { markdown, opml, mermaid, canvas, json, FORMATS, own };
+})();
+
+if (typeof module === 'object' && module.exports) module.exports = Export;
 
 /* doc-to-map page: draws the map from its data (#dtm-data), lets the user edit it, and saves the
    page with the new data. Every edit goes through Edit (edit.js), so it's checked and undoable. */
@@ -2903,6 +3230,7 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
   const PARTS = (() => {
     const script = document.currentScript, style = document.getElementById('dtm-style');
     const app = document.querySelector('.app'), charset = document.querySelector('meta[charset]');
+    const presets = document.getElementById('dtm-presets');
     if (!script || !style || !app) return null;
     const html = document.documentElement;
     const comment = Array.from(html.childNodes).concat(Array.from(document.head ? document.head.childNodes : []))
@@ -2915,6 +3243,7 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
         .filter(Boolean).map((m) => m.outerHTML),
       style: style.outerHTML,
       body: app.outerHTML,
+      presets: presets ? presets.outerHTML : '',
       script: script.outerHTML
     };
   })();
@@ -2943,9 +3272,18 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
 
   const FILE = JSON.parse(document.getElementById('dtm-data').textContent);
   const META = FILE.meta || {};
-  const PRESET = FILE.preset || {};
-  const KINDS = PRESET.kinds || {};
-  const STATUSES = PRESET.statuses || {};
+  // The map's preset can change in the page (the Preset menu), so these follow data.preset:
+  // render() sets them again. CATALOGUE is every preset, as the page embeds them.
+  let PRESET = FILE.preset || {};
+  let KINDS = PRESET.kinds || {};
+  let STATUSES = PRESET.statuses || {};
+  let CATALOGUE = {};
+  try { CATALOGUE = JSON.parse((document.getElementById('dtm-presets') || {}).textContent || '{}') || {}; } catch (e) { /* none */ }
+  function usePreset(p) {
+    PRESET = p || {};
+    KINDS = PRESET.kinds || {};
+    STATUSES = PRESET.statuses || {};
+  }
   const REPO = 'https://github.com/VirtualGH/doc-to-map';
   const T = I18N.strings(META.lang);
   // The template's fixed text, in the page's language. PARTS was taken first, so the saved file
@@ -3045,6 +3383,7 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
   // Rebuilds the tree from the data. Elements are reused by node id, so focus, the fold state
   // and positions in flight carry over, and new nodes grow out of their parent.
   function render(animate, panelToo) {
+    usePreset(data.preset);
     const prev = new Map(nodes.map((n) => [n.id, n]));
     tree = Core.buildTree(data);
     root = tree.root;
@@ -4150,6 +4489,35 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
     return bar;
   }
 
+  // The Preset menu (in the root's panel): the kinds and statuses the map uses. Shown when the
+  // page embeds the presets (maps built before Phase 5 have only their own, until rebuilt).
+  function presetPick() {
+    const ids = Object.keys(CATALOGUE);
+    if (ids.length < 2) return null;
+    const row = el('label', 'preset-pick');
+    row.title = T.presetTip;
+    const sel = el('select', 'btn small');
+    sel.dataset.field = 'preset';
+    const current = PRESET.id || 'generic';
+    if (!own(CATALOGUE, current)) ids.unshift(current);
+    ids.forEach((id) => {
+      const o = el('option', '', (own(CATALOGUE, id) ? CATALOGUE[id].name : PRESET.name) || id);
+      o.value = id;
+      sel.append(o);
+    });
+    sel.value = current;
+    sel.addEventListener('change', () => {
+      if (!own(CATALOGUE, sel.value)) { sel.value = current; return; }
+      const res = attempt(() => Edit.setPreset(data, CATALOGUE[sel.value]));
+      if (!res) { sel.value = current; return; }
+      if (commit(res.data, { panel: true })) {
+        message(T.presetChanged(res.data.preset.name || res.data.preset.id, res.cleared), { actions: [[T.undo, undo]], tag: 'undo' });
+      }
+    });
+    row.append(el('span', '', T.preset), sel);
+    return row;
+  }
+
   function setEditing(on) {
     finishTyping();
     editing = on;
@@ -4202,6 +4570,7 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
       facts.forEach((f) => dl.append(el('dt', '', f[0]), el('dd', '', f[1])));
       panel.append(dl);
     }
+    if (n.depth === 0) { const pick = presetPick(); if (pick) panel.append(pick); }
     if (r.tags && r.tags.length) {
       const tags = el('div', 'tags');
       r.tags.forEach((t) => tags.append(el('span', 'badge', t)));
@@ -5060,6 +5429,74 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
     message(T.downloaded(fileName()));
   }
 
+  // ---------------------------------------------------------------- export
+
+  // The Export menu: the map as Markdown, OPML, JSON Canvas, Mermaid or JSON (export.js), as a
+  // download named after this file. Nothing changes in the map.
+  const exportBtn = $('export'), exportMenu = $('exportMenu');
+
+  // The light theme's branch colours, as #rrggbb (JSON Canvas wants hex), from the page's style.
+  function lightColours() {
+    const style = $('dtm-style') ? $('dtm-style').textContent : '';
+    const light = /:root, :root\[data-theme="light"\] \{([\s\S]*?)\}/.exec(style);
+    const out = [];
+    if (light) for (const m of light[1].matchAll(/--b(\d): (#[0-9a-fA-F]{6})/g)) out[Number(m[1]) - 1] = m[2].toLowerCase();
+    return out;
+  }
+
+  function exportAs(format) {
+    finishTyping();
+    showExportMenu(false);
+    const [, ext, type, make] = format;
+    const text = make(data, { words: { notes: T.notes, linkOut: T.linkOut }, colours: lightColours() });
+    const name = fileName().replace(/(\.map)?\.html?$/i, '') + ext;
+    const a = el('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' }));
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    lastExport = { name, text };
+    message(T.exported(name));
+  }
+  let lastExport = null;
+
+  function showExportMenu(on, focusFirst) {
+    exportMenu.hidden = !on;
+    exportBtn.setAttribute('aria-expanded', String(on));
+    if (on) {
+      // Right-aligned with the button, then nudged to stay inside the window (phones).
+      exportMenu.style.right = '0px';
+      const r = exportMenu.getBoundingClientRect(), edge = 8;
+      if (r.left < edge) exportMenu.style.right = (r.left - edge) + 'px';
+      else if (r.right > window.innerWidth - edge) exportMenu.style.right = (r.right - window.innerWidth + edge) + 'px';
+    }
+    if (on && focusFirst) exportMenu.querySelector('button').focus();
+  }
+
+  Export.FORMATS.forEach((f) => {
+    const b = button('', T.exportFormats[f[0]], () => exportAs(f));
+    b.setAttribute('role', 'menuitem');
+    b.dataset.format = f[0];
+    exportMenu.append(b);
+  });
+  exportBtn.addEventListener('click', () => showExportMenu(exportMenu.hidden, true));
+  exportMenu.addEventListener('keydown', (e) => {
+    const list = [...exportMenu.querySelectorAll('button')], i = list.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); showExportMenu(false); exportBtn.focus(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      list[(i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length].focus();
+    }
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!exportMenu.hidden && !exportMenu.parentNode.contains(e.target)) showExportMenu(false);
+  });
+  exportMenu.addEventListener('focusout', (e) => {
+    if (!exportMenu.hidden && !exportMenu.parentNode.contains(e.relatedTarget)) showExportMenu(false);
+  });
+
   // The file handle (Chrome, Edge) is kept in IndexedDB for this page, so later saves skip the picker.
   let handle = null, saving = false;
 
@@ -5351,6 +5788,7 @@ if (typeof module === 'object' && module.exports) module.exports = Edit;
   window.docToMap = Object.freeze({
     data: () => JSON.parse(JSON.stringify(data)),
     pageText: () => (PARTS ? Edit.pageText(PARTS, data) : null),
+    lastExport: () => lastExport,
     changes: () => Edit.changesText(data, { file: fileName(), unsaved: isDirty() }),
     dirty: isDirty
   });

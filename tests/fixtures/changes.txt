@@ -2,6 +2,9 @@ Changes in the doc-to-map map "Study \"notes\""
 File: notes.map.html
 Map id: fixture01
 
+Preset changed by the user:
+- from study to generic: kinds and statuses the new preset lacks were cleared
+
 Added by the user:
 - #u1 "Ask the teacher" under #light "Light reactions" · kind: task · status: todo · tags: exam, hard
   text: "About C4 plants"

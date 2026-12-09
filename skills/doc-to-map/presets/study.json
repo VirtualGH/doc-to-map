@@ -1,0 +1,20 @@
+{
+  "id": "study",
+  "name": "Study",
+  "about": "Course notes, lectures, textbooks: topics, terms, examples and formulas, with how well you know each.",
+  "it": {"name": "Studio", "about": "Appunti, lezioni, libri: argomenti, termini, esempi e formule, con quanto bene conosci ciascuno."},
+  "guide": "Branches: the topics in the order they're taught. Terms as kind=term (a folded Terms branch suits a glossary), examples as kind=example, formulas as kind=formula with the formula in a fact. Leave status out: the student sets it while studying.",
+  "kinds": {
+    "topic": {"label": "Topic", "it": {"label": "Argomento"}},
+    "term": {"label": "Term", "badge": "TERM", "it": {"label": "Termine", "badge": "TERM"}},
+    "example": {"label": "Example", "badge": "EX", "it": {"label": "Esempio", "badge": "ES"}},
+    "formula": {"label": "Formula", "badge": "FORMULA", "it": {"label": "Formula", "badge": "FORMULA"}},
+    "question": {"label": "Question", "badge": "?", "it": {"label": "Domanda", "badge": "?"}},
+    "note": {"label": "Note", "badge": "NOTE", "it": {"label": "Nota", "badge": "NOTA"}}
+  },
+  "statuses": {
+    "understood": {"label": "Understood", "tone": "done", "it": {"label": "Capito"}},
+    "unsure": {"label": "Unsure", "tone": "partial", "it": {"label": "Incerto"}},
+    "review": {"label": "To review", "tone": "todo", "it": {"label": "Da ripassare"}}
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "id": "project",
+  "name": "Project",
+  "about": "Plans, backlogs and specs: tasks, bugs, risks and milestones with their status.",
+  "it": {"name": "Progetto", "about": "Piani, backlog e specifiche: attività, bug, rischi e traguardi con il loro stato."},
+  "guide": "Branches follow the project's areas or phases. Work items as task, bug, risk, idea, decision or milestone, with the status the document gives. Use depends-on and blocks links where it says what waits for what.",
+  "kinds": {
+    "topic": {"label": "Topic", "it": {"label": "Argomento"}},
+    "task": {"label": "Task", "badge": "TASK", "it": {"label": "Attività", "badge": "ATTIVITÀ"}},
+    "bug": {"label": "Bug", "badge": "BUG", "it": {"label": "Bug", "badge": "BUG"}},
+    "question": {"label": "Question", "badge": "?", "it": {"label": "Domanda", "badge": "?"}},
+    "risk": {"label": "Risk", "badge": "RISK", "it": {"label": "Rischio", "badge": "RISCHIO"}},
+    "idea": {"label": "Idea", "badge": "IDEA", "it": {"label": "Idea", "badge": "IDEA"}},
+    "decision": {"label": "Decision", "badge": "DEC", "it": {"label": "Decisione", "badge": "DEC"}},
+    "milestone": {"label": "Milestone", "badge": "MILESTONE", "it": {"label": "Traguardo", "badge": "TRAGUARDO"}}
+  },
+  "statuses": {
+    "todo": {"label": "To do", "tone": "todo", "it": {"label": "Da fare"}},
+    "doing": {"label": "In progress", "tone": "partial", "it": {"label": "In corso"}},
+    "done": {"label": "Done", "tone": "done", "it": {"label": "Fatto"}},
+    "blocked": {"label": "Blocked", "tone": "blocked", "it": {"label": "Bloccato"}}
+  }
+}

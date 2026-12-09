@@ -28,7 +28,8 @@ LINK_FLAGS = ("user", "suggested")  # outline words after a link's type: origin 
 LONG_LINK_LABEL = 80
 ORIGINS = ("source", "user", "claude")
 TONES = ("done", "partial", "todo", "open", "parked", "closed", "risk", "blocked")
-HEADER_KEYS = ("title", "subtitle", "source", "lang", "focus", "layout", "preset", "built", "credit", "id")
+HEADER_KEYS = ("title", "subtitle", "source", "lang", "focus", "layout", "preset", "imported", "built", "credit", "id")
+IMPORTED = ("opml", "md")  # imported: maps made by convert.py from another tool's file
 NODE_KEYS = ("id", "parent", "label", "text", "list", "facts", "notes", "kind", "status", "tags",
              "origin", "edited", "src", "side", "color", "closed", "stale")
 CONTENT = ("label", "text", "kind", "status", "tags", "list", "facts")  # what a refresh reports as updated
@@ -82,7 +83,22 @@ def load_preset(name, lang="en"):
             words = entry.get(code) if isinstance(entry.get(code), dict) else {}
             out[key] = {k: words.get(k, v) for k, v in entry.items() if not isinstance(v, dict)}
         return out
-    return {"id": p["id"], "name": p["name"], "kinds": entries(p.get("kinds", {})), "statuses": entries(p.get("statuses", {}))}
+    words = p.get(code) if isinstance(p.get(code), dict) else {}
+    return {"id": p["id"], "name": words.get("name", p["name"]),
+            "kinds": entries(p.get("kinds", {})), "statuses": entries(p.get("statuses", {}))}
+
+
+def preset_guide(name):
+    """The preset's guide for Claude: which branches to use and what its kinds and statuses mean."""
+    with open(os.path.join(PRESET_DIR, f"{name}.json"), encoding="utf-8") as f:
+        return json.load(f).get("guide", "")
+
+
+def preset_catalogue(lang="en"):
+    """Every preset as a map embeds it, in the map's language: the page's Preset menu switches
+    between them offline. Generic first, then by name."""
+    names = sorted(preset_names(), key=lambda n: (n != "generic", n))
+    return {n: load_preset(n, lang) for n in names}
 
 
 def current_preset(data):
@@ -122,6 +138,9 @@ def parse_outline(text, today=None, reserved=()):
     layout = header.get("layout", "").lower()
     if layout and layout not in LAYOUTS:
         problems.append(f"layout '{header['layout']}' isn't one of: {', '.join(LAYOUTS)}.")
+    imported = header.get("imported", "").lower()
+    if imported and imported not in IMPORTED:
+        problems.append(f"imported '{header['imported']}' isn't one of: {', '.join(IMPORTED)}.")
     meta = {
         "id": header.get("id") or uuid.uuid4().hex[:16],
         "title": title,
@@ -135,6 +154,8 @@ def parse_outline(text, today=None, reserved=()):
     for key in ("subtitle", "focus"):
         if header.get(key):
             meta[key] = header[key]
+    if imported in IMPORTED:
+        meta["imported"] = imported
 
     _assign_ids(nodes, problems, reserved)
     source_ids = {s["id"] for s in sources}
@@ -497,6 +518,10 @@ def validate_data(data):
         problems.append("meta.title is missing.")
     preset = data.get("preset") if isinstance(data.get("preset"), dict) else {}
     kinds, statuses = preset.get("kinds", {}), preset.get("statuses", {})
+    if isinstance(meta, dict) and "imported" in meta and meta["imported"] not in IMPORTED:
+        problems.append(f"meta.imported must be one of: {', '.join(IMPORTED)}.")
+    if isinstance(meta, dict) and "presetWas" in meta and not (isinstance(meta["presetWas"], str) and ID_RE.match(meta["presetWas"])):
+        problems.append("meta.presetWas must be a preset id.")
     nodes = data.get("nodes")
     if not isinstance(nodes, list) or not nodes:
         raise MapError(problems + ["The map has no nodes."])
@@ -542,6 +567,8 @@ def validate_data(data):
             problems.append(f"{at}: the root has no colour.")
         if "src" in n and not isinstance(n["src"], dict):
             problems.append(f"{at}: src must be an object.")
+        elif "box" in n.get("src", {}) and not re.fullmatch(r"[0-9a-f]{8}", str(n["src"]["box"])):
+            problems.append(f"{at}: src.box must be 8 hex characters.")
         if "stale" in n and not isinstance(n["stale"], bool):
             problems.append(f"{at}: stale must be true or false.")
     if len(roots) != 1:
@@ -806,7 +833,11 @@ def changes_text(data, file=None, unsaved=False):
     out.append(f"Map id: {meta.get('id', '')}")
     if unsaved:
         out.append("Not saved yet: these changes are only in the browser, not in the file.")
-    sections = (("Added by the user", added), ("Changed by the user", changed), ("Moved by the user", moved),
+    preset = []
+    if meta.get("presetWas") and data.get("preset", {}).get("id") != meta["presetWas"]:
+        preset.append(f"- from {meta['presetWas']} to {data['preset']['id']}: kinds and statuses the new preset lacks were cleared")
+    sections = (("Preset changed by the user", preset),
+                ("Added by the user", added), ("Changed by the user", changed), ("Moved by the user", moved),
                 ("Reordered by the user", reordered), ("Removed by the user", removed), ("Notes by the user", notes),
                 ("Links added by the user", links_added), ("Links removed by the user", links_removed))
     if any(lines for _, lines in sections):
@@ -1019,6 +1050,49 @@ def add_source_hashes(data, *folders):
     return data
 
 
+CHECKBOX = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\]\s+)(.*?)\s*$")
+TEXT_SOURCES = ("md", "markdown", "txt")
+
+
+def checkbox(line):
+    """A checklist bullet ('- [ ] text', '* [x] text', '1. [ ] text') -> (mark, text), else None."""
+    m = CHECKBOX.match(line.rstrip("\r\n"))
+    return (m.group(2), m.group(4)) if m else None
+
+
+def box_hash(text):
+    """8 hex characters that find a checklist line again, whatever its place or its spaces."""
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()[:8]
+
+
+def add_checkboxes(data, *folders):
+    """For each node anchored to one line (line=N) of a Markdown or text source found in
+    `folders`, whose line is a checklist bullet, stores src.box: the hash of the line's text, so
+    checklist.py can set the box later. Other nodes lose any old src.box."""
+    sources = data["meta"].get("sources") or []
+    lines_of = {}
+    for s in sources:
+        path = _source_path(s, folders) if _ext(s.get("name") or "") in TEXT_SOURCES else None
+        if path:
+            try:
+                lines_of[s["id"]] = read_text(path).splitlines()
+            except (OSError, UnicodeDecodeError):
+                pass
+    first = sources[0]["id"] if sources else None
+    for n in data["nodes"]:
+        src = n.get("src")
+        if not isinstance(src, dict):
+            continue
+        src.pop("box", None)
+        lines = lines_of.get(src.get("s") or first)
+        line = str(src.get("line") or "")
+        if lines and line.isdigit() and 1 <= int(line) <= len(lines):
+            found = checkbox(lines[int(line) - 1])
+            if found:
+                src["box"] = box_hash(found[1])
+    return data
+
+
 def source_states(data, *folders):
     """-> [(name, 'unchanged since the build' | 'changed since the build' | ...)]"""
     out = []
@@ -1074,7 +1148,8 @@ def _quote(value):
 
 
 def to_outline(data, ids=True):
-    """Map data -> outline text, which parse_outline reads back to the same data."""
+    """Map data -> outline text, which parse_outline reads back to the same data. ids: True writes
+    every node's id, False none, a set only those ids (convert.py: the items a refresh matched)."""
     meta = data["meta"]
     out = [f"title: {meta['title']}"]
     if meta.get("subtitle"):
@@ -1086,6 +1161,8 @@ def to_outline(data, ids=True):
     if (data.get("view") or {}).get("layout"):
         out.append(f"layout: {data['view']['layout']}")
     out.append(f"preset: {data['preset']['id']}")
+    if meta.get("imported"):
+        out.append(f"imported: {meta['imported']}")
     out.append(f"built: {meta.get('built', '')}")
     if meta.get("credit") is False:
         out.append("credit: no")
@@ -1100,7 +1177,7 @@ def to_outline(data, ids=True):
 
     def walk(n, depth):
         pad = "  " * depth
-        attrs = [f"#{n['id']}"] if ids else []
+        attrs = [f"#{n['id']}"] if (ids is True or (ids and not isinstance(ids, bool) and n["id"] in ids)) else []
         if depth == 1 and n.get("side"):
             attrs.append(n["side"])
         if depth >= 1 and n.get("color"):
@@ -1219,7 +1296,11 @@ def _read_page(name):
 
 def json_block(data):
     """The data as JSON that is safe inside a <script> element."""
-    text = json.dumps(data, ensure_ascii=False, indent=1)
+    return _safe_json(data, indent=1)
+
+
+def _safe_json(value, indent=None):
+    text = json.dumps(value, ensure_ascii=False, indent=indent, separators=None if indent else (",", ":"))
     return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
@@ -1235,7 +1316,7 @@ FONTS = (
     ("Atkinson Hyperlegible Mono", "atkinson-mono-latin.woff2", LATIN),
     ("Atkinson Hyperlegible Mono", "atkinson-mono-latin-ext.woff2", LATIN_EXT),
 )
-PAGE_SCRIPTS = ("i18n.js", "core.js", "edit.js", "app.js")
+PAGE_SCRIPTS = ("i18n.js", "core.js", "edit.js", "export.js", "app.js")
 
 
 def font_css():
@@ -1267,6 +1348,7 @@ def render_page(data):
         "{{fontlicence}}": licence,
         "/*@style@*/": style,
         "/*@script@*/": script,
+        "/*@presets@*/": _safe_json(preset_catalogue(data["meta"].get("lang"))),
         "/*@data@*/": json_block(data),
     }
     template = _read_page("template.html")

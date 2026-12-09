@@ -586,7 +586,9 @@ def main(argv=None):
         print(f"Can't read {e.filename or a.map}: {e.strerror or e}.", file=sys.stderr)
         return 1
 
-    dtm.add_source_hashes(data, os.path.dirname(os.path.abspath(a.outline)), os.path.dirname(os.path.abspath(a.map)))
+    folders = (os.path.dirname(os.path.abspath(a.outline)), os.path.dirname(os.path.abspath(a.map)))
+    dtm.add_source_hashes(data, *folders)
+    dtm.add_checkboxes(data, *folders)
     backup = a.map + ".bak"
     if not a.dry_run:
         try:
