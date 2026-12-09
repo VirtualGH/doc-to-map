@@ -30,9 +30,11 @@ ORIGINS = ("source", "user", "claude")
 TONES = ("done", "partial", "todo", "open", "parked", "closed", "risk", "blocked")
 HEADER_KEYS = ("title", "subtitle", "source", "lang", "focus", "layout", "preset", "imported", "built", "credit", "id")
 IMPORTED = ("opml", "md")  # imported: maps made by convert.py from another tool's file
-NODE_KEYS = ("id", "parent", "label", "text", "list", "facts", "notes", "kind", "status", "tags",
+NODE_KEYS = ("id", "parent", "label", "text", "list", "facts", "quiz", "notes", "kind", "status", "tags",
              "origin", "edited", "src", "side", "color", "closed", "stale")
-CONTENT = ("label", "text", "kind", "status", "tags", "list", "facts")  # what a refresh reports as updated
+CONTENT = ("label", "text", "kind", "status", "tags", "list", "facts", "quiz")  # what a refresh reports as updated
+QUIZ_MAX, QUESTION_MAX, ANSWER_MAX = 5, 300, 1000  # Claude's questions on an item ('? Question :: Answer')
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TRACKED = ("label", "text", "kind", "status", "tags")  # fields the page marks as edited (TRACKED in edit.js)
 REFRESH_LISTS = ("added", "stale", "undone", "rehomed")
 REFRESH_MAPS = ("updated", "moved", "conflicts")
@@ -248,6 +250,12 @@ def _parse_body(lines, start, problems):
                 problems.append(f"line {lineno}: write a fact as '= Name: value'.")
             else:
                 target.setdefault("facts", []).append([name.strip(), value.strip()])
+        elif s.startswith("? "):
+            question, sep, answer = s[2:].partition(" :: ")
+            if not sep or not question.strip() or not answer.strip():
+                problems.append(f"line {lineno}: write a question as '? Question :: Answer'.")
+            else:
+                target.setdefault("quiz", []).append([question.strip(), answer.strip()])
         elif s == ">" or s.startswith("> "):
             more = s[2:].strip()
             target["text"] = target["text"] + "\n" + more if target.get("text") else more
@@ -553,6 +561,9 @@ def validate_data(data):
         if "facts" in n and not (isinstance(n["facts"], list) and all(
                 isinstance(f, list) and len(f) == 2 and all(isinstance(x, str) for x in f) for f in n["facts"])):
             problems.append(f"{at}: facts must be a list of [name, value] pairs.")
+        if "quiz" in n and not _quiz_ok(n["quiz"]):
+            problems.append(f"{at}: quiz must be a list of up to {QUIZ_MAX} [question, answer] pairs, each one line "
+                            f"(a question up to {QUESTION_MAX} characters without ' :: ', an answer up to {ANSWER_MAX}).")
         if "kind" in n and n["kind"] not in kinds:
             problems.append(f"{at}: unknown kind '{n['kind']}'.")
         if "status" in n and n["status"] not in statuses:
@@ -614,6 +625,9 @@ def validate_data(data):
     if not (isinstance(removed, list) and all(isinstance(r, dict) and isinstance(r.get("id"), str) and all(
             r.get(k) is None or isinstance(r[k], str) for k in ("parent", "into")) for r in removed)):
         problems.append("removed must be a list of {id, label} objects.")
+    study = data.get("study", {})
+    if not (isinstance(study, dict) and all(k in ids and _study_ok(v) for k, v in study.items())):
+        problems.append("study must map node ids to {seen, knew, last, ok}.")
     refresh = data.get("refresh")
     if refresh is not None and not (isinstance(refresh, dict)
                                     and all(isinstance(refresh.get(k, []), list) for k in REFRESH_LISTS + ("removed",))
@@ -1211,6 +1225,7 @@ def to_outline(data, ids=True):
         out.extend(f"{inner}> {t}".rstrip() for t in text_lines[1:])
         out.extend(f"{inner}+ {_one_line(item)}" for item in n.get("list", []))
         out.extend(f"{inner}= {_one_line(k)}: {_one_line(v)}" for k, v in n.get("facts", []))
+        out.extend(f"{inner}? {_one_line(q)} :: {_one_line(a)}" for q, a in n.get("quiz", []))
         if n.get("notes"):
             out.extend(f"{inner}~ {t}".rstrip() for t in n["notes"].split("\n"))
         for ln in links_from.get(n["id"], []):
@@ -1228,6 +1243,22 @@ def to_outline(data, ids=True):
 
     walk(kids[None][0], 0)
     return "\n".join(out) + "\n"
+
+
+def _quiz_ok(quiz):
+    return isinstance(quiz, list) and 0 < len(quiz) <= QUIZ_MAX and all(
+        isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) and x.strip() and "\n" not in x for x in p)
+        and len(p[0]) <= QUESTION_MAX and not BAD_LABEL.search(p[0]) and len(p[1]) <= ANSWER_MAX for p in quiz)
+
+
+def _study_ok(entry):
+    """One item's study record: {seen, knew, last: 'YYYY-MM-DD', ok}, written by the page's study mode."""
+    if not isinstance(entry, dict) or set(entry) - {"seen", "knew", "last", "ok"}:
+        return False
+    seen, knew = entry.get("seen"), entry.get("knew")
+    return (isinstance(seen, int) and not isinstance(seen, bool) and isinstance(knew, int) and not isinstance(knew, bool)
+            and 0 <= knew <= seen and isinstance(entry.get("ok"), bool)
+            and isinstance(entry.get("last"), str) and bool(DATE_RE.match(entry["last"])))
 
 
 def _one_line(s):
@@ -1316,7 +1347,7 @@ FONTS = (
     ("Atkinson Hyperlegible Mono", "atkinson-mono-latin.woff2", LATIN),
     ("Atkinson Hyperlegible Mono", "atkinson-mono-latin-ext.woff2", LATIN_EXT),
 )
-PAGE_SCRIPTS = ("i18n.js", "core.js", "edit.js", "export.js", "app.js")
+PAGE_SCRIPTS = ("i18n.js", "core.js", "edit.js", "study.js", "export.js", "app.js")
 
 
 def font_css():

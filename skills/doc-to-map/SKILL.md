@@ -1,7 +1,7 @@
 ---
 name: doc-to-map
 description: Turn a document (md, txt, csv, pdf, docx, xlsx, pptx, image or transcript) or a topic into an interactive mind map saved as one offline HTML file, or a Mermaid mind map for Obsidian. Use when the user asks to map, mind-map, diagram, visualize or outline a document, notes or a topic.
-argument-hint: "<file or topic> [preset] [\"focus\"] [out <folder>] [around] [mermaid] | import <file> | refresh <map.html> | checklist <map.html>"
+argument-hint: "<file or topic> [preset] [\"focus\"] [out <folder>] [around] [quiz] [mermaid] | import <file> | refresh <map.html> | checklist <map.html>"
 license: MIT
 ---
 
@@ -14,6 +14,7 @@ You write a short outline. The scripts turn it into the page. Never write or edi
 ## Input
 - A file path → map that file. Text in quotes → the focus: what to keep and what to leave out. `out <folder>` → where to write (default: the file's folder). `around`, or the user wants the branches all around the centre → `layout: around` in the header; otherwise the map opens with branches left and right, and the user can switch in the page. `mermaid` → a Mermaid note instead of the page.
 - A preset named by the user: study, paper, meeting, project, requirements, contract or process → `preset: <name>` in the header. Read `<skill>/presets/<name>.json` first: follow its `guide`, and use only its kinds and statuses. Never pick one yourself; without a name the map is generic. The user can also switch the preset in the page.
+- `quiz` → also write questions to check yourself with: `?` lines (see **Content rules**). The page's Study mode, the panel and the Anki export use them; without them the page makes its cards from the map's text.
 - A subject but no file ("map the French Revolution") → a **topic map** from your own knowledge: leave out `source:`, and the page says it isn't from a document.
 - An `.opml` file, or `import <file.md>` (a Markdown outline to take as it is) → **Import**, below; nothing to read or write yourself.
 - `refresh <map.html>`, or the user says a map's source changed → see **Refresh a map from its source**.
@@ -54,7 +55,7 @@ lang: en
 
 - **Header** (`key: value` lines, then `---`): `title` (required); `subtitle`; `preset` (only when the user names one); `source` (the file name; one line per file; none for a topic map); `lang` (the document's language code, default `en`; the page's buttons are in Italian for `it`, English for any other); `focus` (the user's quoted text); `layout` (`around` or `sides`; only when asked for).
 - **Nodes:** `- Label {attributes} :: text`, indented 2 spaces per level. Exactly one top-level node, the root. Its children are the branches.
-- **Details**, one level deeper than their node: `+ list item`; `= Name: value` (a fact); `> more text` (a new paragraph); `~ note` (the user's own note, written in the page); `-> #id type :: label` (a link to another node); `-> #id type suggested :: label` (a link you suggest: see **Content rules**).
+- **Details**, one level deeper than their node: `+ list item`; `= Name: value` (a fact); `> more text` (a new paragraph); `~ note` (the user's own note, written in the page); `? Question :: Answer` (only with `quiz`); `-> #id type :: label` (a link to another node); `-> #id type suggested :: label` (a link you suggest: see **Content rules**).
 - **Attributes** (all optional, separated by spaces; quote values that contain spaces):
   - `#id`: only on nodes that a link points to.
   - `closed`: starts folded.
@@ -73,6 +74,7 @@ lang: en
 - Follow the document's structure: headings, sections, sheets, slides, or the parts of an image. The focus, if given, decides what stays. Use up to about 9 branches with up to about 10 children each, and split bigger groups. Any depth works; 3 or 4 levels read best.
 - Add source anchors (`p=`, `h=`, `line=`, `cell=`) wherever the source has pages, headings, lines or cells.
 - Checklist lines in a Markdown source (`- [ ]`, `- [x]`): one item each, with the preset's task kind, `status=todo` or `done`, and `line=` on its exact line, so the statuses can be written back.
+- With `quiz`: 1–2 `?` lines on the items worth testing (key ideas, terms, formulas, steps), about one item in two or three, never the root. Ask what the item says, and answer from the source in a sentence or two, in its language. A question can't contain ` :: `.
 - Fold (`closed`) reference branches, such as a glossary, history or appendices, so the first view shows the main content.
 - Add links where the document states the relation, at most about one per 5 nodes.
 - Where two items clearly relate, depend on each other or contradict each other but the document doesn't say so, add the link with `suggested`, at most about one per 10 items. Look hardest for contradictions, within a source or between sources. The page marks a suggestion as yours, and the user accepts or rejects it.
@@ -109,6 +111,7 @@ The source changed, and the map should follow it without losing the user's work.
    - all unchanged → tell the user, and stop unless they want a rebuild anyway (for example with a new focus);
    - not found → ask where the source is.
 3. If the outline's header has `imported:`, don't edit it: run `python3 "<skill>/scripts/convert.py" "<source>" --map "<map.html>" --force`, which writes the fresh outline with the ids, and go to step 4. Otherwise read the source again (see **Read the source**). Edit the outline so it matches the source, following **Write the outline** and **Content rules**:
+   - If the outline has `?` lines, write them for new items too, and fix those whose answer changed.
    - Change only items whose part of the source changed. Leave the others as they are: don't reword them or add details you left out before, or the page shows changes the source didn't make.
    - The same item keeps its `#id`, even if it's reworded or moved. Give it the source's new label, text and place.
    - A new item gets no `#id`, unless a link points to it.

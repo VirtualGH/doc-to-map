@@ -104,6 +104,6 @@ test('JSON Canvas: every item as a card, no overlaps, tree and link edges, colou
 test('JSON is the data as it is; FORMATS lists every export once', () => {
   const data = map();
   assert.deepStrictEqual(JSON.parse(Export.json(data)), data);
-  assert.deepStrictEqual(Export.FORMATS.map((f) => f[0]), ['markdown', 'opml', 'canvas', 'mermaid', 'json']);
+  assert.deepStrictEqual(Export.FORMATS.map((f) => f[0]), ['markdown', 'opml', 'canvas', 'mermaid', 'anki', 'json']);
   assert.ok(Export.FORMATS.every((f) => typeof f[3] === 'function' && f[1].startsWith('.')));
 });

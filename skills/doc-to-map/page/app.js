@@ -200,10 +200,13 @@
       const wrap = el('div', 'node');
       const sel = button('sel');
       sel.tabIndex = -1;
-      sel.addEventListener('click', () => { if (!pickTarget(wrap.node)) select(wrap.node, true); });
+      sel.addEventListener('click', () => {
+        if (presenting) { presentTo(presenting.steps.indexOf(wrap.node.id)); return; }
+        if (!pickTarget(wrap.node)) select(wrap.node, true);
+      });
       // While the link form is open, a click picks the other end instead of selecting.
       sel.addEventListener('focus', () => { if (!linking && selectedId !== wrap.node.id) select(wrap.node, false); });
-      sel.addEventListener('dblclick', () => startRename(wrap.node, false));
+      sel.addEventListener('dblclick', () => { if (!presenting) startRename(wrap.node, false); });
       wrap.append(sel);
       stage.append(wrap);
       rec = { wrap, sel, tog: null, path: null };
@@ -539,7 +542,12 @@
   // The map is fitted to the space that A4 and Letter landscape share after the margins: the
   // size .map has in @media print (style.css).
   const PRINT_MAP = { w: 259 * 96 / 25.4, h: 160 * 96 / 25.4 };
-  let printOut = null, viewBeforePrint = null;
+  let printOut = null, viewBeforePrint = null, worksheet = false;
+
+  function printAs(sheet) {
+    worksheet = sheet;
+    window.print();
+  }
 
   function beforePrint() {
     if (printing) return;
@@ -552,9 +560,30 @@
     view.x = (PRINT_MAP.w - bounds.W * z) / 2 - bounds.minX * z;
     view.y = (PRINT_MAP.h - bounds.H * z) / 2 - bounds.minY * z;
     applyView();
-    printOut = el('div', 'print-outline');
-    printOut.append(outlineTree(root, { all: true, print: true }));
+    if (worksheet) {
+      // The leaves' labels blank and numbered (the boxes keep their width); the answers after.
+      const blanks = worksheetBlanks();
+      blanks.forEach((n, i) => { n.el.classList.add('blank'); n.el.dataset.blank = String(i + 1); });
+      document.body.classList.add('worksheet');
+      printOut = el('div', 'print-answers');
+      const ol = el('ol');
+      blanks.forEach((n) => ol.append(el('li', '', n.raw.label)));
+      printOut.append(el('h2', '', T.answers), ol);
+    } else {
+      printOut = el('div', 'print-outline');
+      printOut.append(outlineTree(root, { all: true, print: true }));
+    }
     document.body.append(printOut);
+  }
+
+  // The worksheet's blanks: the items shown with nothing inside them, below the branches (the
+  // branches themselves when the map has no deeper items), in outline order.
+  function worksheetBlanks() {
+    const order = [];
+    (function walk(n) { order.push(n); n.kids.forEach(walk); })(root);
+    const leaves = order.filter((n) => n.depth > 0 && !n.kids.length && !n.el.hidden);
+    const deep = leaves.filter((n) => n.depth >= 2);
+    return deep.length ? deep : leaves;
   }
 
   function afterPrint() {
@@ -562,6 +591,9 @@
     printing = false;
     if (printOut) printOut.remove();
     printOut = null;
+    worksheet = false;
+    document.body.classList.remove('worksheet');
+    nodes.forEach((n) => { n.el.classList.remove('blank'); delete n.el.dataset.blank; });
     Object.assign(view, viewBeforePrint);
     applyView();
   }
@@ -736,12 +768,14 @@
   }
 
   function undo() {
+    if (studying || presenting) return;
     finishTyping();
     const s = history.undo();
     if (s) restoreStep(s);
   }
 
   function redo() {
+    if (studying || presenting) return;
     finishTyping();
     const s = history.redo();
     if (s) restoreStep(s);
@@ -959,7 +993,7 @@
   }
 
   mapEl.addEventListener('pointerdown', (e) => {
-    if (e.button || (e.target.closest && e.target.closest('.rename, .toast'))) return;
+    if (e.button || (e.target.closest && e.target.closest('.rename, .toast, .caption'))) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 2) {
       gesture = null;
@@ -968,7 +1002,7 @@
     }
     const box = e.target.closest ? e.target.closest('.node') : null;
     const n = box ? box.node : null;
-    gesture = { node: n && n.depth > 0 ? n : null, id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false };
+    gesture = { node: n && n.depth > 0 && !presenting ? n : null, id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false };
   });
 
   window.addEventListener('pointermove', (e) => {
@@ -1107,6 +1141,7 @@
       else if (e.key === '0') { e.preventDefault(); fit(); }
       else if (/^[1-4]$/.test(e.key)) { e.preventDefault(); setLevel(Number(e.key)); }
       else if (e.key === 'Enter') { e.preventDefault(); focusNode(selectedId || root.id); }
+      else if (e.key === 'p' || e.key === 'P') { e.preventDefault(); startPresent(); }
       else if (e.key === 'Escape' && linking) { e.preventDefault(); stopLink(); }
       else if (e.key === 'Escape' && focusId) { e.preventDefault(); setFocus(null); }
       return;
@@ -1125,6 +1160,7 @@
       case ' ': toggle(n); break;
       case 'l': case 'L': startLink(n); break;
       case 'f': case 'F': setFocus(focusId ? null : n.id); break;
+      case 'p': case 'P': startPresent(); break;
       case '1': case '2': case '3': case '4': setLevel(Number(e.key)); break;
       case 'Escape': if (linking) { stopLink(); focusNode(n.id); } else mapEl.focus(); break;
       case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight': navigate(n, e.key); break;
@@ -1263,6 +1299,7 @@
     const focus = button('btn small', T.focusMode, () => setFocus(focusId ? null : n.id), 'focus');
     focus.setAttribute('aria-pressed', String(!!focusId));
     bar.append(focus);
+    if (Study.items(data, n.id).length) bar.append(button('btn small', T.studyThis, () => startStudy(n.id), 'study'));
     if (n.depth > 0) bar.append(button('btn small danger', T.remove, () => removeNode(byId(n.id)), 'remove'));
     return bar;
   }
@@ -1347,6 +1384,17 @@
       const dl = el('dl');
       facts.forEach((f) => dl.append(el('dt', '', f[0]), el('dd', '', f[1])));
       panel.append(dl);
+    }
+    if (r.quiz && r.quiz.length) {
+      // Claude's questions: the answer opens on a click, so the panel doubles as a self-test.
+      const box = el('div', 'quiz');
+      box.append(el('h3', '', T.quiz));
+      r.quiz.forEach(([q, a]) => {
+        const d = el('details');
+        d.append(el('summary', '', q), el('p', '', a));
+        box.append(d);
+      });
+      panel.append(box);
     }
     if (n.depth === 0) { const pick = presetPick(); if (pick) panel.append(pick); }
     if (r.tags && r.tags.length) {
@@ -1874,7 +1922,7 @@
     const focused = focusId ? byId(focusId) : null;
     if (focusId && !focused) focusId = null;
     focusSet = focused ? focusLit(focused) : null;
-    const dims = (n) => (on && !lit.has(n)) || (!!focusSet && !focusSet.has(n));
+    const dims = (n) => (on && !lit.has(n)) || (!!focusSet && !focusSet.has(n)) || (!!presentSet && !presentSet.has(n));
     nodes.forEach((n) => {
       const dim = dims(n);
       n.filtered = on && !lit.has(n); // the outline leaves these out
@@ -1888,10 +1936,265 @@
     });
     const says = [];
     if (on) says.push(hits ? T.matches(hits, items.length) : T.noMatch);
-    if (focused) says.push(T.focusOn(focused.raw.label));
+    if (focused && !presenting) says.push(T.focusOn(focused.raw.label));
     $('result').textContent = says.join(' ');
     layout(animate);
   }
+
+  // ---------------------------------------------------------------- study mode
+
+  // One card at a time in place of the board, which would show the answers: the question, then
+  // the answer with "Not yet" and "Knew it". Each answer goes into the map's study data (and in
+  // the study preset, the status); a whole session is one undo step, and the draft keeps it.
+  const studyEl = $('study');
+  let studying = null; // { ids, at, shown, knew, missed, first, scopeId }
+
+  const todayIso = () => {
+    const d = new Date(), two = (x) => String(x).padStart(2, '0');
+    return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+  };
+
+  function startStudy(scopeId, only) {
+    finishTyping();
+    if (linking) stopLink();
+    if (presenting) stopPresent();
+    const ids = only || Study.order(Study.items(data, scopeId), data.study);
+    if (!ids.length) { message(T.studyNothing); return; }
+    studying = { ids, at: 0, shown: false, knew: 0, missed: [], first: true, scopeId };
+    document.querySelector('.app').classList.add('study-on');
+    studyEl.hidden = false;
+    mapEl.inert = true;
+    outlineEl.inert = true;
+    renderStudy();
+  }
+
+  function stopStudy() {
+    if (!studying) return;
+    studying = null;
+    document.querySelector('.app').classList.remove('study-on');
+    studyEl.hidden = true;
+    studyEl.replaceChildren();
+    outlineEl.inert = false;
+    showView();
+    renderPanel();
+    if (outlineOn) focusOutline(); else focusNode(selectedId || root.id);
+  }
+
+  function studyButton(text, key, onClick, field, cls) {
+    const b = button('btn ' + (cls || ''), text, onClick, field);
+    if (key) b.append(el('small', '', ' ' + key));
+    return b;
+  }
+
+  function renderStudy() {
+    const s = studying;
+    const card = el('div', 'scard');
+    const head = el('div', 'shead');
+    head.append(el('span', 'sprog', s.at < s.ids.length ? T.studyProgress(s.at + 1, s.ids.length) : ''),
+      button('btn small', T.endStudy, stopStudy, 'end-study'));
+    card.append(head);
+    studyEl.replaceChildren(card);
+    if (s.at >= s.ids.length) {
+      const missed = s.missed.length;
+      card.append(el('h2', 'sfront', T.studyDone(s.ids.length, s.knew, missed)));
+      if (isDirty()) card.append(el('p', 'skeys', T.studySave));
+      const row = el('div', 'sbtns');
+      if (missed) row.append(studyButton(T.studyAgain(missed), '', () => startStudy(s.scopeId, s.missed.slice()), 'study-again', 'primary'));
+      row.append(studyButton(T.close, '', stopStudy, 'close-study'));
+      card.append(row);
+      row.firstChild.focus();
+      return;
+    }
+    const c = Study.pick(data, s.ids[s.at]);
+    if (!c) { s.at++; renderStudy(); return; }
+    if (c.path.length) card.append(el('p', 'spath', c.path.join(' › ')));
+    card.append(el('h2', 'sfront', c.kind === 'kids' ? T.whatsInside(c.front) : c.front));
+    if (c.kind === 'quiz') card.append(el('p', 'sby', T.questionByClaude));
+    if (!s.shown) {
+      const row = el('div', 'sbtns');
+      const show = studyButton(T.showAnswer, T.keySpace, showAnswer, 'show-answer', 'primary');
+      row.append(show);
+      card.append(row, el('p', 'skeys', T.studyKeys));
+      show.focus();
+      return;
+    }
+    const back = el('div', 'sback');
+    back.setAttribute('aria-live', 'polite');
+    const b = c.back;
+    if (b.text) back.append(...paragraphs(b.text));
+    if (b.facts && b.facts.length) {
+      const dl = el('dl');
+      b.facts.forEach((f) => dl.append(el('dt', '', f[0]), el('dd', '', f[1])));
+      back.append(dl);
+    }
+    [b.list, b.kids].forEach((list) => {
+      if (!list || !list.length) return;
+      const ul = el('ul');
+      list.forEach((x) => ul.append(el('li', '', x)));
+      back.append(ul);
+    });
+    const row = el('div', 'sbtns');
+    row.append(studyButton(T.notYet, '1', () => answer(false), 'not-yet'), studyButton(T.knewIt, '2', () => answer(true), 'knew-it'));
+    card.append(back, row, el('p', 'skeys', T.studyKeys));
+    studyEl.focus({ preventScroll: true });
+  }
+
+  function showAnswer() {
+    if (!studying || studying.shown || studying.at >= studying.ids.length) return;
+    studying.shown = true;
+    renderStudy();
+  }
+
+  function answer(knew) {
+    const s = studying;
+    if (!s || !s.shown || s.at >= s.ids.length) return;
+    const next = attempt(() => Study.record(data, s.ids[s.at], knew, todayIso()));
+    if (next) {
+      commit(next, { merge: !s.first, panel: false });
+      s.first = false;
+    }
+    if (knew) s.knew++; else s.missed.push(s.ids[s.at]);
+    s.at++;
+    s.shown = false;
+    renderStudy();
+  }
+
+  studyEl.addEventListener('keydown', (e) => {
+    if (!studying || e.ctrlKey || e.metaKey || e.altKey) return;
+    // Space and Enter show the answer, also on its button; on the other buttons they press them.
+    const onButton = e.target.tagName === 'BUTTON' && e.target.dataset.field !== 'show-answer';
+    if (e.key === 'Escape') { e.preventDefault(); stopStudy(); }
+    else if (!studying.shown && !onButton && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); showAnswer(); }
+    else if (studying.shown && (e.key === '1' || e.key === '2')) { e.preventDefault(); answer(e.key === '2'); }
+  });
+
+  // ---------------------------------------------------------------- present mode
+
+  // Full screen when the browser allows it, without the toolbars and the panel: the items shown
+  // now (folds and Levels decide how many), in outline order, one step at a time from the
+  // selected item. Each step fits the item and what's shown inside it, dims the rest and shows
+  // its label and text in a caption. The first step, the centre, shows the whole map.
+  const caption = $('caption');
+  let presenting = null; // { steps, at, full }
+  let presentSet = null; // the nodes a step keeps lit
+
+  function presentSteps() {
+    const out = [];
+    (function walk(n) { if (!n.el.hidden) out.push(n.id); n.kids.forEach(walk); })(root);
+    return out;
+  }
+
+  function startPresent() {
+    if (presenting) return;
+    finishTyping();
+    if (linking) stopLink();
+    if (studying) stopStudy();
+    if (outlineOn) setView(false);
+    const steps = presentSteps();
+    presenting = { steps, at: Math.max(0, steps.indexOf(selectedId)), full: false };
+    focusId = null;
+    const app = document.querySelector('.app');
+    app.classList.add('present-on');
+    caption.hidden = false;
+    if (app.requestFullscreen) {
+      const p = app.requestFullscreen();
+      if (p && p.then) p.then(() => { if (presenting) presenting.full = true; }, () => {});
+    }
+    mapEl.focus({ preventScroll: true });
+    presentTo(presenting.at);
+  }
+
+  function stopPresent() {
+    if (!presenting) return;
+    const was = presenting;
+    presenting = null;
+    presentSet = null;
+    document.querySelector('.app').classList.remove('present-on');
+    caption.hidden = true;
+    caption.replaceChildren();
+    if (was.full && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    filter(false);
+    renderPanel();
+    const n = byId(selectedId);
+    if (n) { showNode(n); n.sel.focus({ preventScroll: true }); } else mapEl.focus({ preventScroll: true });
+  }
+
+  // The item, the path to the centre and what's inside it stay lit.
+  function presentLit(n) {
+    const lit = new Set();
+    for (let p = n; p; p = p.parent) lit.add(p);
+    (function walk(m) { lit.add(m); m.kids.forEach(walk); })(n);
+    return lit;
+  }
+
+  function presentTo(i) {
+    const p = presenting;
+    if (!p || !p.steps.length || i < 0) return;
+    p.at = Math.min(p.steps.length - 1, i);
+    const n = byId(p.steps[p.at]);
+    if (!n) return;
+    presentSet = n.depth === 0 ? null : presentLit(n);
+    select(n, false);
+    renderCaption(n);
+    filter(false);
+    const inside = [];
+    (function walk(m) { inside.push(m); m.kids.forEach(walk); })(n);
+    presentFit(inside);
+  }
+
+  // Fits the nodes above the caption, at most 1.5×.
+  function presentFit(list) {
+    const vis = list.filter((m) => !m.el.hidden);
+    if (!vis.length) return;
+    const vw = mapEl.clientWidth || 1, vh = (mapEl.clientHeight || 1) - (caption.offsetHeight ? caption.offsetHeight + 24 : 0);
+    const minX = Math.min(...vis.map((m) => m.tx)), maxX = Math.max(...vis.map((m) => m.tx + m.w));
+    const minY = Math.min(...vis.map((m) => m.ty - m.h / 2)), maxY = Math.max(...vis.map((m) => m.ty + m.h / 2));
+    const W = Math.max(1, maxX - minX), H = Math.max(1, maxY - minY);
+    const z = Math.max(0.25, Math.min(1.5, (vw - PAD * 2) / W, (Math.max(80, vh) - PAD * 2) / H));
+    view.z = z;
+    view.x = vw / 2 - (minX + W / 2) * z;
+    view.y = Math.max(80, vh) / 2 - (minY + H / 2) * z;
+    autoFit = false;
+    applyView();
+  }
+
+  function renderCaption(n) {
+    const p = presenting;
+    const bar = el('div', 'pbar');
+    const prev = button('btn small', '‹', () => presentTo(p.at - 1), 'prev');
+    const next = button('btn small', '›', () => presentTo(p.at + 1), 'next');
+    prev.setAttribute('aria-label', T.presentBack);
+    next.setAttribute('aria-label', T.presentNext);
+    prev.disabled = p.at === 0;
+    next.disabled = p.at === p.steps.length - 1;
+    bar.append(el('span', 'pcount', T.studyProgress(p.at + 1, p.steps.length)), el('span', 'spacer'), prev, next,
+      button('btn small', T.endPresent, stopPresent, 'end-present'));
+    const body = el('div', 'pbody');
+    body.append(el('h2', '', n.raw.label));
+    if (n.depth === 0 && META.subtitle) body.append(el('p', 'psub', META.subtitle));
+    if (n.raw.text) body.append(...paragraphs(n.raw.text));
+    caption.replaceChildren(bar, body);
+  }
+
+  // Keys while presenting go to the presentation, never to the map's editing keys.
+  document.addEventListener('keydown', (e) => {
+    if (!presenting || e.ctrlKey || e.metaKey || e.altKey) return;
+    const p = presenting;
+    const step = { ArrowRight: 1, ArrowDown: 1, ' ': 1, PageDown: 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1, Backspace: -1 }[e.key];
+    const onButton = e.target.tagName === 'BUTTON' && e.target.closest('.caption');
+    if (e.key === 'Tab' || (onButton && (e.key === ' ' || e.key === 'Enter'))) { e.stopPropagation(); return; }
+    e.preventDefault();
+    e.stopPropagation();
+    if (step) presentTo(p.at + step);
+    else if (e.key === 'Home') presentTo(0);
+    else if (e.key === 'End') presentTo(p.steps.length - 1);
+    else if (e.key === 'Escape') stopPresent();
+  }, true);
+
+  document.addEventListener('fullscreenchange', () => {
+    if (presenting && presenting.full && !document.fullscreenElement) stopPresent();
+  });
+  window.addEventListener('resize', () => { if (presenting) presentTo(presenting.at); });
 
   // ---------------------------------------------------------------- outline view
 
@@ -2224,9 +2527,8 @@
 
   function exportAs(format) {
     finishTyping();
-    showExportMenu(false);
     const [, ext, type, make] = format;
-    const text = make(data, { words: { notes: T.notes, linkOut: T.linkOut }, colours: lightColours() });
+    const text = make(data, { words: { notes: T.notes, question: T.quizQ, answer: T.quizA, whatsInside: T.whatsInside, linkOut: T.linkOut }, colours: lightColours() });
     const name = fileName().replace(/(\.map)?\.html?$/i, '') + ext;
     const a = el('a');
     a.href = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' }));
@@ -2240,40 +2542,46 @@
   }
   let lastExport = null;
 
-  function showExportMenu(on, focusFirst) {
-    exportMenu.hidden = !on;
-    exportBtn.setAttribute('aria-expanded', String(on));
-    if (on) {
-      // Right-aligned with the button, then nudged to stay inside the window (phones).
-      exportMenu.style.right = '0px';
-      const r = exportMenu.getBoundingClientRect(), edge = 8;
-      if (r.left < edge) exportMenu.style.right = (r.left - edge) + 'px';
-      else if (r.right > window.innerWidth - edge) exportMenu.style.right = (r.right - window.innerWidth + edge) + 'px';
-    }
-    if (on && focusFirst) exportMenu.querySelector('button').focus();
+  // A button with a short menu under it (Export, Print): [key, label, run] items; the arrows move,
+  // Esc closes it, and so does a click or the focus going elsewhere. -> its show(on, focusFirst).
+  function dropMenu(btn, menu, items) {
+    const show = (on, focusFirst) => {
+      menu.hidden = !on;
+      btn.setAttribute('aria-expanded', String(on));
+      if (on) {
+        // Right-aligned with the button, then nudged to stay inside the window (phones).
+        menu.style.right = '0px';
+        const r = menu.getBoundingClientRect(), edge = 8;
+        if (r.left < edge) menu.style.right = (r.left - edge) + 'px';
+        else if (r.right > window.innerWidth - edge) menu.style.right = (r.right - window.innerWidth + edge) + 'px';
+      }
+      if (on && focusFirst) menu.querySelector('button').focus();
+    };
+    items.forEach(([key, label, run]) => {
+      const b = button('', label, () => { show(false); run(); });
+      b.setAttribute('role', 'menuitem');
+      b.dataset.format = key;
+      menu.append(b);
+    });
+    btn.addEventListener('click', () => show(menu.hidden, true));
+    menu.addEventListener('keydown', (e) => {
+      const list = [...menu.querySelectorAll('button')], i = list.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); show(false); btn.focus(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        list[(i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length].focus();
+      }
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!menu.hidden && !menu.parentNode.contains(e.target)) show(false);
+    });
+    menu.addEventListener('focusout', (e) => {
+      if (!menu.hidden && !menu.parentNode.contains(e.relatedTarget)) show(false);
+    });
+    return show;
   }
-
-  Export.FORMATS.forEach((f) => {
-    const b = button('', T.exportFormats[f[0]], () => exportAs(f));
-    b.setAttribute('role', 'menuitem');
-    b.dataset.format = f[0];
-    exportMenu.append(b);
-  });
-  exportBtn.addEventListener('click', () => showExportMenu(exportMenu.hidden, true));
-  exportMenu.addEventListener('keydown', (e) => {
-    const list = [...exportMenu.querySelectorAll('button')], i = list.indexOf(document.activeElement);
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); showExportMenu(false); exportBtn.focus(); }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      list[(i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length].focus();
-    }
-  });
-  document.addEventListener('pointerdown', (e) => {
-    if (!exportMenu.hidden && !exportMenu.parentNode.contains(e.target)) showExportMenu(false);
-  });
-  exportMenu.addEventListener('focusout', (e) => {
-    if (!exportMenu.hidden && !exportMenu.parentNode.contains(e.relatedTarget)) showExportMenu(false);
-  });
+  const showExportMenu = dropMenu(exportBtn, exportMenu, Export.FORMATS.map((f) => [f[0], T.exportFormats[f[0]], () => exportAs(f)]));
+  dropMenu($('print'), $('printMenu'), [['map', T.printMap, () => printAs(false)], ['worksheet', T.printWorksheet, () => printAs(true)]]);
 
   // The file handle (Chrome, Edge) is kept in IndexedDB for this page, so later saves skip the picker.
   let handle = null, saving = false;
@@ -2533,7 +2841,8 @@
   $('redo').addEventListener('click', redo);
   $('save').addEventListener('click', () => save(false));
   $('download').addEventListener('click', download);
-  $('print').addEventListener('click', () => window.print());
+  $('studyBtn').addEventListener('click', () => startStudy(null));
+  $('presentBtn').addEventListener('click', startPresent);
   $('copyClaude').addEventListener('click', copyForClaude);
   $('help').addEventListener('click', () => toggleHelp());
   $('changes').addEventListener('click', () => toggleChanges());

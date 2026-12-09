@@ -59,7 +59,10 @@ are under the SIL Open Font License, Version 1.1:
           <button class="btn" id="export" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu" title="Save the map in a format for other apps" data-t-title="exportTip" data-t="export">Export</button>
           <div class="menu" id="exportMenu" role="menu" hidden></div>
         </span>
-        <button class="btn" id="print" type="button" title="Print (Ctrl+P)" data-t-title="printTip" data-t="print">Print</button>
+        <span class="menu-wrap">
+          <button class="btn" id="print" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="printMenu" title="Print the map, or a worksheet to fill in (Ctrl+P prints the map)" data-t-title="printTip" data-t="print">Print</button>
+          <div class="menu" id="printMenu" role="menu" hidden></div>
+        </span>
         <button class="btn" id="copyClaude" type="button" title="Copy your changes as text to paste into Claude Code" data-t-title="copyTip" data-t="copyTitle">Copy for Claude</button>
       </div>
     </div>
@@ -72,6 +75,10 @@ are under the SIL Open Font License, Version 1.1:
       <button class="btn changes" id="changes" type="button" aria-pressed="false" data-t="changes" hidden>What changed</button>
       <div class="spacer"></div>
       <div class="group" id="viewPick" role="group"></div>
+      <div class="group">
+        <button class="btn" id="studyBtn" type="button" title="Go through the map's cards and say if you knew each answer" data-t-title="studyTip" data-t="study">Study</button>
+        <button class="btn map-only" id="presentBtn" type="button" title="Show the map full screen, one item at a time (P)" data-t-title="presentTip" data-t="present">Present</button>
+      </div>
       <select class="btn map-only" id="layoutPick" aria-label="Layout" title="Layout" data-t-aria="layout" data-t-title="layout">
         <option value="sides" data-t="layoutSides">Two sides</option>
         <option value="around" data-t="layoutAround">All around</option>
@@ -102,8 +109,10 @@ are under the SIL Open Font License, Version 1.1:
       <div class="farlabels" id="farLabels" aria-hidden="true"></div>
       <div class="titleblock" id="titleblock" aria-hidden="true"></div>
       <div class="toast" id="toast" role="status" hidden></div>
+      <div class="caption" id="caption" hidden></div>
     </div>
     <div class="outline" id="outline" hidden></div>
+    <div class="study" id="study" role="region" aria-label="Study" data-t-aria="study" tabindex="-1" hidden></div>
     <aside class="panel" id="panel" aria-live="polite" aria-label="Details" data-t-aria="details"></aside>
   </main>
 </div>

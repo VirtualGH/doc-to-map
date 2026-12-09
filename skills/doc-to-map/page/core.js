@@ -568,8 +568,8 @@ const Core = (() => {
 
   // The lower-case text that search looks in.
   function hay(raw) {
-    const facts = (raw.facts || []).reduce((acc, f) => acc.concat(f), []);
-    return [raw.label, raw.text].concat(raw.list || [], facts, raw.tags || [])
+    const pairs = (list) => (list || []).reduce((acc, f) => acc.concat(f), []);
+    return [raw.label, raw.text].concat(raw.list || [], pairs(raw.facts), pairs(raw.quiz), raw.tags || [])
       .filter(Boolean).join(' ').toLowerCase();
   }
 

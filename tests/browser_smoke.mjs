@@ -747,6 +747,28 @@ async function main() {
     check('the map page is landscape and the outline pages portrait', boxes.includes('landscape') && boxes.includes('portrait') && boxes.length >= 2, JSON.stringify(boxes));
     check('after printing, the view is back as it was', (await cdp.eval('getComputedStyle(document.getElementById("map")).getPropertyValue("--z")')) === zBefore &&
       !(await cdp.eval('!!document.querySelector(".print-outline")')));
+    // The worksheet: Print's menu; the leaves blank and numbered, the answers instead of the outline.
+    await cdp.eval('document.getElementById("print").click()');
+    await wait(150);
+    const printMenu = await cdp.eval(`({ items: [...document.querySelectorAll('#printMenu button')].map((b) => b.dataset.format), focus: document.activeElement.dataset.format })`);
+    await cdp.eval(`window.print = () => { window.__printCalls = (window.__printCalls || 0) + 1; };
+      window.addEventListener('beforeprint', () => {
+        const blanks = [...document.querySelectorAll('.node.blank')];
+        window.__sheet = { sheet: document.body.classList.contains('worksheet'), blanks: blanks.map((b) => b.dataset.blank + ' ' + b.node.raw.label),
+          labelColour: blanks.length ? getComputedStyle(blanks[0].querySelector('.sel')).color : '',
+          answers: [...document.querySelectorAll('.print-answers li')].map((li) => li.textContent), outline: !!document.querySelector('.print-outline') };
+      }, { once: true });
+      document.querySelector('#printMenu [data-format=worksheet]').click();`);
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'print' });
+    await cdp.send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true });
+    await cdp.send('Emulation.setEmulatedMedia', { media: '' });
+    const sheet = await cdp.eval('window.__sheet');
+    check('Print offers the map or a worksheet', printMenu.items.join() === 'map,worksheet' && printMenu.focus === 'map' &&
+      (await cdp.eval('window.__printCalls')) === 1, JSON.stringify(printMenu));
+    check('the worksheet blanks and numbers the leaves, with the answers after the map', sheet && sheet.sheet && !sheet.outline &&
+      sheet.blanks.length === 15 && sheet.blanks[0] === '1 Thylakoids' && sheet.answers.length === 15 && sheet.answers[0] === 'Thylakoids' &&
+      /rgba\(0, 0, 0, 0\)|transparent/.test(sheet.labelColour), JSON.stringify(sheet));
+    check('after the worksheet, the map is back as it was', !(await cdp.eval('document.querySelector(".node.blank") || document.body.classList.contains("worksheet") || document.querySelector(".print-answers")')));
     await cdp.eval('document.getElementById("zoomFit").click()');
 
     // An Italian map: the page speaks Italian, the preset too, and the saved file keeps the template.
@@ -777,23 +799,28 @@ async function main() {
     await wait(150);
     const menu = await cdp.eval(`({ open: !document.getElementById('exportMenu').hidden, expanded: document.getElementById('export').getAttribute('aria-expanded'),
       items: [...document.querySelectorAll('#exportMenu button')].map((b) => b.textContent), focus: document.activeElement.dataset.format || null })`);
-    check('Export opens a menu of the formats, in Italian, on the first one', menu.open && menu.expanded === 'true' && menu.items.length === 5 &&
+    check('Export opens a menu of the formats, in Italian, on the first one', menu.open && menu.expanded === 'true' && menu.items.length === 6 &&
       menu.items[0].startsWith('Markdown') && menu.items[1].includes('app di schemi') && menu.focus === 'markdown', JSON.stringify(menu));
     await shot(cdp, 'export-menu');
     await press(cdp, 'Escape');
     check('Esc closes the menu', await cdp.eval('document.getElementById("exportMenu").hidden'));
     const exported = {};
-    for (const f of ['markdown', 'opml', 'canvas', 'mermaid', 'json']) {
+    for (const f of ['markdown', 'opml', 'canvas', 'mermaid', 'anki', 'json']) {
       await cdp.eval('document.getElementById("export").click()');
       await wait(100);
       await cdp.eval(`document.querySelector('#exportMenu [data-format="${f}"]').click()`);
       await wait(250);
       exported[f] = await cdp.eval('docToMap.lastExport()');
     }
-    for (let i = 0; i < 30 && fs.readdirSync(downloads).filter((n) => !n.endsWith('.crdownload')).length < 5; i++) await wait(100);
+    for (let i = 0; i < 30 && fs.readdirSync(downloads).filter((n) => !n.endsWith('.crdownload')).length < 6; i++) await wait(100);
     const files = fs.readdirSync(downloads).sort();
     check('each format downloads a file named after the map', JSON.stringify(files) ===
-      JSON.stringify(['italian.canvas', 'italian.json', 'italian.md', 'italian.mermaid.md', 'italian.opml']), JSON.stringify(files));
+      JSON.stringify(['italian.anki.txt', 'italian.canvas', 'italian.json', 'italian.md', 'italian.mermaid.md', 'italian.opml']), JSON.stringify(files));
+    const ankiLines = exported.anki.text.split('\n');
+    check('the Anki file has Anki’s headers and every card, Claude’s questions too', ankiLines[0] === '#separator:tab' &&
+      ankiLines.includes('#deck:Photosynthesis') &&
+      ankiLines.some((l) => l.startsWith('<small>Photosynthesis</small><br>Where does the Calvin cycle happen?\tIn the stroma')) &&
+      ankiLines.filter((l) => /\tdtm-[^\t]+$/.test(l)).length === 32, ankiLines.slice(0, 9).join('\n'));
     const canvasOut = JSON.parse(exported.canvas.text);
     check('the exports hold the map, in the map’s words', exported.markdown.text.startsWith('# Photosynthesis') &&
       /<outline text="Light reactions"/.test(exported.opml.text) && /mindmap\n {2}root\(\(Photosynthesis\)\)/.test(exported.mermaid.text) &&
@@ -840,6 +867,130 @@ async function main() {
       saved: docToMap.pageText().includes('id="dtm-presets"'), url: location.pathname.split('/').pop() })`);
     check('a map built before the presets were embedded shows no Preset menu', !oldState.pick && !oldState.block && !oldState.saved, JSON.stringify(oldState));
 
+    // Study mode on a study-preset map: one card at a time, statuses and study data, one undo step.
+    const studyOutline = path.join(tmp, 'study.outline.txt');
+    fs.writeFileSync(studyOutline, fs.readFileSync(path.join(ROOT, 'examples', 'photosynthesis.outline.txt'), 'utf8').replace('lang: en', 'lang: en\npreset: study'));
+    const studyPage = path.join(tmp, 'study.map.html');
+    python(path.join(SCRIPTS, 'build.py'), studyOutline, '-o', studyPage);
+    await open(cdp, studyPage);
+    await click(cdp, 'Light reactions');
+    const quizBox = await cdp.eval(`({ head: (document.querySelector('#panel .quiz h3') || {}).textContent,
+      qs: [...document.querySelectorAll('#panel .quiz summary')].map((x) => x.textContent),
+      open: [...document.querySelectorAll('#panel .quiz details')].some((d) => d.open) })`);
+    check('the panel shows Claude’s questions under Check yourself, answers folded', quizBox.head === 'Check yourself' &&
+      quizBox.qs.length === 1 && quizBox.qs[0] === 'What do the light reactions make?' && !quizBox.open, JSON.stringify(quizBox));
+    const card = () => cdp.eval(`({ on: document.querySelector('.app').classList.contains('study-on'), hidden: document.getElementById('study').hidden,
+      prog: (document.querySelector('.sprog') || {}).textContent, front: (document.querySelector('.sfront') || {}).textContent,
+      path: (document.querySelector('.spath') || {}).textContent || '', by: !!document.querySelector('.sby'),
+      back: (document.querySelector('.sback') || {}).textContent || null, panel: getComputedStyle(document.getElementById('panel')).display,
+      buttons: [...document.querySelectorAll('.sbtns button')].map((b) => b.dataset.field) })`);
+    const total = await cdp.eval('Study.items(docToMap.data(), null).length');
+    await cdp.eval('document.getElementById("studyBtn").click()');
+    await wait(200);
+    const c1 = await card();
+    check('Study shows one card in place of the board and the panel', c1.on && !c1.hidden && c1.panel === 'none' &&
+      c1.prog === '1 / ' + total && c1.front === 'Where it happens' && c1.path === 'Photosynthesis' && c1.back === null &&
+      c1.buttons.join() === 'show-answer', JSON.stringify(c1));
+    await shot(cdp, 'study-card');
+    await press(cdp, ' ');
+    const c1b = await card();
+    check('Space shows the answer, with Not yet and Knew it', c1b.back === 'Mostly in leaf cells.' &&
+      c1b.buttons.join() === 'not-yet,knew-it', JSON.stringify(c1b));
+    await shot(cdp, 'study-answer');
+    await press(cdp, '2');
+    const c2 = await card();
+    await press(cdp, ' ');
+    await press(cdp, '1');
+    const studied = await cdp.eval(`(() => { const d = docToMap.data(), by = (l) => d.nodes.find((n) => n.label === l);
+      const a = by('Where it happens'), b = by('Chloroplasts');
+      return { a: [a.status, (a.edited || []).join(), d.study[a.id]], b: [b.status, d.study[b.id]] }; })()`);
+    check('Knew it and Not yet set Understood and To review, and record the answers', c2.prog === '2 / ' + total &&
+      c2.front === 'Chloroplasts' && studied.a[0] === 'understood' && studied.a[1] === 'status' && studied.a[2].seen === 1 &&
+      studied.a[2].knew === 1 && studied.a[2].ok === true && /^\d{4}-\d\d-\d\d$/.test(studied.a[2].last) &&
+      studied.b[0] === 'review' && studied.b[1].ok === false && studied.b[1].knew === 0, JSON.stringify({ c2, studied }));
+    await press(cdp, 'z', ['ctrl']);
+    check('Ctrl+Z does nothing in the middle of a session', (await cdp.eval('docToMap.data().nodes.find((n) => n.label === "Chloroplasts").status')) === 'review');
+    await press(cdp, 'Escape');
+    const after = await card();
+    check('Esc ends the session: the board and the panel are back', !after.on && after.hidden && after.panel !== 'none' &&
+      !(await cdp.eval('document.getElementById("map").inert')), JSON.stringify(after));
+    await press(cdp, 'z', ['ctrl']);
+    await wait(200);
+    const undone = await cdp.eval(`(() => { const d = docToMap.data(); return { statuses: d.nodes.filter((n) => n.status).length, study: Object.keys(d.study || {}).length }; })()`);
+    check('one Undo takes back the whole session', undone.statuses === 0 && undone.study === 0, JSON.stringify(undone));
+    await click(cdp, 'Calvin cycle');
+    await cdp.eval('document.querySelector("#panel [data-field=study]").click()');
+    await wait(200);
+    const c3 = await card();
+    check('Study this studies the item and what’s inside it, Claude’s questions first', c3.prog === '1 / 4' &&
+      c3.front === 'Where does the Calvin cycle happen?' && c3.by && c3.path === 'Photosynthesis', JSON.stringify(c3));
+    for (const k of ['2', '1', '2', '1']) { await press(cdp, ' '); await press(cdp, k); }
+    const end = await card();
+    const endText = await cdp.eval('document.querySelector(".scard").textContent');
+    check('the end says how it went, and offers the ones not known', /4 cards: 2 knew it, 2 not yet\./.test(endText) &&
+      end.buttons.join() === 'study-again,close-study' && /Save the map to keep what you studied/.test(endText), endText);
+    await cdp.eval('document.querySelector("[data-field=study-again]").click()');
+    await wait(200);
+    const again = await card();
+    check('Study the 2 again starts a session of those two', again.prog === '1 / 2' && again.front === 'Carbon fixation', JSON.stringify(again));
+    await press(cdp, 'Escape');
+    const next = await cdp.eval('Study.pick(docToMap.data(), docToMap.data().nodes.find((n) => n.label === "Calvin cycle").id).front');
+    check('next time the item shows its next card', next === 'What does it take from the light reactions?', next);
+    const studySaved = path.join(tmp, 'studied.map.html');
+    fs.writeFileSync(studySaved, await cdp.eval('docToMap.pageText()'), 'utf8');
+    const studyRead = python(path.join(SCRIPTS, 'read.py'), studySaved);
+    check('the saved map keeps the statuses and reads back', /- Calvin cycle \{[^}]*status=understood/.test(studyRead) &&
+      /- Carbon fixation \{[^}]*status=review/.test(studyRead) && /\? What does Rubisco do\? :: /.test(studyRead), studyRead.slice(0, 400));
+    // On a map with another preset, studying keeps the statuses.
+    await open(cdp, page);
+    await cdp.eval('document.getElementById("studyBtn").click()');
+    await wait(150);
+    await press(cdp, ' ');
+    await press(cdp, '2');
+    await press(cdp, 'Escape');
+    const generic = await cdp.eval(`(() => { const d = docToMap.data(); return { statuses: d.nodes.filter((n) => n.status).map((n) => n.status), study: Object.values(d.study || {}) }; })()`);
+    const genericBefore = (JSON.parse(python(path.join(SCRIPTS, 'read.py'), page, '--json')).nodes || []).filter((n) => n.status).map((n) => n.status);
+    check('on a generic map studying records the answer but keeps the statuses', JSON.stringify(generic.statuses) === JSON.stringify(genericBefore) &&
+      generic.study.length === 1 && generic.study[0].ok === true, JSON.stringify({ generic, genericBefore }));
+    await press(cdp, 'z', ['ctrl']);
+
+    // Present: full screen without the tools, one step at a time; the map isn't changed.
+    await click(cdp, 'Photosynthesis');
+    await cdp.eval('document.getElementById("map").focus()');
+    await press(cdp, 'p');
+    await wait(500);
+    const pres = () => cdp.eval(`({ on: document.querySelector('.app').classList.contains('present-on'), cap: !document.getElementById('caption').hidden,
+      title: (document.querySelector('.caption h2') || {}).textContent, count: (document.querySelector('.pcount') || {}).textContent,
+      tools: document.querySelector('.tools').getClientRects().length, panel: getComputedStyle(document.getElementById('panel')).display,
+      dim: [...document.querySelectorAll('.node.dim')].map((n) => n.node.raw.label), nodes: docToMap.data().nodes.length,
+      shown: [...document.querySelectorAll('.node')].filter((n) => !n.hidden).length })`);
+    const p1 = await pres();
+    check('P presents: no tools or panel, the centre first, with its caption', p1.on && p1.cap && p1.tools === 0 && p1.panel === 'none' &&
+      p1.title === 'Photosynthesis' && p1.count === '1 / ' + p1.shown && p1.dim.length === 0, JSON.stringify(p1));
+    await shot(cdp, 'present-centre');
+    await press(cdp, 'ArrowRight');
+    await wait(500);
+    const p2 = await pres();
+    check('→ goes to the next item in outline order and dims the rest', p2.title === 'Where it happens' && p2.count === '2 / ' + p1.shown &&
+      p2.dim.includes('Calvin cycle') && !p2.dim.includes('Where it happens') && !p2.dim.includes('Photosynthesis'), JSON.stringify(p2));
+    await shot(cdp, 'present-step');
+    await press(cdp, 'Tab');
+    await press(cdp, 'Delete');
+    await press(cdp, 'End');
+    const p3 = await pres();
+    await press(cdp, 'Home');
+    await wait(600); // the board glides to each step: click where it ends
+    const p4 = await pres();
+    await click(cdp, 'Calvin cycle');
+    const p5 = await pres();
+    check('End, Home and a click go to that step; editing keys do nothing', p3.count === p1.shown + ' / ' + p1.shown && p4.title === 'Photosynthesis' &&
+      p5.title === 'Calvin cycle' && p5.nodes === p1.nodes && !(await cdp.eval('docToMap.dirty()')), JSON.stringify({ p3, p4, p5 }));
+    await press(cdp, 'Escape');
+    await wait(300);
+    const p6 = await pres();
+    check('Esc ends it: the tools are back and nothing is dimmed', !p6.on && !p6.cap && p6.tools > 0 && p6.dim.length === 0 &&
+      !(await cdp.eval('docToMap.dirty()')), JSON.stringify(p6));
+
     // Phone width.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await open(cdp, page);
@@ -861,6 +1012,22 @@ async function main() {
     check('Outline: no sideways scroll at 390px', overflowOutline <= 0, 'overflow ' + overflowOutline + 'px');
     await shot(cdp, 'phone-outline');
     await view('map');
+    await cdp.eval('document.getElementById("studyBtn").click()');
+    await wait(200);
+    await press(cdp, ' ');
+    const phoneStudy = await cdp.eval(`({ over: document.documentElement.scrollWidth - window.innerWidth,
+      buttons: [...document.querySelectorAll('.sbtns .btn')].every((b) => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.height >= 44; }) })`);
+    check('Study on a phone: no sideways scroll, buttons big enough to tap', phoneStudy.over <= 0 && phoneStudy.buttons, JSON.stringify(phoneStudy));
+    await shot(cdp, 'phone-study');
+    await press(cdp, 'Escape');
+    await cdp.eval('document.getElementById("presentBtn").click()');
+    await wait(700);
+    const phonePresent = await cdp.eval(`(() => { const c = document.getElementById('caption').getBoundingClientRect(), m = document.getElementById('map').getBoundingClientRect();
+      return { over: document.documentElement.scrollWidth - window.innerWidth, cap: c.left >= 0 && c.right <= innerWidth && c.bottom <= innerHeight, mapH: Math.round(m.height), h: innerHeight }; })()`);
+    check('Present on a phone fills the screen, the caption inside it', phonePresent.over <= 0 && phonePresent.cap && phonePresent.mapH >= phonePresent.h - 2,
+      JSON.stringify(phonePresent));
+    await shot(cdp, 'phone-present');
+    await press(cdp, 'Escape');
     await open(cdp, around);
     await pickLayout('around');
     const overflowAround = await cdp.eval('document.documentElement.scrollWidth - window.innerWidth');

@@ -74,7 +74,7 @@ h1 { margin: 0; font-size: 26px; line-height: 1.2; font-weight: 700; text-wrap: 
 
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .tools input {
-  flex: 1 1 200px; max-width: 280px; min-width: 0; height: 34px; padding: 0 10px;
+  flex: 1 1 140px; max-width: 280px; min-width: 0; height: 34px; padding: 0 10px;
   background: var(--surface); border: 1px solid var(--line); border-radius: 2px;
 }
 .tools input::placeholder { color: var(--muted); }
@@ -158,6 +158,8 @@ select.btn option { background: var(--surface); color: var(--ink); }
 /* Claude's suggestion: dotted and fainter. A contradiction: red, and a bit stronger. */
 .stage path.xlink.suggested { stroke-dasharray: .5 5; stroke-linecap: round; stroke-width: 2; opacity: .4; }
 .stage path.xlink.contradicts { stroke: var(--open); stroke-width: 1.6; opacity: .7; }
+/* Dimmed by search, focus or Present: after the link rules above, which would win otherwise. */
+.stage path.xlink.dim { opacity: .1; }
 .stage path.xlink.hover { opacity: .9; }
 .stage path.xlink.on { opacity: 1; stroke: var(--accent); stroke-width: 1.75; }
 .stage path.xlink.suggested.on { stroke-width: 2.4; }
@@ -261,6 +263,45 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .dot.closed { border: 2px solid var(--closed); border-radius: 2px; }
 .dot.risk { background: var(--risk); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 
+/* Study mode: one card in place of the board and the panel. */
+.study {
+  grid-row: 1; grid-column: 1 / -1; overflow: auto; min-height: 0; display: grid; justify-items: center; align-content: start;
+  padding: 28px 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 2px;
+}
+.study[hidden], .caption[hidden] { display: none; }
+.study:focus { outline: none; }
+.app.study-on .tools, .app.study-on .result, .app.study-on .panel { display: none; }
+.app.study-on .work > .map, .app.study-on .work > .outline { visibility: hidden; }
+.scard { width: min(720px, 100%); display: grid; gap: 14px; }
+.shead { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font: 400 13px var(--font-mono); }
+.spath { margin: 0; color: var(--muted); font-size: 14px; }
+.sfront { margin: 0; font-size: 26px; line-height: 1.3; }
+.sby { margin: -8px 0 0; color: var(--muted); font-size: 13px; }
+.sback { display: grid; gap: 8px; padding: 12px 16px; border-left: 3px solid var(--accent); background: var(--surface); font-size: 18px; line-height: 1.5; }
+.sback p, .sback ul, .sback dl { margin: 0; }
+.sbtns { display: flex; flex-wrap: wrap; gap: 8px; }
+.sbtns .btn { min-height: 44px; padding: 0 18px; font-size: 16px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.skeys { margin: 0; color: var(--muted); font-size: 13px; }
+
+/* Present mode: the board fills the screen; the caption holds the item's label and text. */
+.app.present-on { height: 100vh; height: 100dvh; grid-template-rows: minmax(0, 1fr); padding: 0; gap: 0; }
+.app.present-on > :not(.work), .app.present-on .panel, .app.present-on .titleblock, .app.present-on .toast { display: none; }
+.app.present-on .work { grid-template-columns: minmax(0, 1fr); }
+.app.present-on .map { height: auto; border: 0; border-radius: 0; }
+.app.present-on .stage { transition: transform .45s ease; }
+.app.present-on .tog { pointer-events: none; }
+.caption {
+  position: absolute; left: 50%; bottom: 20px; z-index: 4; transform: translateX(-50%);
+  width: min(880px, calc(100% - 32px)); max-height: 40%; overflow: auto; display: grid; gap: 6px;
+  padding: 10px 18px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 2px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .12); cursor: default; user-select: text;
+}
+.pbar { display: flex; align-items: center; gap: 6px; color: var(--muted); font: 400 13px var(--font-mono); }
+.pbody h2 { margin: 0; font-size: 28px; line-height: 1.25; }
+.pbody p { margin: 6px 0 0; font-size: 18px; line-height: 1.5; }
+.pbody .psub { color: var(--muted); }
+
 /* Outline view: the map stays laid out behind it, hidden and inert. */
 .work > .map, .work > .outline { grid-row: 1; grid-column: 1; }
 .map.behind { visibility: hidden; }
@@ -336,6 +377,12 @@ button.o-sel:hover { border-color: var(--line); }
 .before { display: grid; gap: 4px; color: var(--muted); }
 .before h3 { margin: 0; }
 .notes h3 { margin: 0; }
+.quiz { display: grid; gap: 4px; }
+.quiz h3 { margin: 0 0 2px; }
+.quiz details { border: 1px solid var(--line); border-radius: 2px; background: var(--bg); }
+.quiz summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
+.quiz summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.quiz details p { margin: 0; padding: 0 10px 8px; }
 .field { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .field small { font-weight: 400; font-size: 12px; }
 .field input, .field textarea, .field select, .copybox {
@@ -386,7 +433,7 @@ button.o-sel:hover { border-color: var(--line); }
   .filebar .group { flex-wrap: wrap; }
   .menu { min-width: min(280px, calc(100vw - 16px)); }
 }
-@media (prefers-reduced-motion: reduce) { .node, .stage path, .farlabel { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .node, .stage path, .farlabel, .app.present-on .stage { transition: none; } }
 /* Touch: buttons and fields at least 44px. */
 @media (pointer: coarse) {
   .btn, .btn.small, .field input, .field select, .linkrow input, .linkedit select { height: 44px; }
@@ -403,13 +450,13 @@ button.o-sel:hover { border-color: var(--line); }
    sets the map's view for this size on beforeprint (PRINT_MAP in app.js). */
 @page { margin: 12mm; }
 @page map { size: landscape; margin: 10mm; }
-@media screen { .print-outline { display: none; } }
+@media screen { .print-outline, .print-answers { display: none; } }
 @media print {
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   html, body { height: auto; background: #fff; }
   .app { display: block; height: auto; padding: 0; page: map; }
   .top { margin-bottom: 3mm; }
-  .filebar, .tools, .result, .panel, .outline, .titleblock, .toast, .farlabels { display: none !important; }
+  .filebar, .tools, .result, .panel, .outline, .titleblock, .toast, .farlabels, .study, .caption { display: none !important; }
   .notice { margin: 0 0 3mm; }
   .work { display: block; }
   .map, .map.behind { visibility: visible; width: 259mm; height: 160mm; background-image: none; border: .3mm solid var(--line); break-inside: avoid; }
@@ -419,4 +466,15 @@ button.o-sel:hover { border-color: var(--line); }
   .print-outline .o-row { break-after: avoid; }
   .print-outline .o-body { margin-left: 4mm; }
   .print-outline .o-kids { margin-left: 3mm !important; padding-left: 5mm !important; }
+  /* The worksheet: the leaves' labels hidden but keeping their width, a number in their place. */
+  .worksheet .node.blank .sel { color: transparent !important; }
+  .worksheet .node.blank .sel .badge { visibility: hidden; }
+  .worksheet .node.blank::before {
+    content: attr(data-blank); position: absolute; left: 6px; top: 50%; z-index: 1; transform: translateY(-50%);
+    font: 700 11px var(--font-mono); color: var(--ink);
+  }
+  .worksheet .stage .ctag { display: none; }
+  .print-answers { break-before: page; font-size: 12pt; line-height: 1.6; }
+  .print-answers h2 { margin: 0 0 4mm; }
+  .print-answers ol { columns: 2; column-gap: 12mm; margin: 0; }
 }

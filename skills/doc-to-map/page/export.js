@@ -4,10 +4,14 @@
 const Export = (() => {
   'use strict';
   const CoreRef = typeof Core !== 'undefined' ? Core : require('./core.js');
+  const StudyRef = typeof Study !== 'undefined' ? Study : require('./study.js');
   const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
   const WORDS = {
     notes: 'Your notes',
+    question: 'Q',
+    answer: 'A',
+    whatsInside: (label) => 'What’s inside “' + label + '”?',
     linkOut: { relates: 'relates to', 'depends-on': 'depends on', blocks: 'blocks', contradicts: 'contradicts', 'example-of': 'is an example of', supports: 'supports' }
   };
   const UNDIRECTED = ['relates', 'contradicts'];
@@ -58,12 +62,13 @@ const Export = (() => {
   // ---------------------------------------------------------------- Markdown
 
   // A document to read: headings down to level 6, then nested bullets. Under each node its text,
-  // facts, list, notes and links. Markmap and Obsidian show it.
+  // facts, list, notes, links and Claude's questions. Markmap and Obsidian show it.
   function markdown(data, opts) {
     const w = words(opts), t = index(data), meta = data.meta || {};
     const out = [];
     const walk = (n, depth) => {
-      const lines = details(n, t, data, w, true);
+      const lines = details(n, t, data, w, true)
+        .concat((n.quiz || []).map(([q, a]) => '**' + w.question + ':** ' + q + ' **' + w.answer + ':** ' + a));
       if (depth < 6) {
         if (out.length) out.push('');
         out.push('#'.repeat(depth + 1) + ' ' + n.label);
@@ -226,6 +231,38 @@ const Export = (() => {
     return JSON.stringify({ nodes, edges }, null, '\t') + '\n';
   }
 
+  // ---------------------------------------------------------------- Anki
+
+  // Flashcards for Anki (File > Import): tab-separated, with Anki's own header lines. Every card of
+  // every item (study mode shows one per item and session; Anki schedules them all). Front: the
+  // path in small type, then the question. Tags: the map's title and the item's branch, plus its
+  // own tags. The guid stays the same for the same card, so importing again updates the notes.
+  function anki(data, opts) {
+    const w = words(opts), t = StudyRef.index(data), meta = data.meta || {};
+    const html = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const field = (s) => s.replace(/[\t\r\n]+/g, ' ');
+    const tag = (s) => String(s).trim().replace(/\s+/g, '_').replace(/"/g, '');
+    const title = meta.title || t.root.label;
+    const out = ['#separator:tab', '#html:true', '#notetype:Basic', '#deck:' + field(title),
+      '#tags column:3', '#guid column:4'];
+    StudyRef.items(data, null).forEach((id) => {
+      const n = t.byId.get(id), path = StudyRef.path(t, n);
+      const branch = path.length > 1 ? path[1] : n.label;
+      const tags = [tag(title), tag(branch)].concat((n.tags || []).map(tag)).filter((x, i, a) => x && a.indexOf(x) === i);
+      StudyRef.cards(t, n).forEach((c) => {
+        const front = (path.length ? '<small>' + path.map(html).join(' › ') + '</small><br>' : '') +
+          html(c.kind === 'kids' ? w.whatsInside(c.front) : c.front);
+        const b = c.back, parts = [];
+        if (b.text) parts.push(paras(b.text).map(html).join('<br><br>'));
+        if (b.facts && b.facts.length) parts.push(b.facts.map(([k, v]) => '<b>' + html(k) + ':</b> ' + html(v)).join('<br>'));
+        if (b.list && b.list.length) parts.push('<ul>' + b.list.map((x) => '<li>' + html(x) + '</li>').join('') + '</ul>');
+        if (b.kids) parts.push('<ul>' + b.kids.map((x) => '<li>' + html(x) + '</li>').join('') + '</ul>');
+        out.push([front, parts.join('<br>'), tags.join(' '), 'dtm-' + (meta.id || 'map') + '-' + id + '-' + c.key].map(field).join('\t'));
+      });
+    });
+    return out.join('\n') + '\n';
+  }
+
   // ---------------------------------------------------------------- JSON
 
   const json = (data) => JSON.stringify(data, null, 1) + '\n';
@@ -236,10 +273,11 @@ const Export = (() => {
     ['opml', '.opml', 'text/x-opml', opml],
     ['canvas', '.canvas', 'application/json', canvas],
     ['mermaid', '.mermaid.md', 'text/markdown', mermaid],
+    ['anki', '.anki.txt', 'text/plain', anki],
     ['json', '.json', 'application/json', json]
   ];
 
-  return { markdown, opml, mermaid, canvas, json, FORMATS, own };
+  return { markdown, opml, mermaid, canvas, anki, json, FORMATS, own };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = Export;

@@ -86,7 +86,7 @@ class Recorder {
   async stop() { this.on = false; await this.loop; this.frames.push({ t: Date.now() }); }
 }
 
-const KEYS = { Tab: 9, Enter: 13, Escape: 27 };
+const KEYS = { Tab: 9, Enter: 13, Escape: 27, ArrowRight: 39 };
 
 async function press(cdp, key) {
   const vk = KEYS[key] || key.toUpperCase().charCodeAt(0);
@@ -197,6 +197,22 @@ async function main() {
     await wait(1200);
     await clickAt(cdp, buttonEl('All'));
     await wait(1000);
+    await clickAt(cdp, buttonEl('Present'));               // present, one item at a time
+    await wait(1600);
+    await press(cdp, 'ArrowRight');
+    await wait(1500);
+    await press(cdp, 'ArrowRight');
+    await wait(1500);
+    await press(cdp, 'Escape');
+    await wait(700);
+    await clickAt(cdp, buttonEl('Study'));                 // study: a card, its answer
+    await wait(1300);
+    await clickAt(cdp, `document.querySelector('[data-field=show-answer]')`);
+    await wait(1400);
+    await clickAt(cdp, `document.querySelector('[data-field=knew-it]')`);
+    await wait(1300);
+    await clickAt(cdp, `document.querySelector('[data-field=end-study]')`);
+    await wait(700);
     await pick(cdp, 'themePick', 'dark');                  // themes
     await wait(1300);
     await pick(cdp, 'themePick', 'blueprint');
