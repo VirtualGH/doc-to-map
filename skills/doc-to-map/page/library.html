@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="{{lang}}">
+<meta charset="utf-8">
+<!--
+Library made with doc-to-map {{version}}: {{repo}}
+
+The maps' content belongs to whoever wrote them. The page code (style and scripts) is under the MIT License:
+
+MIT License
+
+Copyright (c) 2026 Andrea Fantini
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The fonts embedded in the style, Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono,
+are under the SIL Open Font License, Version 1.1:
+
+{{fontlicence}}
+-->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="generator" content="doc-to-map library {{version}}">
+<title>{{title}}</title>
+<style id="dtm-style">
+/*@style@*/
+</style>
+<div class="lib">
+  <header class="libtop">
+    <div>
+      <p class="eyebrow" id="eyebrow"></p>
+      <h1 id="heading"></h1>
+    </div>
+    <label class="pick"><span class="cap" data-t="theme">Theme</span><select class="btn" id="themePick"></select></label>
+  </header>
+  <input id="search" type="search" autocomplete="off" spellcheck="false" aria-label="Search every map" placeholder="Search every map" data-t-aria="libSearch" data-t-placeholder="libSearch">
+  <section class="results" id="results" aria-live="polite" hidden></section>
+  <section class="libpart">
+    <h2 data-t="libMaps">Maps</h2>
+    <div class="cards" id="cards"></div>
+  </section>
+  <section class="libpart" id="sharedPart">
+    <h2 data-t="libShared">Shared ideas</h2>
+    <p class="note" data-t="libSharedNote">Items with the same name in more than one map.</p>
+    <ul class="ideas" id="ideas"></ul>
+  </section>
+  <p class="credit"><a id="credit" href="{{repo}}" target="_blank" rel="noopener noreferrer" data-t="libCredit">Made with doc-to-map</a></p>
+</div>
+
+<script type="application/json" id="dtm-library">/*@data@*/</script>
+<script>
+/*@script@*/
+</script>

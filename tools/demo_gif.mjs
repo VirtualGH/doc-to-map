@@ -191,8 +191,22 @@ async function main() {
     await wait(1900);
     await clickAt(cdp, buttonEl('Focus'));
     await wait(500);
-    await pick(cdp, 'layoutPick', 'around');               // All around layout
-    await wait(1900);
+    await clickAt(cdp, nodeEl('Calvin cycle'));            // Ask Claude: a request for the next run
+    await wait(500);
+    await clickAt(cdp, `document.querySelector('[data-field=ask]')`);
+    await wait(900);
+    await clickAt(cdp, `document.querySelector('[data-field=ask-example]')`);
+    await wait(1000);
+    await clickAt(cdp, `document.querySelector('[data-field=ask-add]')`);
+    await wait(1600);
+    await pick(cdp, 'layoutPick', 'around');               // layouts: All around, Org chart, Timeline
+    await wait(1700);
+    await pick(cdp, 'layoutPick', 'org');
+    await wait(1500);
+    await pick(cdp, 'layoutPick', 'timeline');
+    await wait(1500);
+    await pick(cdp, 'layoutPick', 'sides');
+    await wait(600);
     await clickAt(cdp, buttonEl('1'));                     // levels
     await wait(1200);
     await clickAt(cdp, buttonEl('All'));
@@ -225,7 +239,9 @@ async function main() {
     proc.kill();
   }
 
-  // ffmpeg: each frame lasts until the next one, then a two-pass palette for a clean GIF.
+  // ffmpeg: each frame lasts until the next one, then a two-pass palette for a clean GIF. The browser
+  // sends the odd frame with an alpha channel; -reinit_filter 0 keeps one pixel format throughout
+  // (ffmpeg 9 fails on a change of format between frames).
   const list = rec.frames.slice(0, -1).map((f, i) =>
     `file '${f.file.replace(/\\/g, '/')}'\nduration ${((rec.frames[i + 1].t - f.t) / 1000).toFixed(3)}`).join('\n') +
     `\nfile '${rec.frames[rec.frames.length - 2].file.replace(/\\/g, '/')}'\n`;
@@ -233,8 +249,8 @@ async function main() {
   fs.writeFileSync(listFile, list);
   const vf = `fps=${FPS},scale=${GIF_W}:-1:flags=lanczos`;
   const pal = path.join(tmp, 'palette.png');
-  run('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', listFile, '-vf', vf + ',palettegen=stats_mode=diff', pal]);
-  run('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', listFile, '-i', pal,
+  run('ffmpeg', ['-y', '-v', 'error', '-reinit_filter', '0', '-f', 'concat', '-safe', '0', '-i', listFile, '-vf', vf + ',palettegen=stats_mode=diff', pal]);
+  run('ffmpeg', ['-y', '-v', 'error', '-reinit_filter', '0', '-f', 'concat', '-safe', '0', '-i', listFile, '-i', pal,
     '-lavfi', vf + ' [x]; [x][1:v] paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle', OUT]);
   console.log(`${OUT}: ${rec.frames.length - 1} frames, ${(fs.statSync(OUT).size / 1048576).toFixed(1)} MB`);
   fs.rmSync(tmp, { recursive: true, force: true });

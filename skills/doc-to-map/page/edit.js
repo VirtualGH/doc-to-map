@@ -13,6 +13,7 @@ const Edit = (() => {
   const UNDIRECTED = ['relates', 'contradicts']; // no arrow: B -> A is the same link as A -> B
   const MAX_LINK_LABEL = 80;
   const COLORS = 9; // the branch palette, --b1 to --b9 in style.css
+  const ASK_MAX = 500, INBOX_ITEM_MAX = 20, INBOX_MAX = 200; // the requests to Claude (same in dtm.py)
 
   // Why an edit was refused, by code. The page shows these in English; i18n.js has the same
   // codes in other languages (EditError keeps the code and its arguments).
@@ -47,7 +48,11 @@ const Edit = (() => {
     onlyBranchesTurn: () => 'Only branches (the root’s children) turn around the root.',
     linkToItself: () => 'An item can’t link to itself.',
     linkExists: () => 'Those two items already have that link.',
-    onlySuggestions: () => 'Only Claude’s suggestions can be accepted.'
+    onlySuggestions: () => 'Only Claude’s suggestions can be accepted.',
+    askEmpty: () => 'Write what you’d like Claude to do.',
+    askLong: (max) => 'Keep a request under ' + max + ' characters.',
+    askMany: (max) => 'That’s already ' + max + ' requests. Let Claude answer some first.',
+    askGone: () => 'That request is no longer in the inbox.'
   };
 
   class EditError extends Error {
@@ -139,7 +144,46 @@ const Edit = (() => {
       if (l.from === l.to) throw fail('broken', 'a link would point back to its own item.');
       if (!LINK_TYPES.includes(typeOf(l))) throw fail('unknownLinkType', l.type);
     });
+    (data.inbox || []).forEach((x) => {
+      if (!ids.has(x.node)) throw fail('broken', 'a request to Claude would point nowhere.');
+    });
+    if (data.answered && !(data.answered.items || []).every((x) => ids.has(x))) throw fail('broken', 'an answer would point nowhere.');
     return data;
+  }
+
+  // ---------------------------------------------------------------- the inbox
+
+  // A request to Claude on an item: Claude answers it later (/doc-to-map ask) with new items.
+  function ask(data, id, text, today) {
+    const d = copy(data);
+    const n = find(index(d), id);
+    const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (!t) throw fail('askEmpty');
+    if (t.length > ASK_MAX) throw fail('askLong', ASK_MAX);
+    const inbox = Array.isArray(d.inbox) ? d.inbox : [];
+    if (inbox.length >= INBOX_MAX || inbox.filter((x) => x.node === n.id).length >= INBOX_ITEM_MAX) {
+      throw fail('askMany', inbox.length >= INBOX_MAX ? INBOX_MAX : INBOX_ITEM_MAX);
+    }
+    const used = new Set(inbox.map((x) => x.id));
+    let k = 1;
+    while (used.has('a' + k)) k++;
+    d.inbox = inbox.concat([{ id: 'a' + k, node: n.id, ask: t, at: today }]);
+    return check(d);
+  }
+
+  function unask(data, askId) {
+    const d = copy(data);
+    const inbox = Array.isArray(d.inbox) ? d.inbox : [];
+    if (!inbox.some((x) => x.id === askId)) throw fail('askGone');
+    d.inbox = inbox.filter((x) => x.id !== askId);
+    return check(d);
+  }
+
+  // Drops ids from the answered record (deleted items), and the record when it's empty.
+  function dropAnswered(d, ids) {
+    if (!d.answered) return;
+    const items = (d.answered.items || []).filter((x) => !ids.has(x));
+    if (items.length) d.answered.items = items; else delete d.answered;
   }
 
   // ---------------------------------------------------------------- links
@@ -321,8 +365,10 @@ const Edit = (() => {
 
   // The page's view: Two sides keeps its offsets in view.positions; All around keeps its own
   // offsets and the branch angles in view.around, so switching never mixes them.
-  const LAYOUTS = ['sides', 'around'];
-  const aroundOn = (d) => !!(d.view && d.view.layout === 'around');
+  const LAYOUTS = ['sides', 'around', 'tree', 'org', 'timeline', 'fishbone']; // LAYOUTS in core.js and dtm.py
+  const OWN_VIEW = LAYOUTS.slice(1); // layouts that keep their offsets in view[layout]
+  const layoutIn = (d) => (d.view && LAYOUTS.includes(d.view.layout) ? d.view.layout : 'sides');
+  const aroundOn = (d) => layoutIn(d) === 'around';
 
   function viewOf(d) {
     if (!d.view || typeof d.view !== 'object') d.view = {};
@@ -334,18 +380,19 @@ const Edit = (() => {
     const v = d.view;
     if (!v) return d;
     if (v.positions && !Object.keys(v.positions).length) delete v.positions;
-    if (v.around) {
-      ['positions', 'angles'].forEach((k) => { if (v.around[k] && !Object.keys(v.around[k]).length) delete v.around[k]; });
-      if (!Object.keys(v.around).length) delete v.around;
-    }
+    OWN_VIEW.forEach((mode) => {
+      if (!v[mode]) return;
+      ['positions', 'angles'].forEach((k) => { if (v[mode][k] && !Object.keys(v[mode][k]).length) delete v[mode][k]; });
+      if (!Object.keys(v[mode]).length) delete v[mode];
+    });
     return d;
   }
 
-  // Offsets in both layouts, and branch angles.
+  // Offsets in every layout, and branch angles.
   function dropPositions(d, ids) {
     const v = d.view;
     if (!v) return;
-    [v.positions, v.around && v.around.positions, v.around && v.around.angles].forEach((store) => {
+    [v.positions, v.around && v.around.angles].concat(OWN_VIEW.map((mode) => v[mode] && v[mode].positions)).forEach((store) => {
       if (store) ids.forEach((id) => { delete store[id]; });
     });
     tidyView(d);
@@ -404,10 +451,11 @@ const Edit = (() => {
     d.nodes = d.nodes.filter((m) => !ids.has(m.id));
     dropLinks(d, ids);
     if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => !ids.has(x.node));
+    dropAnswered(d, ids);
     if (d.study) ids.forEach((x) => { delete d.study[x]; });
     dropPositions(d, ids);
     if (d.view && Array.isArray(d.view.collapsed)) d.view.collapsed = d.view.collapsed.filter((x) => !ids.has(x));
-    const dropped = gone.filter((m) => m.origin !== 'user' && !m.stale).map((m) => removedEntry(m));
+    const dropped = gone.filter((m) => m.origin !== 'user' && !m.stale && !m.asked).map((m) => removedEntry(m));
     if (dropped.length) d.removed = (d.removed || []).concat(dropped);
     return { data: check(d), next, count: gone.length };
   }
@@ -441,10 +489,11 @@ const Edit = (() => {
     d.nodes = d.nodes.filter((m) => m !== n);
     dropLinks(d, new Set([n.id]));
     if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => x.node !== n.id);
+    dropAnswered(d, new Set([n.id]));
     if (d.study) delete d.study[n.id];
     dropPositions(d, inside.map((c) => c.id).concat([n.id]));
     if (d.view && Array.isArray(d.view.collapsed)) d.view.collapsed = d.view.collapsed.filter((x) => x !== n.id);
-    if (n.origin !== 'user' && !n.stale) d.removed = (d.removed || []).concat([removedEntry(n, into.id)]);
+    if (n.origin !== 'user' && !n.stale && !n.asked) d.removed = (d.removed || []).concat([removedEntry(n, into.id)]);
     flatten(d, t);
     return { data: check(d), next: (inside[0] || into).id, count: inside.length };
   }
@@ -466,6 +515,7 @@ const Edit = (() => {
   function clearRefresh(data) {
     const d = copy(data);
     delete d.refresh;
+    delete d.answered;
     return d;
   }
 
@@ -591,11 +641,11 @@ const Edit = (() => {
     const d = copy(data);
     find(index(d), id);
     const x = Math.round(Number(xy[0]) || 0), y = Math.round(Number(xy[1]) || 0);
-    const v = viewOf(d);
+    const v = viewOf(d), mode = layoutIn(d);
     let pos;
-    if (aroundOn(d)) {
-      v.around = Object.assign({}, v.around);
-      pos = v.around.positions = Object.assign({}, v.around.positions);
+    if (mode !== 'sides') {
+      v[mode] = Object.assign({}, v[mode]);
+      pos = v[mode].positions = Object.assign({}, v[mode].positions);
     } else {
       pos = v.positions = Object.assign({}, v.positions);
     }
@@ -607,11 +657,13 @@ const Edit = (() => {
   function resetPositions(data) {
     const d = copy(data);
     if (!d.view) return d;
-    if (aroundOn(d)) delete d.view.around; else delete d.view.positions;
+    const mode = layoutIn(d);
+    if (mode === 'sides') delete d.view.positions; else delete d.view[mode];
     return d;
   }
 
-  // 'sides' (the default, left and right of the root) or 'around' (branches all around it).
+  // One of LAYOUTS: 'sides' (the default, left and right of the root), 'around' (branches all
+  // around it), 'tree' (all on the right), 'org' (top-down), 'timeline' or 'fishbone'.
   function setLayout(data, layout) {
     if (!LAYOUTS.includes(layout)) throw fail('unknownLayout', layout);
     const d = copy(data);
@@ -794,6 +846,7 @@ const Edit = (() => {
     const linkLine = (l) => '- ' + refId(l.from) + ' -> ' + refId(l.to) + ' · ' + typeOf(l) + (l.label ? ' · ' + q(l.label) : '');
     const linksAdded = (data.links || []).filter((l) => l.origin === 'user').map(linkLine);
     const linksRemoved = (data.removedLinks || []).map((r) => linkLine(r) + (r.suggested ? ' (Claude\'s suggestion)' : ''));
+    const asks = (data.inbox || []).map((x) => '- @' + x.id + ' on ' + refId(x.node) + ': ' + q(x.ask));
 
     const meta = data.meta || {};
     const out = ['Changes in the doc-to-map map ' + q(meta.title)];
@@ -806,7 +859,8 @@ const Edit = (() => {
     }
     const sections = [['Preset changed by the user', preset], ['Added by the user', added], ['Changed by the user', changed], ['Moved by the user', moved],
       ['Reordered by the user', reordered], ['Removed by the user', removed], ['Notes by the user', notes],
-      ['Links added by the user', linksAdded], ['Links removed by the user', linksRemoved]];
+      ['Links added by the user', linksAdded], ['Links removed by the user', linksRemoved],
+      ['Requests to Claude (answer them with /doc-to-map ask)', asks]];
     if (sections.some((s) => s[1].length)) {
       sections.forEach(([title, lines]) => { if (lines.length) out.push('', title + ':', ...lines); });
     } else {
@@ -874,7 +928,8 @@ const Edit = (() => {
     EditError, MESSAGES, History, TRACKED, FIELDS, MAX_LABEL, LINK_TYPES, UNDIRECTED, MAX_LINK_LABEL,
     copy, check, addChild, addSibling, update, remove, dissolve, move, setSide, setPosition, resetPositions,
     setLayout, setAngle, setColor, setPreset, COLORS, LAYOUTS, addLink, updateLink, removeLink, acceptLink, sameLink,
-    clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash
+    clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash,
+    ask, unask, ASK_MAX
   };
 })();
 

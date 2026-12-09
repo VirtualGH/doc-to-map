@@ -240,6 +240,9 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .ctag.updated { background: var(--tag-updated); }
 .ctag.moved { background: var(--tag-moved); }
 .ctag.stale { color: var(--muted); background: none; border: 1px dotted var(--muted); }
+.ctag.answer { background: var(--tag-moved); }
+/* A request waiting for Claude: a word tag after the label. */
+.ctag.askmark { color: var(--on-accent); background: var(--accent); }
 .node.stale .sel > span:not(.ctag), .node.stale .sel > b { opacity: .7; }
 .node.stale .sel, .node.stale .tog { border-style: dotted !important; }
 .node .rename {
@@ -391,6 +394,22 @@ button.o-sel:hover { border-color: var(--line); }
 }
 .field input, .field select { height: 34px; padding-block: 0; }
 .field textarea, .copybox { resize: vertical; }
+/* Ask Claude: the form, and the item's requests waiting for an answer. */
+.askform { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 2px; background: var(--bg); }
+.askform h3, .asks h3 { margin: 0; }
+.askform .chips { gap: 6px; }
+.askform textarea {
+  width: 100%; min-width: 0; min-height: 70px; padding: 6px 8px; resize: vertical; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 2px; font: 400 16px/1.5 var(--font-body);
+}
+.asks { display: grid; gap: 6px; padding: 8px 10px; border-left: 3px dashed var(--accent); background: var(--bg); }
+.asks ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.asks li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.asks .x {
+  flex: none; width: 30px; height: 30px; padding: 0; cursor: pointer; font: 400 18px/1 var(--font-body);
+  color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 2px;
+}
+.asks .x:hover, .asks .x:focus-visible { color: var(--ink); border-color: var(--ink); }
 .copybox { font: 400 13px/1.5 var(--font-mono); }
 .panel ul.links { gap: 8px; }
 .linkrow { display: grid; gap: 4px; }

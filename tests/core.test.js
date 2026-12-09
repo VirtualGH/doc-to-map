@@ -266,3 +266,107 @@ test('hay collects the searchable text', () => {
   const h = Core.hay({ label: 'Rubisco', text: 'Fixes CO2', list: ['Enzyme'], facts: [['Where', 'Stroma']], tags: ['Exam'] });
   assert.strictEqual(h, 'rubisco fixes co2 enzyme where stroma exam');
 });
+
+// ---------------------------------------------------------------- Right-hand tree, Org chart, Timeline, Fishbone
+
+const top = (n) => n.ty - n.h / 2, bottom = (n) => n.ty + n.h / 2;
+
+test('Right-hand tree: every branch on the right, no overlaps, on many maps', () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    const t = randomTree(seed, 1 + (seed % 12));
+    const { shown } = Core.layout(t, false, { mode: 'tree' });
+    assert.deepStrictEqual(overlaps(shown), [], 'seed ' + seed);
+    assert.ok(shown.every((n) => n.depth === 0 || (n.dir === 'right' && n.tx >= n.parent.tx + n.parent.w)), 'seed ' + seed);
+  }
+});
+
+test('Org chart: no overlaps; rows below their parent, lists of leaves under it', () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    const t = randomTree(seed, 1 + (seed % 12));
+    const { shown } = Core.layout(t, false, { mode: 'org' });
+    assert.deepStrictEqual(overlaps(shown), [], 'seed ' + seed);
+    shown.filter((n) => n.depth > 0).forEach((n) => {
+      assert.ok(top(n) >= bottom(n.parent) + (n.listed ? 0 : 20), 'seed ' + seed + ': ' + n.id + ' is below its parent');
+      if (n.listed) assert.strictEqual(n.tx, n.parent.tx + Core.INDENT, n.id + ' is indented under its parent');
+      else assert.ok(n.parent.kids.every((c) => !c.listed), 'a row is all rows');
+    });
+    // One level, one row: row items of the same depth share their middle line.
+    const byDepth = new Map();
+    shown.filter((n) => !n.listed).forEach((n) => {
+      if (!byDepth.has(n.depth)) byDepth.set(n.depth, new Set());
+      byDepth.get(n.depth).add(n.ty);
+    });
+    byDepth.forEach((ys, d) => assert.strictEqual(ys.size, 1, 'seed ' + seed + ': level ' + d + ' is one row'));
+  }
+});
+
+test('Timeline: branches in order along the line, above and below in turn, nothing across it', () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    const t = randomTree(seed, 1 + (seed % 12));
+    const { shown } = Core.layout(t, false, { mode: 'timeline' });
+    assert.deepStrictEqual(overlaps(shown), [], 'seed ' + seed);
+    t.root.kids.forEach((b, i) => {
+      const above = i % 2 === 0;
+      shownOf(b).forEach((n) => assert.ok(above ? bottom(n) <= -20 : top(n) >= 20, 'seed ' + seed + ': ' + n.id + ' stays on its side'));
+      if (i) assert.ok(b.tx > t.root.kids[i - 1].tx, 'seed ' + seed + ': ' + b.id + ' comes after the one before');
+    });
+    assert.ok(t.root.kids.every((b) => b.tx >= t.root.tx + t.root.w), 'the line starts at the root');
+  }
+});
+
+test('Fishbone: the head on the right, bones leftward in order, nothing on a bone or across the spine', () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    const t = randomTree(seed, 1 + (seed % 12));
+    const { shown } = Core.layout(t, false, { mode: 'fishbone' });
+    assert.deepStrictEqual(overlaps(shown), [], 'seed ' + seed);
+    const root = t.root;
+    const spine = (b) => b.tx + b.w / 2 + b.run;
+    root.kids.forEach((b, i) => {
+      const above = i % 2 === 0;
+      shownOf(b).forEach((n) => {
+        assert.ok(n.tx + n.w <= root.tx, 'seed ' + seed + ': ' + n.id + ' is left of the head');
+        assert.ok(above ? bottom(n) <= 0 : top(n) >= 0, 'seed ' + seed + ': ' + n.id + ' stays on its side');
+      });
+      if (i) assert.ok(spine(b) < spine(root.kids[i - 1]), 'seed ' + seed + ': ' + b.id + ' is further along the spine');
+      // The bone, from the spine to the branch: no other node on it.
+      const ex = b.tx + b.w / 2, ey = above ? bottom(b) : top(b);
+      for (let k = 1; k < 40; k++) {
+        const x = spine(b) + (ex - spine(b)) * k / 40, y = ey * k / 40;
+        shown.forEach((n) => {
+          if (n === b || n === root) return;
+          assert.ok(!(x > n.tx && x < n.tx + n.w && y > top(n) && y < bottom(n)), 'seed ' + seed + ': the bone of ' + b.id + ' crosses ' + n.id);
+        });
+      }
+    });
+  }
+});
+
+test('every layout keeps a dragged node with its subtree', () => {
+  ['tree', 'org', 'timeline', 'fishbone'].forEach((mode) => {
+    const t = sized(Core.buildTree(SAMPLE));
+    Core.layout(t, false, { mode });
+    const before = ['a2', 'a2x'].map((id) => [t.byId.get(id).tx, t.byId.get(id).ty]);
+    t.byId.get('a2').ox = 30;
+    t.byId.get('a2').oy = -10;
+    Core.layout(t, false, { mode });
+    const after = ['a2', 'a2x'].map((id) => [t.byId.get(id).tx, t.byId.get(id).ty]);
+    assert.deepStrictEqual(after, before.map(([x, y]) => [x + 30, y - 10]), mode);
+  });
+});
+
+test('layoutOptions and offsetsOf read the view of the layout in use', () => {
+  assert.deepStrictEqual(Core.layoutOptions(undefined), { mode: 'sides' });
+  assert.deepStrictEqual(Core.layoutOptions({ layout: 'around', around: { angles: { a: 90 } } }), { mode: 'around', angles: { a: 90 } });
+  assert.deepStrictEqual(Core.layoutOptions({ layout: 'nonsense' }), { mode: 'sides' });
+  const view = { layout: 'org', positions: { a: [1, 1] }, org: { positions: { b: [2, 2] } } };
+  assert.deepStrictEqual(Core.offsetsOf(view), { b: [2, 2] });
+  assert.deepStrictEqual(Core.offsetsOf(Object.assign({}, view, { layout: 'sides' })), { a: [1, 1] });
+  assert.deepStrictEqual(Core.offsetsOf({ layout: 'timeline' }), {});
+});
+
+function shownOf(n, out) {
+  out = out || [];
+  out.push(n);
+  if (Core.showsKids(n)) n.kids.forEach((c) => shownOf(c, out));
+  return out;
+}

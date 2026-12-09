@@ -288,6 +288,21 @@ class DataTest(unittest.TestCase):
             self.assertIn(f, found)
         data["view"] = {"around": []}
         self.assertIn("view.around must be an object", "\n".join(self._problems(data)))
+        data["view"] = {"layout": "fishbone", "org": {"positions": {"a1": [3, 4]}}, "timeline": {"positions": {"a1": [1, 2]}}}
+        dtm.validate_data(data)
+        data["view"] = {"layout": "org", "org": {"positions": {"a1": "here"}}, "tree": 3}
+        found = "\n".join(self._problems(data))
+        self.assertIn("view.org.positions must map node ids", found)
+        self.assertIn("view.tree must be an object", found)
+
+    def test_every_layout_line_and_view_trim(self):
+        for layout in ("tree", "org", "timeline", "fishbone"):
+            data = parse(OUTLINE.replace("title:", f"layout: {layout}\ntitle:", 1))
+            self.assertEqual(data["view"], {"layout": layout})
+            self.assertIn(f"\nlayout: {layout}\n", dtm.to_outline(data))
+        view = dtm.trim_view({"org": {"positions": {"a1": [1, 1], "gone": [2, 2]}}, "tree": {"positions": {"gone": [1, 1]}}},
+                             {"a1"}, lambda k: True, set())
+        self.assertEqual(view, {"org": {"positions": {"a1": [1, 1]}}})
 
     def test_validate_link_fields(self):
         data = parse()
@@ -372,7 +387,8 @@ class DataTest(unittest.TestCase):
         old["nodes"][2].update(edited=["label"], orig={"label": "Old A1", "status": None})
         old["view"] = {"positions": {"a1": [5, 5], "gone": [1, 1]}, "theme": "dark"}
         old["removed"] = [{"id": "gone", "label": "Gone"}, {"id": "b1", "label": "Back again"}]
-        old["inbox"] = [{"node": "a1", "ask": "why"}, {"node": "gone", "ask": "x"}]
+        old["inbox"] = [{"id": "q1", "node": "a1", "ask": "why", "at": "2026-11-23"},
+                        {"id": "q2", "node": "gone", "ask": "x", "at": "2026-11-23"}]
         old["removedLinks"] = [{"from": "a1", "to": "b1", "type": "blocks"}, {"from": "gone", "to": "a1", "type": "relates"}]
         new = parse()
         new["meta"]["id"] = old["meta"]["id"]
@@ -381,7 +397,7 @@ class DataTest(unittest.TestCase):
         self.assertEqual(new["view"], {"positions": {"a1": [5, 5]}, "theme": "dark"})
         self.assertEqual(new["removed"], [{"id": "gone", "label": "Gone"}])
         self.assertEqual(new["removedLinks"], [{"from": "a1", "to": "b1", "type": "blocks"}])
-        self.assertEqual(new["inbox"], [{"node": "a1", "ask": "why"}])
+        self.assertEqual(new["inbox"], [{"id": "q1", "node": "a1", "ask": "why", "at": "2026-11-23"}])
         self.assertEqual(new["nodes"][2]["orig"], {"label": "Old A1"}, "orig only for fields still edited")
         old["refresh"] = {"at": "2026-11-30", "since": "2026-11-23", "added": ["a1", "gone"], "moved": {"gone": "root"}}
         again = parse()

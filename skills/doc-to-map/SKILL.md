@@ -1,7 +1,7 @@
 ---
 name: doc-to-map
 description: Turn a document (md, txt, csv, pdf, docx, xlsx, pptx, image or transcript) or a topic into an interactive mind map saved as one offline HTML file, or a Mermaid mind map for Obsidian. Use when the user asks to map, mind-map, diagram, visualize or outline a document, notes or a topic.
-argument-hint: "<file or topic> [preset] [\"focus\"] [out <folder>] [around] [quiz] [mermaid] | import <file> | refresh <map.html> | checklist <map.html>"
+argument-hint: "<file or topic> [preset] [\"focus\"] [out <folder>] [around|tree|org|timeline|fishbone] [quiz] [mermaid] | import <file> | refresh <map.html> | ask <map.html> | library <folder> | join <maps…> | checklist <map.html>"
 license: MIT
 ---
 
@@ -12,12 +12,15 @@ You write a short outline. The scripts turn it into the page. Never write or edi
 **Scripts:** in `scripts/` inside this skill's base directory (`<skill>` below). Run them with `python3`, or on Windows with `py -3` (or `python`). They need only the standard library; `pypdf` and `Pillow`, if installed, make PDFs and images cheaper to read.
 
 ## Input
-- A file path → map that file. Text in quotes → the focus: what to keep and what to leave out. `out <folder>` → where to write (default: the file's folder). `around`, or the user wants the branches all around the centre → `layout: around` in the header; otherwise the map opens with branches left and right, and the user can switch in the page. `mermaid` → a Mermaid note instead of the page.
+- A file path → map that file. Text in quotes → the focus: what to keep and what to leave out. `out <folder>` → where to write (default: the file's folder). A shape (all around, a tree on the right, an org chart, a timeline, a fishbone) → `layout:` in the header (see **Write the outline**); otherwise the map opens with branches left and right, and the user can switch in the page. `mermaid` → a Mermaid note instead of the page.
 - A preset named by the user: study, paper, meeting, project, requirements, contract or process → `preset: <name>` in the header. Read `<skill>/presets/<name>.json` first: follow its `guide`, and use only its kinds and statuses. Never pick one yourself; without a name the map is generic. The user can also switch the preset in the page.
 - `quiz` → also write questions to check yourself with: `?` lines (see **Content rules**). The page's Study mode, the panel and the Anki export use them; without them the page makes its cards from the map's text.
 - A subject but no file ("map the French Revolution") → a **topic map** from your own knowledge: leave out `source:`, and the page says it isn't from a document.
 - An `.opml` file, or `import <file.md>` (a Markdown outline to take as it is) → **Import**, below; nothing to read or write yourself.
 - `refresh <map.html>`, or the user says a map's source changed → see **Refresh a map from its source**.
+- `ask <map.html>`, or the user wants you to answer the requests they left in a map (Ask Claude) → Read `<skill>/guides/ask.md` and follow it.
+- `library <folder>`, or the user wants one page for their maps → run `python3 "<skill>/scripts/library.py" "<folder>"` (add `--recursive` for subfolders, `--title "…"` if they name it). It writes `library.html` in the folder: a card per map, one search across them all (a result opens its map at the item; any map opens at an item with `map.html#<id>`), and the items with the same name in more than one map. Run it again after adding maps. Give the user the file's path.
+- `join <map.html> <map.html> … ["Title"] [by topic]`, or the user wants one map from several → Read `<skill>/guides/join.md` and follow it.
 - Nothing → ask for a file or a topic.
 
 ## Read the source
@@ -53,7 +56,7 @@ lang: en
     - Rubisco {kind=term} :: The enzyme that fixes CO2.
 ```
 
-- **Header** (`key: value` lines, then `---`): `title` (required); `subtitle`; `preset` (only when the user names one); `source` (the file name; one line per file; none for a topic map); `lang` (the document's language code, default `en`; the page's buttons are in Italian for `it`, English for any other); `focus` (the user's quoted text); `layout` (`around` or `sides`; only when asked for).
+- **Header** (`key: value` lines, then `---`): `title` (required); `subtitle`; `preset` (only when the user names one); `source` (the file name; one line per file; none for a topic map); `lang` (the document's language code, default `en`; the page's buttons are in Italian for `it`, English for any other); `focus` (the user's quoted text); `layout` (only when the user asks for a shape: `around` for all around the centre, `tree` for everything on the right, `org` for an org chart, `timeline`, `fishbone` for causes, `sides` for the default).
 - **Nodes:** `- Label {attributes} :: text`, indented 2 spaces per level. Exactly one top-level node, the root. Its children are the branches.
 - **Details**, one level deeper than their node: `+ list item`; `= Name: value` (a fact); `> more text` (a new paragraph); `~ note` (the user's own note, written in the page); `? Question :: Answer` (only with `quiz`); `-> #id type :: label` (a link to another node); `-> #id type suggested :: label` (a link you suggest: see **Content rules**).
 - **Attributes** (all optional, separated by spaces; quote values that contain spaces):
@@ -98,7 +101,7 @@ These are the user's work. Keep them exactly as they are unless the user asks ot
 
 To export a map (Markdown, OPML, JSON Canvas for Obsidian, Mermaid or JSON), point the user to the page's **Export** button; don't convert it yourself.
 
-When the user pastes text that starts with `Changes in the doc-to-map map`, it came from the page's **Copy for Claude** button. For a saved map, `python3 "<skill>/scripts/read.py" "<map.html>" --changes` prints the same text. A `Preset changed by the user` section means the map now uses that preset: use its kinds and statuses from then on (Read its file). If the text says `Not saved yet`, ask the user to save the map first (Save in Chrome or Edge; Download in other browsers, then replace the old file) before you change the file.
+When the user pastes text that starts with `Changes in the doc-to-map map`, it came from the page's **Copy for Claude** button. For a saved map, `python3 "<skill>/scripts/read.py" "<map.html>" --changes` prints the same text. A `Preset changed by the user` section means the map now uses that preset: use its kinds and statuses from then on (Read its file). A `Requests to Claude` section lists what they asked with Ask Claude: offer to answer it with `ask`. If the text says `Not saved yet`, ask the user to save the map first (Save in Chrome or Edge; Download in other browsers, then replace the old file) before you change the file.
 
 ## Change an existing map
 `python3 "<skill>/scripts/read.py" "<map.html>" -o "<name>.outline.txt"` writes the map's outline, with every node's id. Edit that file, keep the ids, then build it with `--force` once the user agrees. The build keeps what the outline doesn't hold (where the user moved things, folds and deleted nodes). A `layout:` line sets the layout: write `around` or `sides` when the user asks to switch; without the line the layout stays. Use `--ids` for just the tree of ids and labels, or `--json` for the raw data.
@@ -117,7 +120,7 @@ The source changed, and the map should follow it without losing the user's work.
    - A new item gets no `#id`, unless a link points to it.
    - Delete the lines of items that are no longer in the source.
    - The `//` lines at the end list items the user deleted and items kept for the user. If one of them is in the source again, give the item that id. They also list links the user deleted and suggestions they rejected: don't add those again.
-   - Keep the header's `id:`, `preset:` and `source:` lines; use that preset's kinds and statuses (Read its file unless it's generic). Add `layout:` only if the user asks for another layout; without it the map keeps the one they picked. Never write `origin=user`, `edited=`, `~` notes or a link's `user`: the user's work stays in the map, and the merge keeps it.
+   - Keep the header's `id:`, `preset:` and `source:` lines; use that preset's kinds and statuses (Read its file unless it's generic). Add `layout:` only if the user asks for another layout; without it the map keeps the one they picked. Never write `origin=user`, `edited=`, `asked=`, `~` notes or a link's `user`: the user's work stays in the map, and the merge keeps it.
 4. Run `python3 "<skill>/scripts/merge.py" "<map.html>" "<name>.outline.txt"`. It merges, keeps the old map as `<map.html>.bak`, deletes the outline and prints a report.
    - Exit 1: fix the problems it lists and run it again.
    - Exit 3: the outline looks like it lost ids (a new item has the label of one that left, or most items left). Add the missing ids and run it again. Use `--force` only if the change is real.

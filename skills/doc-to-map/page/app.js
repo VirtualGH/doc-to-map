@@ -110,6 +110,7 @@
   // check (needs the user's eye) or stale (no longer in the source).
   function changeOf(r) {
     if (r.stale) return 'stale';
+    if (data.answered && has(data.answered.items, r.id)) return 'answer';
     const rf = data.refresh;
     if (!rf) return null;
     if ((rf.conflicts && rf.conflicts[r.id]) || has(rf.undone, r.id) || has(rf.rehomed, r.id)) return 'check';
@@ -147,10 +148,12 @@
   const recs = new Map();      // node id -> its elements, reused across edits
   const openState = new Map(); // node id -> open; the fold state isn't saved
   let selectedId = null, editing = false, copyText = null, helpOpen = false, changesOpen = false, askDelete = null;
+  let asking = null;             // the id of the item whose Ask Claude form is open
   let linking = null;            // the "+ Link" form: { from, to, type, label }
   let focusId = null, focusSet = null; // focus mode: the item in focus, and the nodes it keeps lit
   const byId = (id) => (tree && tree.byId.get(id)) || null;
-  const aroundMode = () => !!(data.view && data.view.layout === 'around');
+  const layoutMode = () => Core.layoutName(data.view);
+  const aroundMode = () => layoutMode() === 'around';
   const layoutPick = $('layoutPick');
 
   if (window.innerWidth < NARROW) {
@@ -168,8 +171,8 @@
     nodes = tree.nodes;
     items = nodes.filter((n) => n.depth > 0);
     const v = data.view || {};
-    const positions = (aroundMode() ? v.around && v.around.positions : v.positions) || {};
-    layoutPick.value = aroundMode() ? 'around' : 'sides';
+    const positions = Core.offsetsOf(v);
+    layoutPick.value = layoutMode();
     nodes.forEach((n) => {
       if (n.depth > 0 && openState.has(n.id)) n.open = openState.get(n.id);
       const p = positions[n.id];
@@ -220,19 +223,23 @@
     else wrap.style.removeProperty('--c');
     const st = statusOf(r), kind = kindOf(r), change = changeOf(r);
     const tag = change ? el('span', 'ctag ' + change, T.tag[change]) : null;
+    const asked = asksOn(n.id).length;
+    const mark = asked ? el('span', 'ctag askmark', T.askTag) : null;
     if (n.depth === 0) {
       sel.replaceChildren(el('b', '', r.label));
+      if (mark) sel.append(mark);
       if (tag) sel.append(tag);
     } else {
       const parts = [];
       if (st) parts.push(el('span', 'dot ' + toneOf(st)));
       if (kind && kind.badge) parts.push(el('span', 'badge', kind.badge));
       parts.push(el('span', '', r.label));
+      if (mark) parts.push(mark);
       if (tag) parts.push(tag);
       sel.replaceChildren(...parts);
     }
-    sel.setAttribute('aria-label', [r.label, kind && kind.label, st && STATUSES[st].label, change && T.tag[change]]
-      .filter(Boolean).join(', '));
+    sel.setAttribute('aria-label', [r.label, kind && kind.label, st && STATUSES[st].label, change && T.tag[change],
+      asked && T.askMark].filter(Boolean).join(', '));
     const needTog = n.depth > 0 && n.kids.length > 0;
     if (needTog && !rec.tog) {
       rec.tog = button('tog', '', () => toggle(wrap.node));
@@ -320,9 +327,7 @@
       n.el.hidden = !vis;
       if (n.path) n.path.style.display = vis ? '' : 'none';
     });
-    const around = aroundMode() ? data.view.around || {} : null;
-    const res = Core.layout(tree, window.innerWidth < NARROW,
-      around ? { mode: 'around', angles: around.angles } : { mode: 'sides' });
+    const res = Core.layout(tree, window.innerWidth < NARROW, Core.layoutOptions(data.view));
     shown = res.shown;
     bounds = res.bounds;
     shown.forEach((n) => n.el.classList.toggle('left', n.depth > 0 && n.dir === 'left'));
@@ -387,10 +392,65 @@
       ' Q' + sx + ' ' + ey + ' ' + (sx + hx * r) + ' ' + ey + ' H' + ex);
   }
 
+  // Org chart: down from the parent's bottom, across, and down into the child's top.
+  function drawElbow(n) {
+    const p = n.parent;
+    const x1 = p.cx + p.w / 2, y1 = p.cy + p.h / 2, x2 = n.cx + n.w / 2, y2 = n.cy - n.h / 2;
+    const my = (y1 + y2) / 2;
+    const r = Math.min(CORNER, Math.abs(x2 - x1) / 2, Math.abs(my - y1), Math.abs(y2 - my));
+    if (r < 0.5) {
+      n.path.setAttribute('d', 'M' + x1 + ' ' + y1 + ' V' + my + ' H' + x2 + ' V' + y2);
+      return;
+    }
+    const sx = Math.sign(x2 - x1), sy = Math.sign(y2 - y1) || 1;
+    n.path.setAttribute('d', 'M' + x1 + ' ' + y1 + ' V' + (my - sy * r) + ' Q' + x1 + ' ' + my + ' ' + (x1 + sx * r) + ' ' + my +
+      ' H' + (x2 - sx * r) + ' Q' + x2 + ' ' + my + ' ' + x2 + ' ' + (my + sy * r) + ' V' + y2);
+  }
+
+  // Timeline: the line from the previous branch (or the root) to this one, and a tick up or
+  // down into it. Together the branches' paths make the whole line.
+  function drawAxis(n) {
+    const p = n.parent, prev = p.kids[p.kids.indexOf(n) - 1];
+    const y = p.cy, x0 = prev ? prev.cx + Core.INDENT / 2 : p.cx + p.w;
+    const tx = n.cx + Core.INDENT / 2, ty = n.grow === 'up' ? n.cy + n.h / 2 : n.cy - n.h / 2;
+    n.path.setAttribute('d', 'M' + x0 + ' ' + y + ' H' + tx + ' V' + ty);
+  }
+
+  // Fishbone: a bone's end on the spine and its end at the branch, where they are now.
+  function boneEnds(b) {
+    const above = b.grow === 'down';
+    const ex = b.cx + b.w / 2, ey = above ? b.cy + b.h / 2 : b.cy - b.h / 2;
+    return { sx: ex + (b.run || 0), sy: b.parent.cy, ex, ey };
+  }
+
+  // The spine from the previous bone (or the head) to this one, then the bone up or down.
+  function drawBone(n) {
+    const p = n.parent, prev = p.kids[p.kids.indexOf(n) - 1], e = boneEnds(n);
+    const x0 = prev ? boneEnds(prev).sx : p.cx;
+    n.path.setAttribute('d', 'M' + x0 + ' ' + e.sy + ' H' + e.sx + ' L' + e.ex + ' ' + e.ey);
+  }
+
+  // A cause: a short rib from its bone to its end.
+  function drawRib(n) {
+    const e = boneEnds(n.parent);
+    const t = (n.cy - e.sy) / ((e.ey - e.sy) || 1);
+    n.path.setAttribute('d', 'M' + (e.sx + t * (e.ex - e.sx)) + ' ' + n.cy + ' H' + (n.cx + n.w));
+  }
+
   function drawEdge(n) {
-    if (aroundMode()) {
+    const mode = layoutMode();
+    if (mode === 'around') {
       if (n.depth === 1) { drawSpoke(n); return; }
       if (n.grow === 'down' || n.grow === 'up') { drawSpine(n); return; }
+    } else if (mode === 'org') {
+      if (n.listed) drawSpine(n); else drawElbow(n);
+      return;
+    } else if (mode === 'timeline') {
+      if (n.depth === 1) drawAxis(n); else drawSpine(n);
+      return;
+    } else if (mode === 'fishbone') {
+      if (n.depth === 1) drawBone(n); else if (n.depth === 2) drawRib(n); else drawSpine(n);
+      return;
     }
     const p = n.parent;
     const toRight = n.cx + n.w / 2 >= p.cx + p.w / 2;
@@ -871,7 +931,8 @@
       if (j >= 0 && j < p.kids.length) moveTo(n, p.id, j);
     } else if ((key === 'ArrowLeft') === (n.dir === 'right')) {
       if (n.depth === 1) {
-        const next = attempt(() => Edit.setSide(data, n.id, n.dir === 'right' ? 'left' : 'right'));
+        // Only Two sides has sides to switch; in the other layouts a branch stays where it is.
+        const next = layoutMode() === 'sides' && attempt(() => Edit.setSide(data, n.id, n.dir === 'right' ? 'left' : 'right'));
         if (next) commit(next);
       } else {
         moveTo(n, p.parent.id, p.parent.kids.indexOf(p) + 1);
@@ -1091,7 +1152,7 @@
       if (b) focusNode(b.id);
       return;
     }
-    const list = n.grow === 'down' || n.grow === 'up';
+    const list = n.listed !== undefined ? n.listed : n.grow === 'down' || n.grow === 'up';
     const into = n.depth === 1 || !list ? GROW_KEY[n.grow] : n.dir === 'left' ? 'ArrowLeft' : 'ArrowRight';
     if (key === into) {
       if (!n.kids.length) return;
@@ -1101,12 +1162,14 @@
       focusNode(n.parent.id);
     } else {
       const m = nearest(n, n.depth === 1 ? root.kids : shown.filter((x) => x.depth === n.depth && x.branch === n.branch), key);
+      // Nothing that way: going back up a list (against the way it grows) reaches its parent.
       if (m) focusNode(m.id);
+      else if (list && key === BACK[GROW_KEY[n.grow]]) focusNode(n.parent.id);
     }
   }
 
   function navigate(n, key) {
-    if (aroundMode()) { navigateAround(n, key); return; }
+    if (layoutMode() !== 'sides' && layoutMode() !== 'tree') { navigateAround(n, key); return; }
     if (key === 'ArrowUp' || key === 'ArrowDown') {
       if (n.depth === 0) return;
       const down = key === 'ArrowDown';
@@ -1161,6 +1224,7 @@
       case 'l': case 'L': startLink(n); break;
       case 'f': case 'F': setFocus(focusId ? null : n.id); break;
       case 'p': case 'P': startPresent(); break;
+      case 'a': case 'A': openAsk(n.id); break;
       case '1': case '2': case '3': case '4': setLevel(Number(e.key)); break;
       case 'Escape': if (linking) { stopLink(); focusNode(n.id); } else mapEl.focus(); break;
       case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight': navigate(n, e.key); break;
@@ -1226,7 +1290,7 @@
   function select(n, scroll, panelToo) {
     const old = byId(selectedId);
     if (old) old.el.classList.remove('selected');
-    if (n.id !== selectedId) { helpOpen = false; copyText = null; changesOpen = false; askDelete = null; }
+    if (n.id !== selectedId) { helpOpen = false; copyText = null; changesOpen = false; askDelete = null; asking = null; }
     selectedId = n.id;
     n.el.classList.add('selected');
     recs.forEach((rec, id) => { rec.sel.tabIndex = id === n.id ? 0 : -1; });
@@ -1267,6 +1331,7 @@
     else if (changesOpen) renderChanges();
     else if (askDelete !== null) renderAskDelete(n);
     else if (linking) renderLinkForm();
+    else if (asking === n.id && !editing) renderAskForm(n);
     else if (editing) renderForm(n);
     else renderRead(n);
     $('changes').setAttribute('aria-pressed', String(changesOpen));
@@ -1300,8 +1365,86 @@
     focus.setAttribute('aria-pressed', String(!!focusId));
     bar.append(focus);
     if (Study.items(data, n.id).length) bar.append(button('btn small', T.studyThis, () => startStudy(n.id), 'study'));
+    const askBtn = button('btn small', T.askClaude, () => openAsk(asking === n.id ? null : n.id), 'ask');
+    askBtn.setAttribute('aria-pressed', String(asking === n.id));
+    bar.append(askBtn);
     if (n.depth > 0) bar.append(button('btn small danger', T.remove, () => removeNode(byId(n.id)), 'remove'));
     return bar;
+  }
+
+  // ---------------------------------------------------------------- Ask Claude
+
+  const asksOn = (id) => (data.inbox || []).filter((x) => x.node === id);
+
+  function openAsk(id) {
+    finishTyping();
+    editing = false;
+    helpOpen = false;
+    copyText = null;
+    changesOpen = false;
+    asking = id;
+    renderPanel();
+    const box = panel.querySelector('[data-field="ask-text"]');
+    if (box) box.focus({ preventScroll: true });
+  }
+
+  function renderAskForm(n) {
+    panel.append(heading(n), el('h2', '', n.raw.label), actions(n));
+    const form = el('div', 'askform');
+    form.append(el('h3', '', T.askClaude), el('p', 'origin', T.askIntro));
+    const box = el('textarea');
+    box.dataset.field = 'ask-text';
+    box.rows = 3;
+    box.maxLength = Edit.ASK_MAX;
+    box.placeholder = T.askPlaceholder;
+    box.setAttribute('aria-label', T.askClaude);
+    const quick = el('div', 'chips askquick');
+    T.askQuick.forEach(([key, name, sentence]) => {
+      if (key === 'check' && META.topic) return; // a topic map has no source to check
+      quick.append(button('btn small', name, () => { box.value = sentence; box.focus(); }, 'ask-' + key));
+    });
+    const add = () => addAsk(n.id, box.value);
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); add(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); openAsk(null); focusNode(n.id); }
+    });
+    const bar = el('div', 'actions');
+    bar.append(button('btn small primary', T.askAdd, add, 'ask-add'),
+      button('btn small', T.cancel, () => { openAsk(null); focusNode(n.id); }, 'ask-cancel'));
+    form.append(quick, box, bar);
+    panel.append(form);
+    askList(n);
+  }
+
+  // The item's requests waiting for Claude, each with a button to take it back.
+  function askList(n) {
+    const asks = asksOn(n.id);
+    if (!asks.length) return;
+    const box = el('div', 'asks');
+    box.append(el('h3', '', T.askedClaude));
+    const ul = el('ul');
+    asks.forEach((x) => {
+      const li = el('li', '', x.ask);
+      const del = button('x', '×', () => removeAsk(x.id), 'ask-remove');
+      del.title = T.askRemove;
+      del.setAttribute('aria-label', T.askRemove + ': ' + x.ask);
+      li.append(del);
+      ul.append(li);
+    });
+    box.append(ul, el('p', 'origin', T.askWaiting));
+    panel.append(box);
+  }
+
+  function addAsk(id, text) {
+    const next = attempt(() => Edit.ask(data, id, text, todayIso()));
+    if (!next) return;
+    asking = null;
+    if (commit(next, { panel: true })) message(T.askAdded(fileName()), { actions: [[T.undo, undo]], tag: 'undo' });
+  }
+
+  function removeAsk(askId) {
+    const next = attempt(() => Edit.unask(data, askId));
+    if (next && commit(next, { panel: true })) message(T.askRemoved, { actions: [[T.undo, undo]], tag: 'undo' });
   }
 
   // The Preset menu (in the root's panel): the kinds and statuses the map uses. Shown when the
@@ -1360,7 +1503,8 @@
       if (kind) s.append(el('span', 'badge', kind.label));
       panel.append(s);
     }
-    if (r.origin === 'claude' && !META.topic) panel.append(el('p', 'origin', T.byClaude));
+    if (r.asked) panel.append(el('p', 'origin', (META.topic ? T.answerToTopic : T.answerTo)(r.asked)));
+    else if (r.origin === 'claude' && !META.topic) panel.append(el('p', 'origin', T.byClaude));
     if (r.origin === 'user') panel.append(el('p', 'origin', T.byUser));
     if (r.origin !== 'user' && r.edited && r.edited.length) {
       const names = r.edited.map((f) => T.fieldNames[f] || f);
@@ -1407,6 +1551,7 @@
       box.append(el('h3', '', T.notes), ...paragraphs(r.notes));
       panel.append(box);
     }
+    askList(n);
 
     linkList(n, false);
     if (n.kids.length) {
@@ -1753,6 +1898,7 @@
     const look = new Set(Object.keys(rf.conflicts || {}).concat(rf.undone || [], rf.rehomed || []));
     nodes.forEach((m) => { if (m.raw.stale) look.add(m.id); });
     return {
+      answers: inMap(new Set((data.answered || {}).items || [])),
       look: inMap(look),
       added: inMap(new Set(rf.added || [])),
       updated: inMap(new Set(Object.keys(rf.updated || {}))),
@@ -1763,7 +1909,7 @@
 
   function changeCount() {
     const g = changeGroups(), seen = new Set();
-    [g.look, g.added, g.updated, g.moved].forEach((list) => list.forEach((m) => seen.add(m.id)));
+    [g.answers, g.look, g.added, g.updated, g.moved].forEach((list) => list.forEach((m) => seen.add(m.id)));
     return seen.size + g.removed.length;
   }
 
@@ -1790,6 +1936,7 @@
   function renderChanges() {
     const rf = data.refresh || {}, g = changeGroups();
     panel.append(el('h2', '', T.changes));
+    if (data.answered) panel.append(el('p', '', T.answeredOn(data.answered.at || '')));
     if (data.refresh) panel.append(el('p', '', T.refreshedOn(rf.at || '', rf.since || '')));
     const group = (title, list, note) => {
       if (!list.length) return;
@@ -1803,6 +1950,7 @@
       });
       panel.append(el('h3', '', title), ul);
     };
+    group(T.groupAnswers, g.answers, (m) => m.raw.asked || '');
     group(T.groupLook, g.look, (m) => T.tag[changeOf(m.raw)] || '');
     group(T.groupAdded, g.added);
     group(T.groupUpdated, g.updated, (m) => Object.keys(rf.updated[m.id]).map((f) => T.fieldNames[f] || f).join(', '));
@@ -1814,7 +1962,7 @@
     }
     if (rf.dropped) panel.append(el('p', 'origin', T.dropped(rf.dropped)));
     const bar = el('div', 'actions');
-    if (data.refresh) bar.append(button('btn small', T.markSeen, markSeen, 'mark-seen'));
+    if (data.refresh || data.answered) bar.append(button('btn small', T.markSeen, markSeen, 'mark-seen'));
     bar.append(button('btn small', T.close, () => toggleChanges(false), 'close-changes'));
     panel.append(bar);
   }
@@ -2811,7 +2959,7 @@
   $('resetLayout').addEventListener('click', resetLayout);
   layoutPick.addEventListener('change', () => {
     const next = attempt(() => Edit.setLayout(data, layoutPick.value));
-    if (!next) { layoutPick.value = aroundMode() ? 'around' : 'sides'; return; }
+    if (!next) { layoutPick.value = layoutMode(); return; }
     commit(next);
     autoFit = true;
     fit();
@@ -2856,12 +3004,24 @@
 
   startDraft();
   render(false);
-  // Right after a refresh, the page opens on what changed, until the user marks it as seen.
-  if (data.refresh) {
+  // Right after a refresh or Claude's answers, the page opens on what changed, until the user
+  // marks it as seen.
+  if (data.refresh || data.answered) {
     changesOpen = true;
     renderPanel();
     updateChangesButton();
   }
+  // An address ending in #<item id> (the library's links) opens the map at that item.
+  function openFromHash() {
+    let id = '';
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
+    if (!id || !byId(id)) return;
+    if (studying) stopStudy();
+    if (presenting) stopPresent();
+    reveal(id);
+  }
+  openFromHash();
+  window.addEventListener('hashchange', openFromHash);
   updateSaveState();
 
   if (document.fonts && document.fonts.ready) {

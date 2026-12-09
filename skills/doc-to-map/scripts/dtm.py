@@ -21,7 +21,8 @@ PRESET_DIR = os.path.join(SKILL_DIR, "presets")
 
 FORMAT = "doc-to-map"
 SCHEMA = 1
-LAYOUTS = ("sides", "around")  # view.layout; LAYOUTS in edit.js
+LAYOUTS = ("sides", "around", "tree", "org", "timeline", "fishbone")  # view.layout; LAYOUTS in core.js and edit.js
+OWN_VIEW = LAYOUTS[1:]  # layouts that keep their drag offsets in view[layout].positions
 LINK_TYPES = ("relates", "depends-on", "blocks", "contradicts", "example-of", "supports")
 UNDIRECTED = ("relates", "contradicts")  # no arrow: B -> A is the same link as A -> B
 LINK_FLAGS = ("user", "suggested")  # outline words after a link's type: origin user, or Claude's suggestion
@@ -31,10 +32,12 @@ TONES = ("done", "partial", "todo", "open", "parked", "closed", "risk", "blocked
 HEADER_KEYS = ("title", "subtitle", "source", "lang", "focus", "layout", "preset", "imported", "built", "credit", "id")
 IMPORTED = ("opml", "md")  # imported: maps made by convert.py from another tool's file
 NODE_KEYS = ("id", "parent", "label", "text", "list", "facts", "quiz", "notes", "kind", "status", "tags",
-             "origin", "edited", "src", "side", "color", "closed", "stale")
+             "origin", "asked", "edited", "src", "side", "color", "closed", "stale")
 CONTENT = ("label", "text", "kind", "status", "tags", "list", "facts", "quiz")  # what a refresh reports as updated
 QUIZ_MAX, QUESTION_MAX, ANSWER_MAX = 5, 300, 1000  # Claude's questions on an item ('? Question :: Answer')
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+ASK_MAX, INBOX_ITEM_MAX, INBOX_MAX = 500, 20, 200  # requests to Claude left in the page (the inbox)
+ASK_RE = re.compile(r"^@([A-Za-z0-9][A-Za-z0-9_-]{0,63})\s*$")  # a block of answers.txt: '@a1'
 TRACKED = ("label", "text", "kind", "status", "tags")  # fields the page marks as edited (TRACKED in edit.js)
 REFRESH_LISTS = ("added", "stale", "undone", "rehomed")
 REFRESH_MAPS = ("updated", "moved", "conflicts")
@@ -317,7 +320,7 @@ def _parse_attrs(spec, lineno, node, problems):
             node[tok] = True
         elif not eq:
             problems.append(f"line {lineno}: unknown attribute '{tok}'.")
-        elif key in ("kind", "status", "origin"):
+        elif key in ("kind", "status", "origin", "asked"):
             node[key] = value
         elif key in ("tags", "edited"):
             node[key] = [t.strip() for t in value.split(",") if t.strip()]
@@ -417,6 +420,11 @@ def _check_node(nd, preset, topic, source_ids, problems):
             problems.append(f"{at}: origin must be one of: {', '.join(ORIGINS)}.")
         elif topic and nd["origin"] == "source":
             problems.append(f"{at}: this map has no source, so nothing in it can be origin=source.")
+    if "asked" in nd:
+        if not nd["asked"].strip() or len(nd["asked"]) > ASK_MAX:
+            problems.append(f"{at}: asked= needs the request, up to {ASK_MAX} characters.")
+        elif nd.get("origin", "claude" if topic else "source") != "claude":
+            problems.append(f"{at}: asked= goes only on Claude's answers (origin=claude).")
     if "side" in nd and _depth(nd) != 1:
         problems.append(f"{at}: left and right go only on branches (the root's children).")
     if "color" in nd and _depth(nd) == 0:
@@ -582,6 +590,9 @@ def validate_data(data):
             problems.append(f"{at}: src.box must be 8 hex characters.")
         if "stale" in n and not isinstance(n["stale"], bool):
             problems.append(f"{at}: stale must be true or false.")
+        if "asked" in n and not (isinstance(n["asked"], str) and n["asked"].strip() and "\n" not in n["asked"]
+                                 and len(n["asked"]) <= ASK_MAX and n.get("origin") == "claude"):
+            problems.append(f"{at}: asked must be one line of up to {ASK_MAX} characters, on an item with origin claude.")
     if len(roots) != 1:
         problems.append(f"The map must have exactly one root (a node without a parent); it has {len(roots)}.")
     for n in nodes:
@@ -628,6 +639,13 @@ def validate_data(data):
     study = data.get("study", {})
     if not (isinstance(study, dict) and all(k in ids and _study_ok(v) for k, v in study.items())):
         problems.append("study must map node ids to {seen, knew, last, ok}.")
+    problems += _inbox_problems(data.get("inbox", []), ids)
+    answered = data.get("answered")
+    if answered is not None and not (isinstance(answered, dict) and set(answered) <= {"at", "items"}
+                                     and isinstance(answered.get("at"), str) and DATE_RE.match(answered["at"])
+                                     and isinstance(answered.get("items"), list)
+                                     and all(x in ids for x in answered["items"])):
+        problems.append("answered must be {at: YYYY-MM-DD, items: [node ids]}.")
     refresh = data.get("refresh")
     if refresh is not None and not (isinstance(refresh, dict)
                                     and all(isinstance(refresh.get(k, []), list) for k in REFRESH_LISTS + ("removed",))
@@ -642,14 +660,15 @@ def validate_data(data):
             problems.append("view.positions must map node ids to [x, y].")
         if view.get("layout", "sides") not in LAYOUTS:
             problems.append(f"view.layout must be one of: {', '.join(LAYOUTS)}.")
-        around = view.get("around", {})
-        if not isinstance(around, dict):
-            problems.append("view.around must be an object.")
-        else:
-            if "positions" in around and not _offsets_ok(around["positions"]):
-                problems.append("view.around.positions must map node ids to [x, y].")
-            if "angles" in around and not (isinstance(around["angles"], dict)
-                                           and all(_is_number(a) for a in around["angles"].values())):
+        for mode in OWN_VIEW:
+            own = view.get(mode, {})
+            if not isinstance(own, dict):
+                problems.append(f"view.{mode} must be an object.")
+                continue
+            if "positions" in own and not _offsets_ok(own["positions"]):
+                problems.append(f"view.{mode}.positions must map node ids to [x, y].")
+            if mode == "around" and "angles" in own and not (isinstance(own["angles"], dict)
+                                                             and all(_is_number(a) for a in own["angles"].values())):
                 problems.append("view.around.angles must map branch ids to degrees.")
     if problems:
         raise MapError(problems)
@@ -666,8 +685,8 @@ def _offsets_ok(pos):
 
 
 def trim_view(view, ids, keep_offset, branches):
-    """The page's view for a new set of nodes: folds for nodes in `ids`, drag offsets (in both
-    layouts) for nodes in `ids` where keep_offset(id) holds, and All around angles only for
+    """The page's view for a new set of nodes: folds for nodes in `ids`, drag offsets (in every
+    layout) for nodes in `ids` where keep_offset(id) holds, and All around angles only for
     `branches` (the root's children)."""
     view = dict(view) if isinstance(view, dict) else {}
 
@@ -678,17 +697,19 @@ def trim_view(view, ids, keep_offset, branches):
                 del holder["positions"]
 
     offsets(view)
-    if isinstance(view.get("around"), dict):
-        around = dict(view["around"])
-        offsets(around)
-        if isinstance(around.get("angles"), dict):
-            around["angles"] = {k: v for k, v in around["angles"].items() if k in branches}
-            if not around["angles"]:
-                del around["angles"]
-        if around:
-            view["around"] = around
+    for mode in OWN_VIEW:
+        if not isinstance(view.get(mode), dict):
+            continue
+        own = dict(view[mode])
+        offsets(own)
+        if isinstance(own.get("angles"), dict):
+            own["angles"] = {k: v for k, v in own["angles"].items() if k in branches}
+            if not own["angles"]:
+                del own["angles"]
+        if own:
+            view[mode] = own
         else:
-            del view["around"]
+            del view[mode]
     if isinstance(view.get("collapsed"), list):
         view["collapsed"] = [k for k in view["collapsed"] if k in ids]
     return view
@@ -717,6 +738,9 @@ def carry_over(old, new):
     branches = {n["id"] for n in new["nodes"] if root is not None and n.get("parent") == root}
     new["view"] = keep_layout(trim_view(old.get("view"), ids, lambda k: True, branches), new.get("view"))
     new["inbox"] = [x for x in old.get("inbox") or [] if isinstance(x, dict) and x.get("node") in ids]
+    answered = trim_answered(old.get("answered"), ids)
+    if answered:
+        new["answered"] = answered
     study = old["study"] if isinstance(old.get("study"), dict) else {}
     new["study"] = {k: v for k, v in study.items() if k in ids}
     removed = [r for r in old.get("removed") or [] if isinstance(r, dict) and r.get("id") not in ids]
@@ -736,6 +760,14 @@ def carry_over(old, new):
     if refresh:
         new["refresh"] = refresh
     return True
+
+
+def trim_answered(answered, ids):
+    """The answered record with only the items still in the map; None if none is left."""
+    if not isinstance(answered, dict):
+        return None
+    items = [x for x in answered.get("items") or [] if x in ids]
+    return {"at": answered.get("at", ""), "items": items} if items else None
 
 
 def filter_refresh(refresh, ids):
@@ -836,6 +868,7 @@ def changes_text(data, file=None, unsaved=False):
         line = f"- {ref_id(ln.get('from'))} -> {ref_id(ln.get('to'))} · {ln.get('type', 'relates')}"
         return line + (f" · {q(ln['label'])}" if ln.get("label") else "")
 
+    asks = [f"- @{x.get('id')} on {ref_id(x.get('node'))}: {q(x.get('ask'))}" for x in data.get("inbox") or []]
     links_added = [link_line(ln) for ln in data.get("links") or [] if ln.get("origin") == "user"]
     links_removed = [link_line(r) + (" (Claude's suggestion)" if r.get("suggested") else "")
                      for r in data.get("removedLinks") or []]
@@ -853,7 +886,8 @@ def changes_text(data, file=None, unsaved=False):
     sections = (("Preset changed by the user", preset),
                 ("Added by the user", added), ("Changed by the user", changed), ("Moved by the user", moved),
                 ("Reordered by the user", reordered), ("Removed by the user", removed), ("Notes by the user", notes),
-                ("Links added by the user", links_added), ("Links removed by the user", links_removed))
+                ("Links added by the user", links_added), ("Links removed by the user", links_removed),
+                ("Requests to Claude (answer them with /doc-to-map ask)", asks))
     if any(lines for _, lines in sections):
         for title, lines in sections:
             if lines:
@@ -888,7 +922,7 @@ class Base:
         self.by_id = {n["id"]: n for n in nodes}
         self.removed = {r["id"]: r for r in data.get("removed") or [] if isinstance(r, dict) and r.get("id")}
         self.root = next(n["id"] for n in nodes if n.get("parent") is None)
-        self.ids = {n["id"] for n in nodes if n.get("origin") != "user" and not n.get("stale")} | {self.root}
+        self.ids = {n["id"] for n in nodes if not kept_item(n) and not n.get("stale")} | {self.root}
         self.parent = {self.root: None}
         for n in nodes:
             nid = n["id"]
@@ -949,6 +983,11 @@ class Base:
                 return
             for m in cycle:
                 self.parent[m] = self.nearest(self.by_id[m])
+
+
+def kept_item(n):
+    """An item a refresh keeps as it is, where it is: the user's, or Claude's answer to a request."""
+    return n.get("origin") == "user" or bool(n.get("asked"))
 
 
 def base_data(data):
@@ -1208,6 +1247,8 @@ def to_outline(data, ids=True):
         origin = n.get("origin")
         if origin and not (topic and origin == "claude"):
             attrs.append(f"origin={origin}")
+        if n.get("asked"):
+            attrs.append(f"asked={_quote(n['asked'])}")
         src = n.get("src") or {}
         if src.get("s") and source_pos.get(src["s"], "s1") != "s1":
             attrs.append(f"src={source_pos[src['s']]}")
@@ -1243,6 +1284,178 @@ def to_outline(data, ids=True):
 
     walk(kids[None][0], 0)
     return "\n".join(out) + "\n"
+
+
+def _inbox_problems(inbox, ids):
+    if not isinstance(inbox, list):
+        return ["inbox must be a list of requests."]
+    problems, seen, per_item = [], set(), {}
+    for i, x in enumerate(inbox):
+        if not (isinstance(x, dict) and set(x) <= {"id", "node", "ask", "at"}):
+            problems.append(f"inbox[{i}] must be {{id, node, ask, at}}.")
+            continue
+        if not (isinstance(x.get("id"), str) and ID_RE.match(x["id"])) or x.get("id") in seen:
+            problems.append(f"inbox[{i}]: the id must be unique, with only letters, digits, '-' and '_'.")
+        seen.add(x.get("id"))
+        if x.get("node") not in ids:
+            problems.append(f"inbox[{i}]: node must be an item of the map.")
+        ask = x.get("ask")
+        if not (isinstance(ask, str) and ask.strip() and len(ask) <= ASK_MAX):
+            problems.append(f"inbox[{i}]: ask must be text of up to {ASK_MAX} characters.")
+        if not (isinstance(x.get("at"), str) and DATE_RE.match(x["at"])):
+            problems.append(f"inbox[{i}]: at must be a date, YYYY-MM-DD.")
+        per_item[x.get("node")] = per_item.get(x.get("node"), 0) + 1
+    if len(inbox) > INBOX_MAX:
+        problems.append(f"The inbox has {len(inbox)} requests; the most is {INBOX_MAX}.")
+    if any(k > INBOX_ITEM_MAX for k in per_item.values()):
+        problems.append(f"An item has more than {INBOX_ITEM_MAX} requests.")
+    return problems
+
+
+def inbox_text(data):
+    """The requests to Claude, each with what Claude needs to answer it: the item's place, its
+    outline lines (text, details, anchor) and the names of what's inside it."""
+    meta = data["meta"]
+    by_id = {n["id"]: n for n in data["nodes"]}
+    kids = _children(data["nodes"])
+    names = [s["name"] for s in meta.get("sources", [])]
+    out = [f"Requests to Claude in the doc-to-map map {json.dumps(meta['title'], ensure_ascii=False)}",
+           f"Map id: {meta.get('id', '')}",
+           "Sources: " + (", ".join(f"s{i + 1} {n}" for i, n in enumerate(names)) if names
+                          else "none (a topic map: answer from your own knowledge)"),
+           f"Language: {meta.get('lang', 'en')} · preset: {data['preset']['id']}"]
+    inbox = data.get("inbox") or []
+    if not inbox:
+        return "\n".join(out + ["", "No requests: the inbox is empty."]) + "\n"
+    for x in inbox:
+        n = by_id[x["node"]]
+        path, p = [], n
+        while p is not None:
+            path.append(p["label"])
+            p = by_id.get(p.get("parent"))
+        one = {"format": FORMAT, "version": SCHEMA, "meta": dict(meta, title="-"), "preset": data["preset"],
+               "nodes": [dict(n, parent=None)], "links": []}
+        body = to_outline(one).partition("\n---\n")[2].rstrip("\n").split("\n")
+        out += ["", f"@{x['id']} · {x['at']} · {json.dumps(x['ask'], ensure_ascii=False)}",
+                "  on: " + " › ".join(reversed(path))]
+        out += ["  " + line for line in body]
+        inside = [c["label"] for c in kids.get(n["id"], [])]
+        if inside:
+            out.append("  inside: " + "; ".join(inside))
+    return "\n".join(out) + "\n"
+
+
+def parse_answers(text, data):
+    """answers.txt -> {request id: [nodes]} and the links, checked against the map. Each block
+    starts with '@<request id>'; its outline lines (indent 0 and deeper) become items under the
+    item the request is on: origin claude, asked = the request. Raises MapError."""
+    problems = []
+    lines = text.lstrip("\ufeff").splitlines()
+    inbox = {x["id"]: x for x in data.get("inbox") or []}
+    by_id = {n["id"]: n for n in data["nodes"]}
+    blocks, current = [], None
+    for i, raw in enumerate(lines):
+        s = raw.strip()
+        m = ASK_RE.match(s)
+        if m:
+            current = (m.group(1), i)
+            blocks.append(current)
+        elif s and not s.startswith("//") and current is None:
+            problems.append(f"line {i + 1}: answers start with a '@<request id>' line, such as @a1.")
+    if not blocks:
+        problems.append("No answers: write '@<request id>', then the items that answer it.")
+    preset = data["preset"]
+    source_ids = {s["id"] for s in data["meta"].get("sources", [])}
+    topic = not source_ids
+    used, done, answers, all_links = {n["id"] for n in data["nodes"]}, set(), {}, []
+    for k, (rid, start) in enumerate(blocks):
+        end = blocks[k + 1][1] if k + 1 < len(blocks) else len(lines)
+        at = f"line {start + 1}"
+        if rid not in inbox:
+            problems.append(f"{at}: @{rid} isn't a request in the inbox.")
+            continue
+        if rid in done:
+            problems.append(f"{at}: @{rid} is answered twice. Put all its items in one block.")
+            continue
+        done.add(rid)
+        # The block as an outline: a stand-in root on the '@' line, the block's lines under it.
+        fake = [""] * len(lines)
+        fake[start] = "- answers"
+        for j in range(start + 1, end):
+            fake[j] = "  " + lines[j] if lines[j].strip() else ""
+        block_problems = []
+        nodes, links = _parse_body(fake, 0, block_problems)
+        stand_in = nodes[0] if nodes else None
+        items = nodes[1:]
+        if not items:
+            block_problems.append(f"{at}: @{rid} has no items. Answer it with at least one '- ' line.")
+        for nd in items:
+            bad = [key for key in ("origin", "asked", "edited", "side", "color", "stale")
+                   if key in nd and (key != "origin" or nd[key] != "claude")]
+            if bad:
+                block_problems.append(f"line {nd['_line']}: {', '.join(sorted(set(bad)))} can't go on an answer.")
+            if "notes" in nd:
+                block_problems.append(f"line {nd['_line']}: '~' notes are the user's; put the answer in the text.")
+        for j in range(start + 1, end):
+            st = lines[j].strip()
+            if st and not st.startswith("//") and not (st == "-" or st.startswith("- ")) and \
+                    len(lines[j]) - len(lines[j].lstrip()) == 0:
+                block_problems.append(f"line {j + 1}: details go under an item; indent them two spaces.")
+        _assign_ids(items, block_problems, used)
+        for nd in items:
+            used.add(nd["id"])
+            if nd["id"] in by_id:
+                block_problems.append(f"line {nd['_line']}: #{nd['id']} is already an item of the map.")
+            nd.pop("origin", None)
+            _check_node(nd, preset, topic, source_ids, block_problems)
+        ids = {nd["id"] for nd in items} | set(by_id)
+        good_links = [ln for ln in links if ln["_from"] is not stand_in]  # unindented: reported above
+        out_links = _resolve_links(good_links, ids, block_problems)
+        problems += block_problems
+        if block_problems:
+            continue
+        ask = inbox[rid]["ask"].replace("\n", " ").strip()[:ASK_MAX]
+        out = []
+        for nd in items:
+            o = {"id": nd["id"], "parent": inbox[rid]["node"] if nd["_parent"] is stand_in else nd["_parent"]["id"],
+                 "label": nd["label"]}
+            for key in NODE_KEYS[3:]:
+                if key in nd:
+                    o[key] = nd[key]
+            o["origin"], o["asked"] = "claude", ask
+            if o.get("src"):
+                o["src"].setdefault("s", "s1")
+            out.append(o)
+        answers[rid] = out
+        all_links += out_links
+    if problems:
+        raise MapError(problems)
+    return answers, all_links
+
+
+def apply_answers(data, answers, links, today):
+    """Adds the answers to the map (after what's inside each asked item), takes the answered
+    requests out of the inbox and records the new items for the page's What changed view."""
+    data = json.loads(json.dumps(data))
+    order = {n["id"]: i for i, n in enumerate(data["nodes"])}
+    new_nodes, top = [], []
+    for rid, items in answers.items():
+        new_nodes += items
+        top += [n["id"] for n in items if n["parent"] in order]
+    data["nodes"] += new_nodes
+    used = {ln.get("id") for ln in data.get("links") or []}
+    k = 1
+    for ln in links:
+        while f"l{k}" in used:
+            k += 1
+        ln["id"] = f"l{k}"
+        used.add(ln["id"])
+        data.setdefault("links", []).append(ln)
+    data["inbox"] = [x for x in data.get("inbox") or [] if x["id"] not in answers]
+    old = (data.get("answered") or {}).get("items") or []
+    data["answered"] = {"at": today, "items": old + [x for x in top if x not in old]}
+    fill_defaults(data)
+    return validate_data(data)
 
 
 def _quiz_ok(quiz):
@@ -1386,6 +1599,30 @@ def render_page(data):
     missing = [k for k in parts if k not in template]
     if missing:
         raise MapError([f"page/template.html is missing {', '.join(missing)}."])
+    return re.sub(r"\{\{\w+\}\}|/\*@\w+@\*/", lambda m: parts.get(m.group(0), m.group(0)), template)
+
+
+LIBRARY_MARK = '<meta name="generator" content="doc-to-map library'
+
+
+def render_library(lib):
+    """Library data (library.py) -> the whole library page, built like a map's page."""
+    script = "\n".join(_read_page(name) for name in ("i18n.js", "library.js"))
+    style = font_css() + _read_page("style.css") + _read_page("library.css")
+    licence = _read_page(os.path.join("fonts", "OFL.txt")).strip()
+    if "</script" in script.lower() or "</style" in style.lower():
+        raise MapError(["The page code contains a closing </script> or </style> tag."])
+    parts = {
+        "{{lang}}": html.escape(lib.get("lang") or "en", quote=True),
+        "{{title}}": html.escape(lib["title"]),
+        "{{version}}": VERSION,
+        "{{repo}}": REPO,
+        "{{fontlicence}}": licence,
+        "/*@style@*/": style,
+        "/*@script@*/": script,
+        "/*@data@*/": _safe_json(lib),
+    }
+    template = _read_page("library.html")
     return re.sub(r"\{\{\w+\}\}|/\*@\w+@\*/", lambda m: parts.get(m.group(0), m.group(0)), template)
 
 

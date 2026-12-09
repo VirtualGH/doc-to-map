@@ -26,7 +26,7 @@ function map() {
       { id: 'b1', parent: 'b', label: 'B1' }
     ],
     links: [{ id: 'l1', from: 'a2x', to: 'b1', type: 'relates' }],
-    inbox: [{ node: 'a2x', ask: 'explain', at: '2026-11-23' }],
+    inbox: [{ id: 'a1', node: 'a2x', ask: 'explain', at: '2026-11-23' }],
     study: { a2x: { seen: 1 } },
     view: { positions: { a2: [10, 5], b1: [3, 3] } }
   };
@@ -407,7 +407,7 @@ test('changesText gives the same text as read.py --changes (shared fixture)', ()
   const want = fs.readFileSync(path.join(dir, 'changes.txt'), 'utf8').replace(/\r\n/g, '\n');
   assert.strictEqual(Edit.changesText(data, { file: 'notes.map.html' }), want);
   assert.match(Edit.changesText(data, { unsaved: true }), /\nMap id: fixture01\nNot saved yet/);
-  assert.match(Edit.changesText(map()), /\n\nNo changes: the map is as Claude built it\.\n$/);
+  assert.match(Edit.changesText(Object.assign(map(), { inbox: [] })), /\n\nNo changes: the map is as Claude built it\.\n$/);
 });
 
 test('pageText puts the escaped data in the page, and diskState reads it back', () => {
@@ -468,4 +468,54 @@ test('setPreset clears the kinds and statuses the new preset lacks, also in orig
   assert.strictEqual(back.meta.presetWas, undefined, 'back to the preset Claude built with');
   assert.doesNotMatch(Edit.changesText(back), /Preset changed/);
   throwsEdit(() => Edit.setPreset(d, { id: 'x' }), /preset is broken/);
+});
+
+test('ask adds a request to Claude on an item; unask takes it back', () => {
+  const before = map();
+  const d = Edit.ask(before, 'a1', '  Give   an example ', '2026-12-09');
+  assert.deepStrictEqual(d.inbox[1], { id: 'a2', node: 'a1', ask: 'Give an example', at: '2026-12-09' });
+  assert.deepStrictEqual(before, map(), 'the input is never changed');
+  const back = Edit.unask(d, 'a1');
+  assert.deepStrictEqual(back.inbox.map((x) => x.id), ['a2']);
+  assert.strictEqual(Edit.ask(back, 'b', 'more', '2026-12-09').inbox[1].id, 'a1', 'a free id is used again');
+  throwsEdit(() => Edit.ask(d, 'a1', '   ', '2026-12-09'), /Write what you’d like Claude to do/);
+  throwsEdit(() => Edit.ask(d, 'a1', 'x'.repeat(Edit.ASK_MAX + 1), '2026-12-09'), /under 500 characters/);
+  throwsEdit(() => Edit.ask(d, 'nope', 'x', '2026-12-09'), /no longer in the map/);
+  throwsEdit(() => Edit.unask(d, 'a9'), /no longer in the inbox/);
+  let full = map();
+  for (let i = 0; i < 19; i++) full = Edit.ask(full, 'a2x', 'q' + i, '2026-12-09');
+  throwsEdit(() => Edit.ask(full, 'a2x', 'one more', '2026-12-09'), /already 20 requests/);
+});
+
+test('deleting Claude’s answers drops them from the answered record, not into removed', () => {
+  const d = map();
+  d.nodes.push({ id: 'ans', parent: 'a1', label: 'An example', origin: 'claude', asked: 'Give an example' },
+    { id: 'ans2', parent: 'b1', label: 'Another', origin: 'claude', asked: 'More' });
+  d.answered = { at: '2026-12-09', items: ['ans', 'ans2'] };
+  const one = Edit.remove(d, 'ans').data;
+  assert.deepStrictEqual(one.answered.items, ['ans2']);
+  assert.strictEqual(one.removed, undefined, 'a refresh never brings an answer back, so it isn’t listed');
+  const both = Edit.dissolve(one, 'ans2').data;
+  assert.strictEqual(both.answered, undefined);
+  const seen = Edit.clearRefresh(Object.assign(map(), { answered: { at: '2026-12-09', items: ['a1'] }, refresh: { at: 'x' } }));
+  assert.strictEqual(seen.answered, undefined, 'Mark all as seen clears the answers too');
+  assert.strictEqual(seen.refresh, undefined);
+  throwsEdit(() => Edit.check(Object.assign(map(), { inbox: [{ id: 'a1', node: 'gone', ask: 'x', at: '2026-12-09' }] })), /point nowhere/);
+});
+
+test('each layout keeps its own drag offsets, and Reset layout clears only those', () => {
+  let d = Edit.setPosition(map(), 'a1', [5, 5]);
+  d = Edit.setLayout(d, 'org');
+  d = Edit.setPosition(d, 'a1', [7, -3]);
+  assert.deepStrictEqual(d.view.org.positions, { a1: [7, -3] });
+  assert.deepStrictEqual(d.view.positions.a1, [5, 5], 'Two sides keeps its own');
+  d = Edit.setLayout(d, 'fishbone');
+  d = Edit.setPosition(d, 'b1', [1, 2]);
+  const removed = Edit.remove(d, 'a').data;
+  assert.strictEqual(removed.view.org, undefined, 'deleting an item drops its offsets in every layout');
+  assert.deepStrictEqual(removed.view.fishbone.positions, { b1: [1, 2] });
+  const reset = Edit.resetPositions(d);
+  assert.strictEqual(reset.view.fishbone, undefined);
+  assert.deepStrictEqual(reset.view.org.positions, { a1: [7, -3] });
+  assert.deepStrictEqual(Edit.LAYOUTS, ['sides', 'around', 'tree', 'org', 'timeline', 'fishbone']);
 });

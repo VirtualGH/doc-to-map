@@ -343,7 +343,8 @@ class MergeTest(unittest.TestCase):
     def test_view_inbox_and_study_follow_the_nodes(self):
         data = build()
         data["view"] = {"positions": {"ps": [5, 5], "stroma": [1, 2], "water": [3, 3]}, "theme": "dark"}
-        data["inbox"] = [{"node": "water", "ask": "why"}, {"node": "ps", "ask": "how"}]
+        data["inbox"] = [{"id": "a1", "node": "water", "ask": "why", "at": "2026-11-23"},
+                         {"id": "a2", "node": "ps", "ask": "how", "at": "2026-11-23"}]
         data["study"] = {"water": {"seen": 1, "knew": 1, "last": "2026-12-01", "ok": True},
                          "ps": {"seen": 2, "knew": 0, "last": "2026-12-02", "ok": False}}
         text = replace(base_text(data), "    - Water {#water} :: Split for electrons.\n", "")
@@ -352,7 +353,7 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(node(new, "ps")["parent"], "terms")
         self.assertEqual(new["refresh"]["moved"], {"ps": "light"})
         self.assertEqual(new["view"], {"positions": {"stroma": [1, 2]}, "theme": "dark"})
-        self.assertEqual(new["inbox"], [{"node": "ps", "ask": "how"}])
+        self.assertEqual(new["inbox"], [{"id": "a2", "node": "ps", "ask": "how", "at": "2026-11-23"}])
         self.assertEqual(new["study"], {"ps": {"seen": 2, "knew": 0, "last": "2026-12-02", "ok": False}})
 
     def test_all_around_offsets_and_angles_follow_the_nodes(self):

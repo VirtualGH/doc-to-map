@@ -19,6 +19,18 @@ const Core = (() => {
   const ROUNDS = 3;      // rounds of moving blocks back in
   const COMPRESS = 0.9;  // free branches may sit this much closer than their even share, to stay put
   const CROSS = 2;       // what going past a pinned branch costs a free one (1 = a 45° move)
+  // Org chart, Timeline, Fishbone
+  const LAYOUTS = ['sides', 'around', 'tree', 'org', 'timeline', 'fishbone']; // view.layout; LAYOUTS in dtm.py
+  const ORG_GAP_X = 20;  // two subtrees side by side
+  const ORG_GAP_Y = 44;  // a parent's bottom to its children's row
+  const LIST_GAP = 8;    // a node's facing side to the first item of its list
+  const AXIS_GAP = 30;   // Timeline: the line to a branch
+  const AXIS_STEP = 28;  // Timeline: the least step along the line from one branch to the next
+  const BONE_RUN = 0.5;  // Fishbone: how far a bone leans back for each pixel it rises
+  const BONE_MIN = 64;   // Fishbone: the shortest bone (its rise)
+  const BONE_STEP = 40;  // Fishbone: the least step along the spine from one bone to the next
+  const RIB = 16;        // Fishbone: an item's end to its bone
+  const BLOCK_SPACE = 24; // two blocks on the same side of the line or spine
 
   // Flat node list (each with a parent id) -> linked tree, in document order.
   function buildTree(data) {
@@ -528,11 +540,166 @@ const Core = (() => {
     });
   }
 
-  // ---------------------------------------------------------------- both
+
+  // ---------------------------------------------------------------- Right-hand tree
+
+  // Two sides with every branch on the right: read top to bottom, like a table of contents.
+  function layoutTree(tree) {
+    layoutSides(tree, true);
+  }
+
+  // ---------------------------------------------------------------- Org chart
+
+  // The width each shown subtree needs. A node whose shown children are all leaves lists them
+  // in a column below it (orgList), so the chart doesn't get too wide; the others put their
+  // children in a row.
+  function orgWidth(n, levels) {
+    levels[n.depth] = Math.max(levels[n.depth] || 0, n.h);
+    n.orgList = false;
+    if (!showsKids(n)) { n.orgW = n.w; return n.orgW; }
+    if (n.depth > 0 && n.kids.every((c) => !showsKids(c))) {
+      n.orgList = true;
+      n.orgW = Math.max(n.w, INDENT + Math.max(...n.kids.map((c) => c.w)));
+      return n.orgW;
+    }
+    const row = n.kids.reduce((sum, c) => sum + orgWidth(c, levels), 0) + ORG_GAP_X * (n.kids.length - 1);
+    n.orgW = Math.max(n.w, row);
+    return n.orgW;
+  }
+
+  function placeOrg(n, left, levelY) {
+    n.ty = levelY[n.depth];
+    n.dir = 'right';
+    n.grow = 'down';
+    n.listed = false;
+    n.tx = left + (n.orgW - n.w) / 2;
+    if (!showsKids(n)) return;
+    if (n.orgList) {
+      n.tx = left;
+      let y = n.ty + n.h / 2 + LIST_GAP;
+      n.kids.forEach((c) => {
+        const h = rowH(c);
+        c.tx = n.tx + INDENT;
+        c.ty = y + h / 2;
+        c.dir = 'right';
+        c.grow = 'down';
+        c.listed = true;
+        y += h;
+      });
+      return;
+    }
+    const row = n.kids.reduce((sum, c) => sum + c.orgW, 0) + ORG_GAP_X * (n.kids.length - 1);
+    let x = left + (n.orgW - row) / 2;
+    n.kids.forEach((c) => { placeOrg(c, x, levelY); x += c.orgW + ORG_GAP_X; });
+    // Over the middle of its children, inside its own span.
+    const first = n.kids[0], last = n.kids[n.kids.length - 1];
+    const mid = (first.tx + first.w / 2 + last.tx + last.w / 2) / 2;
+    n.tx = Math.min(Math.max(mid - n.w / 2, left), left + n.orgW - n.w);
+  }
+
+  // Top-down: the root on top, each level a row below it.
+  function layoutOrg(tree) {
+    const root = tree.root, levels = [];
+    orgWidth(root, levels);
+    const levelY = [0];
+    for (let d = 1; d < levels.length; d++) levelY[d] = levelY[d - 1] + (levels[d - 1] || 0) / 2 + ORG_GAP_Y + (levels[d] || 0) / 2;
+    placeOrg(root, -root.orgW / 2, levelY);
+    const dx = -root.w / 2 - root.tx;
+    shownIn(root).forEach((n) => { n.tx += dx; });
+  }
+
+  // ---------------------------------------------------------------- Timeline and Fishbone
+
+  // A branch with what's inside it as a list, the branch's facing side at y = 0 and its left
+  // edge at x = 0: the list goes up (above the line) or down. Returns the block's width.
+  function listBlock(b, up) {
+    b.tx = 0;
+    b.ty = up ? -b.h / 2 : b.h / 2;
+    b.dir = 'right';
+    b.grow = up ? 'up' : 'down';
+    b.listed = false;
+    let y = b.h + LIST_GAP, right = b.w;
+    shownIn(b).slice(1).forEach((n) => {
+      const h = rowH(n);
+      n.tx = (n.depth - b.depth) * INDENT;
+      n.ty = up ? -(y + h / 2) : y + h / 2;
+      n.dir = 'right';
+      n.grow = b.grow;
+      n.listed = true;
+      right = Math.max(right, n.tx + n.w);
+      y += h;
+    });
+    return right;
+  }
+
+  // The root at the left end of a line; the branches along it in order, above and below in turn.
+  function layoutTimeline(tree) {
+    const root = tree.root, start = root.w / 2 + GAP_ROOT;
+    const end = { up: -Infinity, down: -Infinity };
+    let prev = null;
+    root.kids.forEach((b, i) => {
+      const up = i % 2 === 0, side = up ? 'up' : 'down';
+      const width = listBlock(b, up);
+      let x = Math.max(start, end[side] + BLOCK_SPACE);
+      if (prev) x = Math.max(x, prev.tx + Math.min(prev.w, 120) / 2 + AXIS_STEP);
+      shownIn(b).forEach((n) => { n.tx += x; n.ty += up ? -AXIS_GAP : AXIS_GAP; });
+      end[side] = x + width;
+      prev = b;
+    });
+  }
+
+  // The root is the head on the right; a spine runs left from it, and each branch sits at the
+  // end of a slanted bone, above and below in turn. Its causes (the items inside it) hang from
+  // the bone on short ribs, top to bottom in order; what's inside them is a list under them.
+  function layoutFishbone(tree) {
+    const root = tree.root;
+    const limit = { up: -root.w / 2, down: -root.w / 2 }; // the next block on each side ends left of this
+    let prevX = Infinity;
+    root.kids.forEach((b, i) => {
+      const up = i % 2 === 0, side = up ? 'up' : 'down';
+      const rows = shownIn(b).slice(1);
+      const height = rows.reduce((sum, n) => sum + rowH(n), 0);
+      const rise = Math.max(BONE_MIN, height + 2 * LIST_GAP + 12);
+      const run = rise * BONE_RUN;
+      // Laid out with the bone's spine end at x = 0, then moved left along the spine.
+      const sign = up ? -1 : 1;
+      const boneX = (y) => -run * Math.abs(y) / rise;
+      b.run = run;
+      b.tx = -run - b.w / 2;
+      b.ty = sign * (rise + b.h / 2);
+      b.dir = 'right';
+      b.grow = up ? 'down' : 'up'; // toward the spine, where its causes are
+      b.listed = false;
+      let y = up ? -rise + LIST_GAP + 6 : LIST_GAP + 6;
+      const right = new Map();
+      rows.forEach((n) => {
+        const h = rowH(n);
+        n.ty = y + h / 2;
+        let r = boneX(n.ty) - RIB - (n.depth - b.depth - 1) * INDENT;
+        if (n.depth > b.depth + 1) r = Math.min(r, right.get(n.parent.id) - INDENT);
+        right.set(n.id, r);
+        n.tx = r - n.w;
+        n.dir = 'left';
+        n.grow = 'down';
+        n.listed = true;
+        y += h;
+      });
+      const nodes = shownIn(b);
+      let lo = Infinity, hi = 0;
+      nodes.forEach((n) => { lo = Math.min(lo, n.tx); hi = Math.max(hi, n.tx + n.w); });
+      const x = Math.min(prevX - BONE_STEP, limit[side] - BLOCK_SPACE - hi);
+      nodes.forEach((n) => { n.tx += x; });
+      limit[side] = x + lo;
+      prevX = x;
+    });
+  }
+
+  // ---------------------------------------------------------------- all layouts
 
   // Sets tx (left edge) and ty (vertical centre) of every shown node; root centre at 0,0.
-  // opts.mode: 'sides' (default) or 'around'; opts.angles: pinned branch angles for 'around'.
-  // User offsets (ox, oy) move a node with its subtree.
+  // opts.mode: one of LAYOUTS ('sides' by default); opts.angles: pinned branch angles for
+  // 'around'. Each node gets dir (the way its label faces) and grow (the way what's inside it
+  // goes); listed marks an item in a list. User offsets (ox, oy) move a node with its subtree.
   function layout(tree, narrow, opts) {
     opts = opts || {};
     const root = tree.root;
@@ -540,7 +707,12 @@ const Core = (() => {
     root.ty = 0;
     root.dir = 'right';
     root.grow = null;
+    tree.nodes.forEach((n) => { n.listed = undefined; n.run = 0; });
     if (opts.mode === 'around') layoutAround(tree, opts.angles);
+    else if (opts.mode === 'tree') layoutTree(tree);
+    else if (opts.mode === 'org') { layoutOrg(tree); root.grow = 'down'; }
+    else if (opts.mode === 'timeline') layoutTimeline(tree);
+    else if (opts.mode === 'fishbone') layoutFishbone(tree);
     else layoutSides(tree, narrow);
 
     const shown = [];
@@ -573,7 +745,20 @@ const Core = (() => {
       .filter(Boolean).join(' ').toLowerCase();
   }
 
-  return { buildTree, layout, visible, showsKids, hay, growOf, angleOf, INDENT };
+  // The layout a map's view asks for, as layout()'s options, and where its drag offsets are
+  // kept: view.positions for Two sides, view[layout].positions for the others.
+  const layoutName = (view) => (view && LAYOUTS.includes(view.layout) ? view.layout : 'sides');
+  function layoutOptions(view) {
+    const mode = layoutName(view);
+    return mode === 'around' ? { mode, angles: ((view && view.around) || {}).angles } : { mode };
+  }
+  function offsetsOf(view) {
+    const mode = layoutName(view);
+    if (!view) return {};
+    return (mode === 'sides' ? view.positions : view[mode] && view[mode].positions) || {};
+  }
+
+  return { buildTree, layout, visible, showsKids, hay, growOf, angleOf, layoutName, layoutOptions, offsetsOf, LAYOUTS, INDENT };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = Core;

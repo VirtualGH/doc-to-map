@@ -2,9 +2,9 @@
 
 A [Claude Code](https://claude.com/claude-code) skill that turns any document into a mind map you can explore, saved as a single offline HTML file.
 
-> **Work in progress.** v0.1 isn't released yet. What works today: maps of any depth from md, txt, csv, pdf, docx, xlsx, pptx and images; labelled links between nodes, including links Claude suggests; search, folding, focus mode, drag and zoom; two layouts (left and right, or all around); an outline view; four themes; print; editing in the page with undo and saving; refreshing a map from its source without losing your edits; the page in English or Italian; presets for study, papers, meetings, projects, requirements, contracts and processes; exports to Markdown, OPML, JSON Canvas, Mermaid, Anki and JSON; imports from OPML and Markdown outlines; checklists written back to Markdown; study mode, quiz questions, worksheets and a Present mode. Next up: Claude's inbox, a library of maps and more layouts, then the v0.1 release.
+> **Work in progress.** v0.1 isn't released yet. What works today: maps of any depth from md, txt, csv, pdf, docx, xlsx, pptx and images; labelled links between nodes, including links Claude suggests; search, folding, focus mode, drag and zoom; six layouts (two sides, all around, a tree on the right, an org chart, a timeline and a fishbone); an outline view; four themes; print; editing in the page with undo and saving; refreshing a map from its source without losing your edits; the page in English or Italian; presets for study, papers, meetings, projects, requirements, contracts and processes; exports to Markdown, OPML, JSON Canvas, Mermaid, Anki and JSON; imports from OPML and Markdown outlines; checklists written back to Markdown; study mode, quiz questions, worksheets and a Present mode; requests to Claude left in the page and answered in the map; a library page for a folder of maps; joining maps into one. Next up: the v0.1 release.
 
-![A map of study notes on photosynthesis: adding an item, focus mode, the All around layout, levels, themes and the outline view](examples/demo.gif)
+![A map of study notes on photosynthesis: adding an item, focus mode, a request to Claude, the All around, Org chart and Timeline layouts, levels, Present, Study, themes and the outline view](examples/demo.gif)
 
 ## What you get
 - **One HTML file:** no server and no internet, and it opens in any modern browser. Send it to someone and it just works.
@@ -18,15 +18,18 @@ A [Claude Code](https://claude.com/claude-code) skill that turns any document in
 - **Present:** full screen, one item at a time in outline order, zoomed in with its text in a caption (`P`, then the arrow keys). Fold branches or pick Levels first to choose how much it shows.
 - **Your language:** the page's buttons and messages are in English or Italian, from the map's `lang`.
 - **Links that say why:** links between nodes have a type (depends on, blocks, supports, contradicts…) and a label, shown when they matter. Claude can also suggest links the document doesn't state, drawn dotted, for you to accept or reject; contradictions are marked in red.
-- **Two layouts:** Two sides puts the branches left and right of the centre; All around spreads them all around it, each growing outward. Drag a branch around the centre to turn it, and the map remembers it. Add `around` when you ask for a map and it opens that way.
+- **Six layouts:** the same map drawn another way, from the menu. Two sides puts the branches left and right of the centre; All around spreads them all around it (drag a branch round to turn it); Right-hand tree puts them all on the right; Org chart hangs them below the root, with short lists in columns; Timeline sets them along a line in order, above and below; Fishbone puts causes on bones that lead to the effect. Each layout remembers where you dragged things. Add `around`, `tree`, `org`, `timeline` or `fishbone` when you ask for a map and it opens that way.
 - **Yours to edit:** add, rename, move and delete nodes (or delete one and keep what's inside it), set a status, tags or a colour, write your own notes, and add or change links (`L`), with undo. Press `?` in the map for the keys.
 - **Saves itself:** in Chrome and Edge, Save writes straight back to the file. Other browsers download the updated page. Unsaved changes are kept in the browser, so closing the tab doesn't lose them.
 - **Back to Claude:** **Copy for Claude** copies a short list of what you changed, to paste into Claude Code. Claude keeps your nodes, links, changes and notes when it updates the map.
+- **Ask Claude:** on any item, ask Claude to explain it, give an example, break it down, check it against the source, or anything you write (`A`). Then `/doc-to-map ask <map>` answers every request from the source, as new items under the ones you asked about, marked as Claude's; the page opens on them.
 - **Follows the source:** when the document changes, `/doc-to-map refresh <map>` updates the map and keeps your work. The page then shows what changed, and asks you about the few cases where the source and your edits disagree.
 - **Presets for the job:** name one when you ask (`study`, `paper`, `meeting`, `project`, `requirements`, `contract` or `process`) and the map uses its kinds of item and statuses: action items with an owner and a due date, requirements covered or missing, terms you understood or need to review. Without one it's generic. You can switch it later in the map's panel.
 - **Export:** the Export button saves the map as Markdown (a document to read), OPML (for outliners and most mind-map apps), JSON Canvas (an Obsidian canvas you can keep editing, with every item and link), Mermaid, Anki flashcards (importing them again updates the cards) or JSON.
 - **Checklists both ways:** tick a task in the map and `/doc-to-map checklist <map>` writes `[x]` or `[ ]` back to your Markdown file, changing nothing else; tick it in the file and a refresh brings it into the map.
 - **Import:** an OPML file (exported from XMind, MindNode, Freeplane, Workflowy, Logseq and most outliners) or a Markdown outline becomes a map as it is: a script converts it, so Claude doesn't read or rewrite it; checkboxes become tasks, and a refresh follows the file later.
+- **Library:** `/doc-to-map library <folder>` makes one page for all the maps in a folder: a card for each with its progress, one search across them all that opens a map at the item, and the ideas that come up in more than one map. A script does it, so it costs no tokens; any map also opens at an item with `map.html#<id>`.
+- **Join maps:** `/doc-to-map join a.map.html b.map.html "Title"` puts several maps in one, each as a branch, keeping your notes, statuses, links, study progress and requests. Add `by topic` and Claude regroups the items by what they're about.
 - **Mermaid too:** `mermaid` writes a read-only Mermaid mind map note, which Obsidian displays.
 
 ## Install
@@ -54,6 +57,7 @@ Without them, Claude reads PDFs and images as before, and says once that they'd 
 /doc-to-map notes.pdf
 /doc-to-map report.docx "only the budget and the risks" out maps
 /doc-to-map lecture.pptx around
+/doc-to-map incident-report.md fishbone
 /doc-to-map chapter3.pdf study quiz
 /doc-to-map call-transcript.txt meeting
 /doc-to-map plan.opml
@@ -62,6 +66,9 @@ Without them, Claude reads PDFs and images as before, and says once that they'd 
 /doc-to-map "the French Revolution"
 /doc-to-map refresh notes.map.html
 /doc-to-map checklist todo.map.html
+/doc-to-map ask notes.map.html
+/doc-to-map library maps
+/doc-to-map join week1.map.html week2.map.html "Biology" by topic
 ```
 
 ## How it works

@@ -75,7 +75,7 @@ class _Merge:
         problems = []
         self.O = {n["id"]: n for n in old["nodes"]}
         self.root = next(n["id"] for n in old["nodes"] if n.get("parent") is None)
-        user_ids = {i for i, n in self.O.items() if n.get("origin") == "user"}
+        user_ids = {i for i, n in self.O.items() if dtm.kept_item(n)}
         froot = next(n for n in fresh["nodes"] if n.get("parent") is None)
         if froot["id"] != self.root:
             if any(n["id"] == self.root for n in fresh["nodes"]):
@@ -85,8 +85,10 @@ class _Merge:
         for n in fresh["nodes"]:
             at = f"#{n['id']} {_q(n['label'])}"
             if n["id"] in user_ids:
-                problems.append(f"{at}: this id is an item the user added. Leave the user's items out of the outline; "
-                                "the merge keeps them.")
+                problems.append(f"{at}: this id is an item the user added, or your answer to their request. "
+                                "Leave those out of the outline; the merge keeps them.")
+            if "asked" in n:
+                problems.append(f"{at}: asked= can't be in a refresh outline. The merge keeps your answers.")
             if n.get("origin") == "user":
                 problems.append(f"{at}: origin=user can't be in a refresh outline. The merge keeps the user's items.")
             if "edited" in n:
@@ -127,7 +129,7 @@ class _Merge:
     def _guards(self):
         lines, gone = [], {}
         for nid, n in self.O.items():
-            if n.get("origin") != "user" and nid not in self.F:
+            if not dtm.kept_item(n) and nid not in self.F:
                 label = self.base.value(n, "label")
                 gone.setdefault(_norm(label), []).append((nid, label))
         for rid, r in self.removed.items():
@@ -173,7 +175,7 @@ class _Merge:
         for nid, o in self.O.items():
             if nid not in self.nodes:
                 self.nodes[nid] = copy.deepcopy(o)
-                self._set(nid, "user" if o.get("origin") == "user" else "vanished", o.get("parent"), "old")
+                self._set(nid, "user" if dtm.kept_item(o) else "vanished", o.get("parent"), "old")
 
     def _into(self, rid):
         """The node that took over a deleted node's children, if it's still in the map."""
@@ -411,8 +413,10 @@ class _Merge:
         old_links = {}
         for ln in old.get("links") or []:
             old_links.setdefault((ln.get("from"), ln.get("to"), ln.get("type", "relates")), ln.get("id"))
+        answers = {k for k, n in self.O.items() if n.get("asked")}
         user_links = [dict(ln) for ln in old.get("links") or []
-                      if ln.get("origin") == "user" and ln.get("from") in ids and ln.get("to") in ids]
+                      if (ln.get("origin") == "user" or ln.get("from") in answers or ln.get("to") in answers)
+                      and ln.get("from") in ids and ln.get("to") in ids]
         removed_links = dtm.trim_removed_links(old.get("removedLinks"), ids)
         used = {ln.get("id") for ln in user_links}
         links = []
@@ -443,6 +447,11 @@ class _Merge:
         data.update(meta=meta, preset=dtm.current_preset({"preset": old["preset"], "meta": meta}), nodes=nodes, links=links + user_links, view=view,
                     inbox=[x for x in old.get("inbox") or [] if isinstance(x, dict) and x.get("node") in ids],
                     study={k: v for k, v in (old.get("study") or {}).items() if k in ids})
+        answered = dtm.trim_answered(old.get("answered"), ids)
+        if answered:
+            data["answered"] = answered
+        else:
+            data.pop("answered", None)
         if not data.get("removed"):
             data.pop("removed", None)
         if removed_links:

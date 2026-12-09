@@ -991,6 +991,161 @@ async function main() {
     check('Esc ends it: the tools are back and nothing is dimmed', !p6.on && !p6.cap && p6.tools > 0 && p6.dim.length === 0 &&
       !(await cdp.eval('docToMap.dirty()')), JSON.stringify(p6));
 
+    // Ask Claude: the form (A), a quick request, the mark on the item, Copy for Claude; then ask.py's answers.
+    await open(cdp, page);
+    await click(cdp, 'Calvin cycle');
+    await press(cdp, 'a');
+    await wait(100);
+    const askForm = await cdp.eval(`(() => { const t = document.querySelector('[data-field="ask-text"]');
+      return { focus: document.activeElement === t, quick: [...document.querySelectorAll('.askform .chips button')].map((b) => b.textContent) }; })()`);
+    check('A opens Ask Claude in the panel, with the quick requests', askForm.focus && askForm.quick.length === 4, JSON.stringify(askForm));
+    await shot(cdp, 'ask-form');
+    await cdp.eval(`document.querySelector('[data-field="ask-example"]').click()`);
+    await press(cdp, 'Enter');
+    await wait(100);
+    const asked = await cdp.eval(`(() => { const d = docToMap.data();
+      const w = [...document.querySelectorAll('.node')].find((x) => x.node && x.node.raw.label === 'Calvin cycle');
+      return { inbox: d.inbox, mark: !!w.querySelector('.askmark'), list: [...document.querySelectorAll('.asks li')].map((li) => li.firstChild.textContent),
+        dirty: docToMap.dirty() }; })()`);
+    check('a quick request goes in the inbox, with a mark on the item and a line in the panel', asked.inbox.length === 1 &&
+      asked.inbox[0].ask === 'Give an example.' && asked.mark && asked.list[0] === 'Give an example.' && asked.dirty, JSON.stringify(asked));
+    check('Copy for Claude lists the request', (await cdp.eval('docToMap.changes()'))
+      .includes('Requests to Claude (answer them with /doc-to-map ask):\n- @a1 on #calvin "Calvin cycle": "Give an example."'));
+    await click(cdp, 'Light reactions');
+    await press(cdp, 'a');
+    await type(cdp, 'Why is it slow?');
+    await press(cdp, 'Enter');
+    await click(cdp, 'Calvin cycle');
+    await cdp.eval(`document.querySelector('[data-field="ask-remove"]').click()`);
+    await wait(100);
+    const askLeft = await cdp.eval('docToMap.data().inbox.map((x) => x.id + " " + x.ask)');
+    check('× takes a request back', JSON.stringify(askLeft) === JSON.stringify(['a2 Why is it slow?']), JSON.stringify(askLeft));
+    const askSaved = path.join(tmp, 'asked.map.html'), answersFile = path.join(tmp, 'asked.answers.txt');
+    fs.writeFileSync(askSaved, await cdp.eval('docToMap.pageText()'), 'utf8');
+    fs.writeFileSync(answersFile, "@a2\n- Slow on purpose? :: The notes don't say.\n  - It also grabs O2\n", 'utf8');
+    const askOut = python(path.join(SCRIPTS, 'ask.py'), askSaved, answersFile);
+    await cdp.eval('localStorage.clear()');
+    await open(cdp, askSaved);
+    const answered = await cdp.eval(`(() => ({ groups: [...document.querySelectorAll('#panel h3')].map((h) => h.textContent),
+      tags: [...document.querySelectorAll('.ctag.answer')].map((t) => t.closest('.node').node.raw.label), inbox: docToMap.data().inbox.length }))()`);
+    check('after ask.py the page opens on Claude’s answers, tagged Answer on the map', answered.groups.includes('Claude’s answers') &&
+      JSON.stringify(answered.tags) === '["Slow on purpose?"]' && answered.inbox === 0, JSON.stringify(answered) + '\n' + askOut);
+    await shot(cdp, 'answers');
+    await click(cdp, 'Slow on purpose?');
+    const answerPanel = await cdp.eval(`({ text: document.getElementById('panel').textContent,
+      dashed: [...document.querySelectorAll('.node')].find((x) => x.node && x.node.raw.label === 'Slow on purpose?').classList.contains('by-claude') })`);
+    check('an answer is dashed as Claude’s, and its panel says what it answers', answerPanel.dashed &&
+      answerPanel.text.includes('Claude’s answer to “Why is it slow?”'), answerPanel.text.slice(0, 300));
+    await cdp.eval('document.getElementById("changes").click()');
+    await cdp.eval(`document.querySelector('[data-field="mark-seen"]').click()`);
+    await wait(100);
+    const seenNow = await cdp.eval(`({ answered: docToMap.data().answered || null, tags: document.querySelectorAll('.ctag.answer').length,
+      button: document.getElementById('changes').hidden })`);
+    check('Mark all as seen clears the answers and their tags', seenNow.answered === null && seenNow.tags === 0 && seenNow.button, JSON.stringify(seenNow));
+
+    // The other layouts: each one's shape, every line drawn, no overlaps; keys, offsets of its own, saving.
+    const shapes = path.join(tmp, 'shapes.map.html');
+    python(path.join(SCRIPTS, 'build.py'), path.join(ROOT, 'examples', 'photosynthesis.outline.txt'), '-o', shapes, '--keep-outline');
+    await cdp.eval('localStorage.clear()');
+    await open(cdp, shapes);
+    await cdp.eval('document.querySelector("#levels button[data-level=all]").click()');
+    await wait(300);
+    for (const mode of ['tree', 'org', 'timeline', 'fishbone']) {
+      await pickLayout(mode);
+      await wait(300);
+      const shape = await cdp.eval(`(() => {
+        const ns = [...document.querySelectorAll('.node')].filter((w) => !w.hidden).map((w) => w.node);
+        const r = ns.find((n) => n.depth === 0), b = ns.filter((n) => n.depth === 1);
+        const paths = [...document.querySelectorAll('path.tree')].filter((p) => p.style.display !== 'none' && /^M/.test(p.getAttribute('d') || ''));
+        return { layout: docToMap.data().view.layout, paths: paths.length, shown: ns.length,
+          right: b.every((n) => n.cx >= r.cx + r.w), below: b.every((n) => n.cy - n.h / 2 > r.cy + r.h / 2),
+          head: b.every((n) => n.cx + n.w <= r.cx), sides: b.map((n) => Math.sign(n.cy - r.cy)) }; })()`);
+      const turns = shape.sides.every((sgn, i) => sgn === (i % 2 ? 1 : -1));
+      const ok = { tree: shape.right, org: shape.below, timeline: shape.right && turns, fishbone: shape.head && turns }[mode];
+      const over = await overlapsOnPage();
+      check(mode + ': its shape, every line drawn, no overlaps', shape.layout === mode && ok && shape.paths === shape.shown - 1 && over === 0,
+        JSON.stringify(shape) + ' overlaps ' + over);
+      await shot(cdp, 'layout-' + mode);
+    }
+    await pickLayout('org');
+    await click(cdp, 'Photosynthesis');
+    await press(cdp, 'ArrowDown');
+    const orgKey1 = await cdp.eval('document.activeElement.closest(".node").node.depth');
+    await press(cdp, 'ArrowDown');
+    const orgKey2 = await cdp.eval('document.activeElement.closest(".node").node.depth');
+    await press(cdp, 'ArrowUp');
+    const orgKey3 = await cdp.eval('document.activeElement.closest(".node").node.depth');
+    check('Org chart: Down goes from the root to a branch and into it, Up comes back', orgKey1 === 1 && orgKey2 === 2 && orgKey3 === 1,
+      [orgKey1, orgKey2, orgKey3].join(' '));
+    const tipAt = await centreOf('Exam tip');
+    await mouse(cdp, 'mousePressed', tipAt);
+    for (let i = 1; i <= 8; i++) { await mouse(cdp, 'mouseMoved', [tipAt[0] + i * 10, tipAt[1] + i * 3]); await wait(15); }
+    await mouse(cdp, 'mouseReleased', [tipAt[0] + 80, tipAt[1] + 24]);
+    await wait(400);
+    const orgView = (await data()).view;
+    check('Org chart: a drag on the board is kept in its own offsets', !!(orgView.org && orgView.org.positions && orgView.org.positions['exam-tip']) &&
+      !(orgView.positions && orgView.positions['exam-tip']), JSON.stringify(orgView));
+    await cdp.eval('document.getElementById("resetLayout").click()');
+    await wait(300);
+    check('Reset layout clears the org chart’s offsets', !(await data()).view.org, JSON.stringify((await data()).view));
+    await pickLayout('timeline');
+    const shapesSaved = path.join(tmp, 'shapes-saved.map.html');
+    fs.writeFileSync(shapesSaved, await cdp.eval('docToMap.pageText()'), 'utf8');
+    check('the saved map keeps its layout', /\nlayout: timeline\n/.test(python(path.join(SCRIPTS, 'read.py'), shapesSaved).replace(/\r\n/g, '\n')));
+
+    // The library: a card per map, one search across them, and a result opens its map at the item.
+    const libDir = path.join(tmp, 'library');
+    fs.mkdirSync(path.join(libDir, 'week 2'), { recursive: true });
+    python(path.join(SCRIPTS, 'build.py'), path.join(ROOT, 'examples', 'photosynthesis.outline.txt'), '-o', path.join(libDir, 'photosynthesis.map.html'), '--keep-outline');
+    fs.writeFileSync(path.join(libDir, 'week 2', 'cells.outline.txt'), 'title: Cells\n---\n- Cells\n  - ATP synthase {#synth} :: Makes ATP in the mitochondria.\n  - Stroma\n', 'utf8');
+    python(path.join(SCRIPTS, 'build.py'), path.join(libDir, 'week 2', 'cells.outline.txt'));
+    python(path.join(SCRIPTS, 'library.py'), libDir, '--recursive', '--title', 'Biology');
+    await cdp.eval('window.__leaving = true');
+    await cdp.send('Page.navigate', { url: pathToFileURL(path.join(libDir, 'library.html')).href });
+    for (let i = 0; i < 50; i++) {
+      await wait(100);
+      try { if (await cdp.eval('!window.__leaving && document.querySelectorAll(".card").length > 0')) break; } catch (e) { /* loading */ }
+    }
+    const lib = await cdp.eval(`({ cards: document.querySelectorAll('.card').length, title: document.title,
+      shared: [...document.querySelectorAll('.ideas > li strong')].map((s) => s.textContent) })`);
+    check('the library shows a card per map and the ideas they share', lib.cards === 2 && lib.title === 'Biology' &&
+      lib.shared.includes('ATP synthase') && lib.shared.includes('Stroma'), JSON.stringify(lib));
+    await cdp.eval(`(() => { const b = document.getElementById('search'); b.focus(); b.value = 'atp MITOCHONDRIA'; b.dispatchEvent(new Event('input')); })()`);
+    await wait(200);
+    const hits = await cdp.eval(`[...document.querySelectorAll('#results li a')].map((a) => a.getAttribute('href'))`);
+    check('a search matches every word, in any case', hits.length === 1 && hits[0] === 'week%202/cells.map.html#synth', JSON.stringify(hits));
+    await cdp.eval(`(() => { const b = document.getElementById('search'); b.value = 'reduction'; b.dispatchEvent(new Event('input')); })()`);
+    await wait(200);
+    await shot(cdp, 'library');
+    await cdp.eval('window.__leaving = true');
+    await cdp.eval(`[...document.querySelectorAll('#results li a')].find((a) => a.getAttribute('href').endsWith('#reduction')).click()`);
+    for (let i = 0; i < 100; i++) {
+      await wait(100);
+      try { if (await cdp.eval('!window.__leaving && !!window.docToMap')) break; } catch (e) { /* loading */ }
+    }
+    await wait(400);
+    const landed = await cdp.eval(`(() => { const s = document.querySelector('.node.selected'); return { id: s && s.node.id, focus: document.activeElement.closest('.node') && document.activeElement.closest('.node').node.id }; })()`);
+    check('a search result opens its map at the item', landed.id === 'reduction' && landed.focus === 'reduction', JSON.stringify(landed));
+    await cdp.eval('document.querySelector("#levels button[data-level=\'1\']").click()');
+    await wait(400);
+    const folded = await cdp.eval(`[...document.querySelectorAll('.node')].find((w) => w.node.id === 'atp-synthase' || w.node.raw.label === 'ATP synthase').hidden`);
+    await cdp.eval(`location.hash = (docToMap.data().nodes.find((n) => n.label === 'ATP synthase') || {}).id`);
+    await wait(500);
+    const opened = await cdp.eval(`(() => { const w = document.querySelector('.node.selected'); const r = w.getBoundingClientRect(), m = document.getElementById('map').getBoundingClientRect();
+      return { label: w.node.raw.label, hidden: w.hidden, inView: r.left >= m.left && r.right <= m.right && r.top >= m.top && r.bottom <= m.bottom }; })()`);
+    check('a new #id unfolds the branches that hide the item and shows it', folded && opened.label === 'ATP synthase' && !opened.hidden && opened.inView,
+      folded + ' ' + JSON.stringify(opened));
+
+    // Joining: the map with Claude's answers and the one with All around offsets, as one map.
+    const joined = path.join(tmp, 'joined.map.html');
+    python(path.join(SCRIPTS, 'join.py'), askSaved, shapesSaved, '-o', joined, '--title', 'Both');
+    await open(cdp, joined);
+    const j = await cdp.eval(`(() => { const d = docToMap.data(); const kids = d.nodes.filter((n) => n.parent === 'root');
+      return { branches: kids.map((n) => n.id), inbox: d.inbox.length, answered: !!d.answered, ok: (() => { try { Edit.check(d); return true; } catch (e) { return e.message; } })(),
+        shown: [...document.querySelectorAll('.node')].filter((w) => !w.hidden).length, title: document.getElementById('heading').textContent }; })()`);
+    check('a joined map opens: each map a branch, the page’s checks pass', j.branches.length === 2 && j.branches.every((id, i) => id.startsWith('m' + (i + 1) + '-')) &&
+      j.ok === true && !j.answered && j.shown > 2 && j.title === 'Both', JSON.stringify(j));
+
     // Phone width.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await open(cdp, page);

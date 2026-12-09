@@ -189,9 +189,7 @@ const Export = (() => {
       n.w = c.width;
       n.h = c.height;
     });
-    const view = data.view || {};
-    const around = view.layout === 'around';
-    CoreRef.layout(tree, false, around ? { mode: 'around', angles: (view.around || {}).angles } : { mode: 'sides' });
+    CoreRef.layout(tree, false, CoreRef.layoutOptions(data.view));
     const colours = opts.colours || [];
     const box = new Map();
     const nodes = tree.nodes.map((n) => {
@@ -209,7 +207,8 @@ const Export = (() => {
       if (n.depth === 1) { fromSide = facing(p, c); toSide = facing(c, p); }
       else if (n.parent.grow === 'up' || n.parent.grow === 'down') {
         fromSide = n.parent.grow === 'down' ? 'bottom' : 'top';
-        toSide = n.dir === 'left' ? 'right' : 'left';
+        // An org chart's row: into the child's top. A list: into its side.
+        toSide = n.listed === false ? SIDE_BACK[fromSide] : n.dir === 'left' ? 'right' : 'left';
       } else {
         fromSide = n.parent.grow === 'left' ? 'left' : 'right';
         toSide = SIDE_BACK[fromSide];

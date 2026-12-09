@@ -34,3 +34,7 @@ Links added by the user:
 Links removed by the user:
 - #stroma "Stroma" -> #light "Light reactions" · relates
 - #calvin "Calvin cycle" -> #rubisco "Rubisco" · contradicts (Claude's suggestion)
+
+Requests to Claude (answer them with /doc-to-map ask):
+- @a1 on #light "Light reactions": "Give an \"example\""
+- @a2 on #root "Photosynthesis": "What's missing?"
