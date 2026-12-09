@@ -24,7 +24,7 @@ A [Claude Code](https://claude.com/claude-code) skill that turns any document in
 - **Presets for the job:** name one when you ask (`study`, `paper`, `meeting`, `project`, `requirements`, `contract` or `process`) and the map uses its kinds of item and statuses: action items with an owner and a due date, requirements covered or missing, terms you understood or need to review. Without one it's generic. You can switch it later in the map's panel.
 - **Export:** the Export button saves the map as Markdown (a document to read), OPML (for outliners and most mind-map apps), JSON Canvas (an Obsidian canvas you can keep editing, with every item and link), Mermaid or JSON.
 - **Checklists both ways:** tick a task in the map and `/doc-to-map checklist <map>` writes `[x]` or `[ ]` back to your Markdown file, changing nothing else; tick it in the file and a refresh brings it into the map.
-- **Import:** an OPML file (exported from XMind, MindNode, Freeplane, Workflowy, Logseq and most outliners) or a Markdown outline becomes a map as it is, with no tokens spent: a script converts it, checkboxes become tasks, and a refresh follows the file later.
+- **Import:** an OPML file (exported from XMind, MindNode, Freeplane, Workflowy, Logseq and most outliners) or a Markdown outline becomes a map as it is: a script converts it, so Claude doesn't read or rewrite it; checkboxes become tasks, and a refresh follows the file later.
 - **Mermaid too:** `mermaid` writes a read-only Mermaid mind map note, which Obsidian displays.
 
 ## Install
@@ -75,6 +75,22 @@ source: lecture3.pdf
 ```
 
 `build.py` checks the outline and builds the page. Claude never sees the page's own code, which keeps each run cheap. `read.py` turns a map back into its outline, so Claude can change or extend it later. For a refresh, Claude writes a fresh outline that keeps the ids of the items it already had, and `merge.py` merges it by fixed rules: your items, notes and edits stay, and Claude's items follow the source. See [SKILL.md](skills/doc-to-map/SKILL.md) for the full format, and [examples/](examples/) for a source, its outline and the built map.
+
+## What it costs
+Measured on 2026-12-09: one run each, in a new headless Claude Code session (`claude -p`, high effort), at API prices. On a Pro or Max plan there's no bill per run; it counts toward your plan's usage.
+
+| Run | Opus 5.5 | Sonnet 5.5 |
+|---|---|---|
+| Mermaid map of short notes (340 words) | $0.19 · 22 s | $0.08 · 13 s |
+| Map of a 2,900-word article | $0.30 · 41 s | $0.13 · 25 s |
+| Meeting map of a one-hour transcript (8,700 words) | $0.42 · 48 s | $0.22 · 41 s |
+| Study map of a 15-page paper (PDF, its text read with pypdf) | $0.44 · 55 s | $0.22 · 43 s |
+| Refresh after the article changed | $0.33 · 40 s | $0.17 · 37 s |
+| Editing and exporting in the page | $0 | $0 |
+
+- Each figure includes starting a new session (about $0.05 on Opus, $0.03 on Sonnet). Inside a long conversation a run costs more, because everything said before is read again at each step.
+- The page's code never enters Claude's context: Claude writes only the outline, and its whole output per run, thinking and reply included, is 2,000 to 6,000 tokens.
+- The documents: [examples/photosynthesis.md](examples/photosynthesis.md), Wikipedia's "Water cycle" article, the Federal Reserve press conference of 18 September 2024, and "Attention Is All You Need" (Vaswani et al., 2017).
 
 ## Development
 ```

@@ -105,10 +105,11 @@ When the user pastes text that starts with `Changes in the doc-to-map map`, it c
 ## Refresh a map from its source
 The source changed, and the map should follow it without losing the user's work.
 1. If the map may be open with unsaved changes, ask the user to save it first, unless they said it's saved.
-2. Run `python3 "<skill>/scripts/read.py" "<map.html>" --base -o "<name>.outline.txt"`, then Read that file. If its header has `imported:`, skip step 3: run `python3 "<skill>/scripts/convert.py" "<source>" --map "<map.html>" --force`, which writes the fresh outline with the ids, then go to step 4. It's the map as you last built it, with every id and without the user's work. Its `// source` lines say whether each source changed since the build:
+2. Run `python3 "<skill>/scripts/read.py" "<map.html>" --base -o "<name>.outline.txt"`, then Read that file. It's the map as you last built it, with every id and without the user's work. Its `// source` lines say whether each source changed since the build:
    - all unchanged → tell the user, and stop unless they want a rebuild anyway (for example with a new focus);
    - not found → ask where the source is.
-3. Read the source again (see **Read the source**). Edit the outline so it matches the source, following **Write the outline** and **Content rules**:
+3. If the outline's header has `imported:`, don't edit it: run `python3 "<skill>/scripts/convert.py" "<source>" --map "<map.html>" --force`, which writes the fresh outline with the ids, and go to step 4. Otherwise read the source again (see **Read the source**). Edit the outline so it matches the source, following **Write the outline** and **Content rules**:
+   - Change only items whose part of the source changed. Leave the others as they are: don't reword them or add details you left out before, or the page shows changes the source didn't make.
    - The same item keeps its `#id`, even if it's reworded or moved. Give it the source's new label, text and place.
    - A new item gets no `#id`, unless a link points to it.
    - Delete the lines of items that are no longer in the source.
