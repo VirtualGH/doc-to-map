@@ -1146,6 +1146,60 @@ async function main() {
     check('a joined map opens: each map a branch, the page’s checks pass', j.branches.length === 2 && j.branches.every((id, i) => id.startsWith('m' + (i + 1) + '-')) &&
       j.ok === true && !j.answered && j.shown > 2 && j.title === 'Both', JSON.stringify(j));
 
+    // Formulas: a map with one carries KaTeX, and items, the panel and Study show them as math.
+    const mathOutline = path.join(tmp, 'circles.outline.txt');
+    fs.writeFileSync(mathOutline, ['title: Circles', 'lang: en', '---', '- Circles :: Round things.',
+      '  - Area $A = \\pi r^2$ {#area} :: For a radius $r$:', '    > $$A = \\pi r^2 = \\frac{\\pi d^2}{4}$$',
+      '    ? What is the area of a circle of radius $r$? :: $\\pi r^2$', '  - Prices {#price} :: From $20 to $30 a kilo.', ''].join('\n'));
+    const mathPage = path.join(tmp, 'circles.map.html');
+    python(path.join(SCRIPTS, 'build.py'), mathOutline, '-o', mathPage);
+    await open(cdp, mathPage);
+    await cdp.eval('document.fonts.ready.then(() => true)');
+    await wait(300);
+    const mathItem = await cdp.eval(`(() => {
+      const w = [...document.querySelectorAll('.node')].find((x) => x.node && x.node.id === 'area');
+      const box = w.querySelector('.sel').getBoundingClientRect(), k = w.querySelector('.sel .katex');
+      const kb = k ? k.getBoundingClientRect() : null;
+      return { katex: typeof katex, inItem: !!k, measured: w.node.w === w.offsetWidth,
+        inside: !!kb && kb.left >= box.left - 1 && kb.right <= box.right + 1 && kb.top >= box.top - 1 && kb.bottom <= box.bottom + 1,
+        raw: w.querySelector('.sel').textContent.includes('$') }; })()`);
+    check('a map with a formula carries KaTeX, and an item shows its formula as math inside its box',
+      mathItem.katex === 'object' && mathItem.inItem && mathItem.measured && mathItem.inside && !mathItem.raw, JSON.stringify(mathItem));
+    await click(cdp, 'Area $A = \\pi r^2$');
+    const mathPanel = await cdp.eval(`(() => { const p = document.getElementById('panel');
+      return { title: !!p.querySelector('h2 .katex'), inline: p.querySelectorAll('p .katex').length, display: !!p.querySelector('.katex-display'),
+        quiz: !!p.querySelector('.quiz summary .katex') && !!p.querySelector('.quiz details p .katex') }; })()`);
+    check('the panel shows the title, the text, a formula on its own line and the questions as math',
+      mathPanel.title && mathPanel.inline >= 2 && mathPanel.display && mathPanel.quiz, JSON.stringify(mathPanel));
+    await shot(cdp, 'math');
+    await click(cdp, 'Prices');
+    const prices = await cdp.eval(`(() => { const p = document.getElementById('panel'); return { math: !!p.querySelector('.katex'), text: p.textContent.includes('From $20 to $30 a kilo.') }; })()`);
+    check('prices stay text', !prices.math && prices.text, JSON.stringify(prices));
+    const mathSaved = await cdp.eval(`(() => { const t = docToMap.pageText(); return { licence: t.includes('Khan Academy'), fonts: t.includes('font-family:KaTeX_Main'), code: t.includes('katex') }; })()`);
+    check('the page saves itself with KaTeX in it', mathSaved.licence && mathSaved.fonts && mathSaved.code, JSON.stringify(mathSaved));
+    await cdp.eval('document.getElementById("studyBtn").click()');
+    await wait(200);
+    await press(cdp, ' ');
+    await wait(200);
+    const mathStudy = await cdp.eval(`document.getElementById('study').querySelectorAll('.katex').length`);
+    check('Study shows formulas as math', mathStudy > 0, String(mathStudy));
+    await press(cdp, 'Escape');
+    await wait(200);
+
+    // A formula typed into a map without KaTeX shows as written, with a word on how to see it as math.
+    await open(cdp, page);
+    const rootLabel = (await data()).nodes[0].label;
+    await click(cdp, rootLabel);
+    await press(cdp, 'F2');
+    await cdp.eval('document.activeElement.select()');
+    await type(cdp, 'Light $h\\nu$');
+    await press(cdp, 'Enter');
+    await wait(300);
+    const hint = await cdp.eval(`(() => { const w = [...document.querySelectorAll('.node')].find((x) => x.node && x.node.depth === 0);
+      return { katex: typeof katex, shown: w.querySelector('.sel').textContent, toast: document.getElementById('toast').textContent }; })()`);
+    check('without KaTeX a formula shows as written, and the page says how to see it as math',
+      hint.katex === 'undefined' && hint.shown.includes('Light $h\\nu$') && hint.toast.includes('rebuild'), JSON.stringify(hint));
+
     // Phone width.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await open(cdp, page);

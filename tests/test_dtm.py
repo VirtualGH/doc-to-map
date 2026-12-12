@@ -463,6 +463,49 @@ class PageTest(unittest.TestCase):
         self.assertIn("OTHER DEALINGS IN THE FONT SOFTWARE.", comment, "the whole licence is inside the comment")
 
 
+class MathTest(unittest.TestCase):
+    def test_split_math_follows_the_shared_cases(self):
+        with open(os.path.join(ROOT, "tests", "fixtures", "math.json"), encoding="utf-8") as f:
+            cases = json.load(f)
+        for text, want in cases:
+            self.assertEqual(dtm.split_math(text), want, text)
+
+    def test_any_text_field_with_a_formula_counts(self):
+        base = parse()
+        self.assertFalse(dtm.map_has_math(base))
+        prices = json.loads(json.dumps(base))
+        prices["nodes"][1]["text"] = "From $20,000 to $30,000, or \\$5 each."
+        self.assertFalse(dtm.map_has_math(prices), "prices stay text")
+        for field, value in (("label", "Area $\\pi r^2$"), ("text", "$$E = mc^2$$"), ("notes", "mine: $x$"),
+                             ("list", ["$y$"]), ("facts", [["Rate", "$5\\%$"]]), ("quiz", [["What is $a$?", "b"]])):
+            data = json.loads(json.dumps(base))
+            data["nodes"][2][field] = value
+            self.assertTrue(dtm.map_has_math(data), field)
+
+    def test_only_a_map_with_a_formula_carries_katex(self):
+        base = parse()
+        plain = dtm.render_page(base)
+        self.assertNotIn("Khan Academy", plain)
+        self.assertNotIn("font-family:KaTeX_", plain)
+        data = json.loads(json.dumps(base))
+        data["nodes"][1]["label"] = "Area $\\pi r^2$"
+        page = dtm.render_page(data)
+        self.assertEqual(dtm.extract_data(page), data)
+        self.assertEqual(page.lower().count("</script>"), 3, "KaTeX goes in the page's own script")
+        style = page[page.index('<style id="dtm-style">'):page.index("</style>")]
+        self.assertNotIn("url(fonts/", style, "every KaTeX font is inlined")
+        self.assertEqual(style.count('format("woff2")'), 4 + 20, "Atkinson's 4, KaTeX's 20")
+        self.assertNotIn('format("woff")', style)
+        self.assertNotIn('format("truetype")', style)
+        self.assertLess(style.index("KaTeX_Main"), style.index(".app"), "the page's style comes after KaTeX's")
+        script = page[page.index("<script>\n", page.index('id="dtm-data"')):]
+        self.assertIn("KaTeX " + dtm.KATEX_VERSION, script)
+        self.assertIn("Copyright (c) 2013-2020 Khan Academy and other contributors", script, "KaTeX's licence")
+        self.assertLess(script.index("Khan Academy"), script.index("const Core = "))
+        extra = len(page.encode("utf-8")) - len(plain.encode("utf-8"))
+        self.assertTrue(500_000 < extra < 800_000, extra)
+
+
 class PresetLanguageTest(unittest.TestCase):
     def test_load_preset_in_the_maps_language(self):
         it = dtm.load_preset("generic", "it-IT")

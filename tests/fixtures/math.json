@@ -1,0 +1,21 @@
+[
+  ["Plain text", [{"text": "Plain text"}]],
+  ["Area $\\pi r^2$ of a circle", [{"text": "Area "}, {"tex": "\\pi r^2", "display": false, "src": "$\\pi r^2$"}, {"text": " of a circle"}]],
+  ["$20,000 and $30,000", [{"text": "$20,000 and $30,000"}]],
+  ["costs $5-$10", [{"text": "costs $5-$10"}]],
+  ["$5 and $x$", [{"text": "$5 and "}, {"tex": "x", "display": false, "src": "$x$"}]],
+  ["$$E = mc^2$$", [{"tex": "E = mc^2", "display": true, "src": "$$E = mc^2$$"}]],
+  ["Sum: $$\n\\sum_{i=1}^n i\n$$ done", [{"text": "Sum: "}, {"tex": "\\sum_{i=1}^n i", "display": true, "src": "$$\n\\sum_{i=1}^n i\n$$"}, {"text": " done"}]],
+  ["A \\$5 fee", [{"text": "A $5 fee"}]],
+  ["$x \\$ y$", [{"tex": "x \\$ y", "display": false, "src": "$x \\$ y$"}]],
+  ["$ x$", [{"text": "$ x$"}]],
+  ["$x $", [{"text": "$x $"}]],
+  ["$$ $$", [{"text": "$$ $$"}]],
+  ["a $x$ b $y$", [{"text": "a "}, {"tex": "x", "display": false, "src": "$x$"}, {"text": " b "}, {"tex": "y", "display": false, "src": "$y$"}]],
+  ["line $x\ny$", [{"text": "line $x\ny$"}]],
+  ["$x$5", [{"text": "$x$5"}]],
+  ["Only $", [{"text": "Only $"}]],
+  ["\\frac{a}{b} without dollars", [{"text": "\\frac{a}{b} without dollars"}]],
+  ["$\\frac{a}{b}$ {braces}", [{"tex": "\\frac{a}{b}", "display": false, "src": "$\\frac{a}{b}$"}, {"text": " {braces}"}]],
+  ["", []]
+]

@@ -1575,10 +1575,121 @@ def font_css():
     return "\n".join(rules) + "\n"
 
 
+# Formulas ($...$, $$...$$): a map with one carries KaTeX (page/katex: its code, its style and its
+# woff2 fonts, under the MIT License in page/katex/LICENSE). Maps without formulas stay as they were.
+KATEX_VERSION = "0.19.1"
+_DIGITS = "0123456789"
+_KATEX_FONT = re.compile(r'src:url\(fonts/(KaTeX_[\w-]+)\.woff2\) format\("woff2"\)'
+                         r'(?:,url\(fonts/\1\.woff\) format\("woff"\))?(?:,url\(fonts/\1\.ttf\) format\("truetype"\))?')
+
+
+def split_math(s):
+    """Text -> its parts, {"text": ...} or {"tex", "display", "src"}: splitMath in page/core.js, same rules."""
+    s = "" if s is None else str(s)
+    out, text, i = [], [], 0
+
+    def flush():
+        if text:
+            out.append({"text": "".join(text)})
+            text.clear()
+
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\" and s[i + 1:i + 2] == "$":
+            text.append("$")
+            i += 2
+        elif ch != "$":
+            text.append(ch)
+            i += 1
+        elif s[i + 1:i + 2] == "$":
+            end = _close_display(s, i + 2)
+            if end >= 0 and s[i + 2:end].strip():
+                flush()
+                out.append({"tex": s[i + 2:end].strip(), "display": True, "src": s[i:end + 2]})
+                i = end + 2
+            else:
+                text.append("$$")
+                i += 2
+        else:
+            end = _close_inline(s, i + 1) if i + 1 < len(s) and not s[i + 1].isspace() else -1
+            if end >= 0:
+                flush()
+                out.append({"tex": s[i + 1:end], "display": False, "src": s[i:end + 1]})
+                i = end + 1
+            else:
+                text.append("$")
+                i += 1
+    flush()
+    return out
+
+
+def _close_display(s, start):
+    j = start
+    while j < len(s) - 1:
+        if s[j] == "\\":
+            j += 1
+        elif s[j] == "$" and s[j + 1] == "$":
+            return j
+        j += 1
+    return -1
+
+
+def _close_inline(s, start):
+    j = start
+    while j < len(s):
+        c = s[j]
+        if c == "\\":
+            j += 1
+        elif c == "\n":
+            return -1
+        elif c == "$" and not (j + 1 < len(s) and s[j + 1] in _DIGITS):
+            return -1 if s[j - 1].isspace() else j
+        j += 1
+    return -1
+
+
+def has_math(s):
+    return any("tex" in p for p in split_math(s))
+
+
+def map_has_math(data):
+    """True when the map's title or any item's text has a formula: such a map carries KaTeX."""
+    meta = data.get("meta") or {}
+    texts = [meta.get("title"), meta.get("subtitle")]
+    for n in data.get("nodes") or []:
+        texts += [n.get("label"), n.get("text"), n.get("notes")]
+        texts += n.get("list") or []
+        for pair in (n.get("facts") or []) + (n.get("quiz") or []):
+            texts += list(pair)
+    return any(isinstance(t, str) and "$" in t and has_math(t) for t in texts)
+
+
+def katex_parts():
+    """KaTeX's (style, script): the style with each woff2 font inlined as a data URL, the script
+    with KaTeX's licence in a comment."""
+    def inline(m):
+        with open(os.path.join(PAGE_DIR, "katex", "fonts", m.group(1) + ".woff2"), "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        return f'src:url(data:font/woff2;base64,{b64}) format("woff2")'
+    style = _KATEX_FONT.sub(inline, _read_page(os.path.join("katex", "katex.min.css")))
+    if "url(fonts/" in style:
+        raise MapError(["page/katex/katex.min.css names a font that isn't inlined."])
+    licence = _read_page(os.path.join("katex", "LICENSE")).strip()
+    if "*/" in licence:
+        raise MapError(["page/katex/LICENSE can't go in a script comment."])
+    script = (f"/*! KaTeX {KATEX_VERSION} (https://katex.org), here because this map has formulas.\n"
+              f"{licence}\n*/\n" + _read_page(os.path.join("katex", "katex.min.js")))
+    return style + "\n", script
+
+
 def render_page(data):
     """Map data -> the whole HTML page. The page code comes from page/ and is never written by Claude."""
     script = "\n".join(_read_page(name) for name in PAGE_SCRIPTS)
     style = font_css() + _read_page("style.css")
+    if map_has_math(data):
+        katex_style, katex_script = katex_parts()
+        style = font_css() + katex_style + _read_page("style.css")
+        script = katex_script + "\n" + script
     licence = _read_page(os.path.join("fonts", "OFL.txt")).strip()
     if "</script" in script.lower() or "</style" in style.lower():
         raise MapError(["The page code contains a closing </script> or </style> tag."])

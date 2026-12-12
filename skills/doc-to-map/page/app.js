@@ -87,6 +87,43 @@
     if (text !== undefined && text !== null) e.textContent = text;
     return e;
   }
+
+  // Formulas ($...$ and $$...$$, split by Core.splitMath) show as math when the map carries
+  // KaTeX: build.py embeds it only in maps that have a formula. Without it they show as written.
+  // typeset() turns the formulas in the text under an element into math; form fields keep theirs.
+  const KATEX = typeof katex === 'object' && katex && typeof katex.render === 'function' ? katex : null;
+  const NO_MATH = 'input, textarea, select, option, script, style, .katex';
+  function typeset(root) {
+    if (!root) return root;
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const found = [];
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      if (t.nodeValue.includes('$') && !t.parentElement.closest(NO_MATH)) found.push(t);
+    }
+    found.forEach((t) => {
+      const parts = Core.splitMath(t.nodeValue);
+      if (parts.length === 1 && parts[0].text === t.nodeValue) return;
+      t.replaceWith(...parts.map((p) => (p.tex === undefined ? p.text : mathEl(p))));
+    });
+    return root;
+  }
+  function mathEl(p) {
+    if (!KATEX) return p.src;
+    const e = el('span', p.display ? 'math display' : 'math');
+    try {
+      KATEX.render(p.tex, e, { displayMode: p.display, throwOnError: false, strict: 'ignore', maxSize: 20, maxExpand: 500 });
+    } catch (err) {
+      e.textContent = p.src;
+    }
+    return e;
+  }
+  // A formula typed into a map without KaTeX: say once how to see it as math.
+  let mathHinted = false;
+  function mathHint(value) {
+    if (KATEX || mathHinted || !Core.hasMath([].concat(value == null ? [] : value).flat().join('\n'))) return;
+    mathHinted = true;
+    message(T.mathLater);
+  }
   function svgEl(tag, cls) {
     const e = document.createElementNS(SVG_NS, tag);
     if (cls) e.setAttribute('class', cls);
@@ -136,6 +173,7 @@
   const block = $('titleblock');
   [[T.blockMap, title], [T.blockSource, sourceNames.length ? sourceNames.join(', ') : T.claude], [T.blockBuilt, META.built || '']]
     .forEach(([k, v]) => block.append(el('span', '', k), el('b', '', v)));
+  [$('heading'), $('eyebrow'), block].forEach(typeset);
   const keyLines = [];
   if (!META.topic && FILE.nodes.some((n) => n.origin === 'claude')) keyLines.push(el('span', '', T.claudeKey));
   const userKey = el('span', '', T.userKey);
@@ -238,6 +276,7 @@
       if (tag) parts.push(tag);
       sel.replaceChildren(...parts);
     }
+    typeset(sel);
     sel.setAttribute('aria-label', [r.label, kind && kind.label, st && STATUSES[st].label, change && T.tag[change],
       asked && T.askMark].filter(Boolean).join(', '));
     const needTog = n.depth > 0 && n.kids.length > 0;
@@ -633,7 +672,7 @@
       printOut = el('div', 'print-outline');
       printOut.append(outlineTree(root, { all: true, print: true }));
     }
-    document.body.append(printOut);
+    document.body.append(typeset(printOut));
   }
 
   // The worksheet's blanks: the items shown with nothing inside them, below the branches (the
@@ -691,7 +730,11 @@
         farLayer.append(e);
         farRecs.set(n.id, e);
       }
-      if (e.textContent !== n.raw.label) e.textContent = n.raw.label;
+      if (e.dataset.label !== n.raw.label) {
+        e.dataset.label = n.raw.label;
+        e.textContent = n.raw.label;
+        typeset(e);
+      }
       e.className = 'farlabel' + (n.depth ? '' : ' root') + (n.el.classList.contains('dim') ? ' dim' : '');
       if (n.depth) e.style.setProperty('--c', 'var(--b' + n.color + ')');
       const w = e.offsetWidth, h = e.offsetHeight;
@@ -988,6 +1031,7 @@
       if (save && value && cur && value !== cur.raw.label) {
         const next = attempt(() => Edit.update(data, id, { label: value }));
         if (next) commit(next, { merge: fresh });
+        if (next) mathHint(value);
       } else if (fresh && (!save || !value)) {
         const step = history.drop();
         if (step) restoreStep(step);
@@ -1334,6 +1378,7 @@
     else if (asking === n.id && !editing) renderAskForm(n);
     else if (editing) renderForm(n);
     else renderRead(n);
+    typeset(panel);
     $('changes').setAttribute('aria-pressed', String(changesOpen));
     const again = refocus ? panel.querySelector('[data-field="' + refocus + '"]') : null;
     if (again && !again.disabled) again.focus({ preventScroll: true });
@@ -1343,7 +1388,8 @@
   function heading(n) {
     const crumbs = [];
     for (let p = n.parent; p; p = p.parent) if (p.depth > 0 || n.depth === 1) crumbs.unshift(p.raw.label);
-    const kicker = el('div', 'kicker', n.depth === 0 ? T.overview : crumbs.join(' › '));
+    const kicker = el('div', 'kicker', n.depth === 0 ? T.overview : null);
+    crumbs.forEach((c, i) => kicker.append(i ? ' › ' : '', c));
     if (n.depth) {
       kicker.classList.add('branch');
       kicker.style.setProperty('--c', 'var(--b' + n.color + ')');
@@ -1490,7 +1536,7 @@
   }
 
   function paragraphs(text) {
-    return text.split(/\n+/).map((para) => el('p', '', para));
+    return Core.paras(text).map((para) => el('p', '', para));
   }
 
   function renderRead(n) {
@@ -1592,6 +1638,7 @@
     if (!n) return;
     const next = attempt(() => Edit.update(data, id, { [field]: value }));
     if (next) commit(next, { panel: false });
+    if (next) mathHint(value);
     const now = byId(id);
     if (control && now && control.value !== fieldValue(now.raw, field)) control.value = fieldValue(now.raw, field);
   }
@@ -2135,6 +2182,10 @@
   }
 
   function renderStudy() {
+    drawStudy();
+    typeset(studyEl);
+  }
+  function drawStudy() {
     const s = studying;
     const card = el('div', 'scard');
     const head = el('div', 'shead');
@@ -2155,7 +2206,11 @@
     }
     const c = Study.pick(data, s.ids[s.at]);
     if (!c) { s.at++; renderStudy(); return; }
-    if (c.path.length) card.append(el('p', 'spath', c.path.join(' › ')));
+    if (c.path.length) {
+      const path = el('p', 'spath');
+      c.path.forEach((x, i) => path.append(i ? ' › ' : '', x));
+      card.append(path);
+    }
     card.append(el('h2', 'sfront', c.kind === 'kids' ? T.whatsInside(c.front) : c.front));
     if (c.kind === 'quiz') card.append(el('p', 'sby', T.questionByClaude));
     if (!s.shown) {
@@ -2321,7 +2376,7 @@
     body.append(el('h2', '', n.raw.label));
     if (n.depth === 0 && META.subtitle) body.append(el('p', 'psub', META.subtitle));
     if (n.raw.text) body.append(...paragraphs(n.raw.text));
-    caption.replaceChildren(bar, body);
+    caption.replaceChildren(bar, typeset(body));
   }
 
   // Keys while presenting go to the presentation, never to the map's editing keys.
@@ -2384,7 +2439,7 @@
     if (!outlineOn) return;
     const hadFocus = outlineEl.contains(document.activeElement);
     const top = outlineEl.scrollTop;
-    outlineEl.replaceChildren(outlineTree(root, {}));
+    outlineEl.replaceChildren(typeset(outlineTree(root, {})));
     outlineEl.scrollTop = top;
     if (hadFocus) focusOutline();
   }
@@ -3026,6 +3081,8 @@
 
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => { measure(); layout(false); });
+    // A formula can need a KaTeX font the page hasn't used yet: measure the items again once it's in.
+    if (KATEX) document.fonts.addEventListener('loadingdone', () => { measure(); layout(false); });
   }
   if (window.ResizeObserver) {
     new ResizeObserver(() => layout(false)).observe(mapEl);

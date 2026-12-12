@@ -376,6 +376,9 @@ select.btn option { background: var(--surface); color: var(--ink); }
 .ctag.updated { background: var(--tag-updated); }
 .ctag.moved { background: var(--tag-moved); }
 .ctag.stale { color: var(--muted); background: none; border: 1px dotted var(--muted); }
+.ctag.answer { background: var(--tag-moved); }
+/* A request waiting for Claude: a word tag after the label. */
+.ctag.askmark { color: var(--on-accent); background: var(--accent); }
 .node.stale .sel > span:not(.ctag), .node.stale .sel > b { opacity: .7; }
 .node.stale .sel, .node.stale .tog { border-style: dotted !important; }
 .node .rename {
@@ -527,6 +530,22 @@ button.o-sel:hover { border-color: var(--line); }
 }
 .field input, .field select { height: 34px; padding-block: 0; }
 .field textarea, .copybox { resize: vertical; }
+/* Ask Claude: the form, and the item's requests waiting for an answer. */
+.askform { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 2px; background: var(--bg); }
+.askform h3, .asks h3 { margin: 0; }
+.askform .chips { gap: 6px; }
+.askform textarea {
+  width: 100%; min-width: 0; min-height: 70px; padding: 6px 8px; resize: vertical; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 2px; font: 400 16px/1.5 var(--font-body);
+}
+.asks { display: grid; gap: 6px; padding: 8px 10px; border-left: 3px dashed var(--accent); background: var(--bg); }
+.asks ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.asks li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.asks .x {
+  flex: none; width: 30px; height: 30px; padding: 0; cursor: pointer; font: 400 18px/1 var(--font-body);
+  color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 2px;
+}
+.asks .x:hover, .asks .x:focus-visible { color: var(--ink); border-color: var(--ink); }
 .copybox { font: 400 13px/1.5 var(--font-mono); }
 .panel ul.links { gap: 8px; }
 .linkrow { display: grid; gap: 4px; }
@@ -586,6 +605,14 @@ button.o-sel:hover { border-color: var(--line); }
    sets the map's view for this size on beforeprint (PRINT_MAP in app.js). */
 @page { margin: 12mm; }
 @page map { size: landscape; margin: 10mm; }
+/* Formulas (KaTeX, in maps that have one): a little smaller than KaTeX's own size inside boxes; one
+   on its own line keeps a small margin, and a long one scrolls in the panel instead of overflowing. */
+.node .katex, .farlabel .katex, .titleblock .katex { font-size: 1.08em; }
+.node .katex-display { margin: 2px 0; }
+.katex-display { margin: .5em 0; }
+.panel .katex-display, .study .katex-display, .caption .katex-display, .outline .katex-display {
+  overflow-x: auto; overflow-y: hidden; padding: 2px 0;
+}
 @media screen { .print-outline, .print-answers { display: none; } }
 @media print {
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -605,6 +632,7 @@ button.o-sel:hover { border-color: var(--line); }
   /* The worksheet: the leaves' labels hidden but keeping their width, a number in their place. */
   .worksheet .node.blank .sel { color: transparent !important; }
   .worksheet .node.blank .sel .badge { visibility: hidden; }
+  .worksheet .node.blank .sel .math { visibility: hidden; }
   .worksheet .node.blank::before {
     content: attr(data-blank); position: absolute; left: 6px; top: 50%; z-index: 1; transform: translateY(-50%);
     font: 700 11px var(--font-mono); color: var(--ink);
@@ -659,6 +687,10 @@ button.o-sel:hover { border-color: var(--line); }
       <select class="btn map-only" id="layoutPick" aria-label="Layout" title="Layout" data-t-aria="layout" data-t-title="layout">
         <option value="sides" data-t="layoutSides">Two sides</option>
         <option value="around" data-t="layoutAround">All around</option>
+        <option value="tree" data-t="layoutTree">Right-hand tree</option>
+        <option value="org" data-t="layoutOrg">Org chart</option>
+        <option value="timeline" data-t="layoutTimeline">Timeline</option>
+        <option value="fishbone" data-t="layoutFishbone">Fishbone</option>
       </select>
       <label class="pick"><span class="cap" data-t="theme">Theme</span><select class="btn" id="themePick"></select></label>
       <div class="group levels" id="levels" role="group"></div>
@@ -1141,12 +1173,13 @@ const I18N = (() => {
         ['Arrows', 'Go to the next item. Esc goes back to the board.'],
         ['Alt+arrows', 'Move the item: up and down among its siblings, left and right toward or away from the centre.'],
         ['Drag', 'Drop an item on another to move it there, or on the board to place it.'],
-        ['Layout', 'Two sides puts the branches left and right of the centre; All around spreads them all around it.'],
+        ['Layout', 'The same map in another shape. Two sides: branches left and right of the centre. All around: all around it. Right-hand tree: all on the right, read top to bottom. Org chart: top-down. Timeline: the branches in order along a line. Fishbone: the centre is the effect, the branches are groups of causes.'],
         ['All around', 'Drag a branch around the centre to turn it, or press Alt+← and Alt+→. Drop it on the centre to let the layout place it again.'],
         ['L', 'Link the item to another: choose it in the panel, or click it on the map. Edit changes or deletes links.'],
         ['F', 'Focus: everything dims except the item, what’s inside it and what it links to. F again, or Esc on the board, leaves it.'],
         ['P, Present', 'Show the map full screen, one item at a time from the selected one: → and Space go on, ← goes back, Esc ends. Folds and Levels decide how many items it shows.'],
         ['Study', 'One card per item: its question, then the answer. Say if you knew it; what you didn’t know comes first next time. Study this, in the panel, studies one branch.'],
+        ['A, Ask Claude', 'Leave Claude a request on the item: explain it, give an example, break it down, or your own. Save, then run /doc-to-map ask on the map: the answers come as new items, marked as Claude’s.'],
         ['Links', 'Dotted: suggested by Claude, not in the source. Accept or Reject it in the panel. Red with ≠: a contradiction.'],
         ['Ctrl+Z, Ctrl+Y', 'Undo, redo.'],
         ['Ctrl+S', 'Save.'],
@@ -1171,6 +1204,42 @@ const I18N = (() => {
       study: 'Study',
       studyTip: 'Go through the map’s cards and say if you knew each answer',
       studyThis: 'Study this',
+      askClaude: 'Ask Claude',
+      askIntro: 'Claude answers when you run /doc-to-map ask on the saved map. The answers come as new items under this one, marked as Claude’s.',
+      askQuick: [['explain', 'Explain', 'Explain this in more detail.'], ['example', 'Example', 'Give an example.'],
+        ['breakdown', 'Break it down', 'Break this down into its parts.'], ['check', 'Check the source', 'Check this against the source.']],
+      askPlaceholder: 'Or write your own request',
+      askAdd: 'Add request',
+      askAdded: (file) => 'Request added. Save the map, then run in Claude Code: /doc-to-map ask ' + file,
+      askedClaude: 'Asked Claude',
+      askWaiting: 'Claude answers these when you run /doc-to-map ask on the saved map.',
+      askRemove: 'Remove this request',
+      askRemoved: 'Request removed.',
+      askMark: 'asked Claude',
+      askTag: 'Asked',
+      answerTo: (q) => 'Claude’s answer to “' + q + '”. Not in the source.',
+      answerToTopic: (q) => 'Claude’s answer to “' + q + '”.',
+      groupAnswers: 'Claude’s answers',
+      libSearch: 'Search every map',
+      libMaps: 'Maps',
+      libShared: 'Shared ideas',
+      libSharedNote: 'Items with the same name in more than one map.',
+      libNoShared: 'No item has the same name in two maps.',
+      libOneMap: 'With more maps, the items they share show here.',
+      libCredit: 'Made with doc-to-map',
+      libCount: (maps, items) => (maps === 1 ? '1 map' : maps + ' maps') + ', ' + (items === 1 ? '1 item' : items + ' items'),
+      libBuilt: (at) => 'library made on ' + at,
+      libEmpty: 'No maps in this folder.',
+      libSize: 'SIZE',
+      libItems: (items, branches) => items + ' items in ' + (branches === 1 ? '1 branch' : branches + ' branches'),
+      libTasks: (done, total) => done + ' of ' + total + ' done',
+      libStudy: (known, cards) => 'Studied: ' + known + ' of ' + cards + ' known',
+      libAsks: (k) => (k === 1 ? '1 request' : k + ' requests') + ' waiting for Claude',
+      libFound: (k) => (k === 1 ? '1 item found' : k + ' items found'),
+      libNothing: 'Nothing found.',
+      libMore: (k) => k + ' more: add a word to narrow the search.',
+      mathLater: 'This map shows formulas as written. Ask Claude to rebuild it to see them as math.',
+      answeredOn: (at) => 'Claude answered your requests on ' + at + '.',
       studyNothing: 'Nothing to study here: an item needs a text, a question or items inside it.',
       studyProgress: (i, n) => i + ' / ' + n,
       whatsInside: (label) => 'What’s inside “' + label + '”?',
@@ -1289,7 +1358,7 @@ const I18N = (() => {
         ' left out, because they’re under parts you deleted.',
       markSeen: 'Mark all as seen',
       seen: 'Marked the changes as seen.',
-      tag: { added: 'New', updated: 'Updated', moved: 'Moved', check: 'Check', stale: 'Not in source' },
+      tag: { added: 'New', updated: 'Updated', moved: 'Moved', check: 'Check', stale: 'Not in source', answer: 'Answer' },
       newFromSource: (at) => 'New from the source on ' + at + '.',
       updatedOn: (at) => 'Updated from the source on ' + at + '.',
       before: (field) => 'Before (' + (T.fieldNames[field] || field) + ')',
@@ -1337,6 +1406,10 @@ const I18N = (() => {
       layout: 'Layout',
       layoutSides: 'Two sides',
       layoutAround: 'All around',
+      layoutTree: 'Right-hand tree',
+      layoutOrg: 'Org chart',
+      layoutTimeline: 'Timeline',
+      layoutFishbone: 'Fishbone',
       preset: 'Preset',
       presetTip: 'The kinds and statuses this map uses',
       presetChanged: (name, n) => 'Preset: ' + name + (n ? '. ' + n + (n === 1 ? ' kind or status' : ' kinds and statuses') + ' it doesn’t have were cleared.' : '.'),
@@ -1390,12 +1463,13 @@ const I18N = (() => {
         ['Frecce', 'Vai all’elemento vicino. Esc torna alla mappa.'],
         ['Alt+frecce', 'Sposta l’elemento: su e giù tra quelli accanto, a sinistra e a destra verso il centro o lontano dal centro.'],
         ['Trascina', 'Rilascia un elemento su un altro per spostarlo lì, o sulla mappa per posizionarlo.'],
-        ['Disposizione', 'Due lati mette i rami a sinistra e a destra del centro; Tutto intorno li distribuisce tutto intorno.'],
+        ['Disposizione', 'La stessa mappa in un’altra forma. Due lati: i rami a sinistra e a destra del centro. Tutto intorno: tutto intorno al centro. Albero a destra: tutto a destra, da leggere dall’alto in basso. Organigramma: dall’alto in basso. Linea del tempo: i rami in ordine lungo una linea. Lisca di pesce: il centro è l’effetto, i rami sono gruppi di cause.'],
         ['Tutto intorno', 'Trascina un ramo intorno al centro per ruotarlo, o premi Alt+← e Alt+→. Rilascialo sul centro perché la disposizione lo ricollochi.'],
         ['L', 'Collega l’elemento a un altro: sceglilo nel pannello, o fai clic sulla mappa. Modifica cambia o elimina i collegamenti.'],
         ['F', 'Focus: tutto si attenua tranne l’elemento, quello che ha dentro e quello a cui è collegato. F di nuovo, o Esc sulla mappa, esce.'],
         ['P, Presenta', 'Mostra la mappa a schermo intero, un elemento alla volta da quello selezionato: → e Spazio vanno avanti, ← torna indietro, Esc finisce. Gli elementi chiusi e i Livelli decidono quanti ne mostra.'],
         ['Studia', 'Una scheda per elemento: la domanda, poi la risposta. Di’ se la sapevi; quello che non sapevi viene prima la volta dopo. Studia questo, nel pannello, ripassa un ramo.'],
+        ['A, Chiedi a Claude', 'Lascia a Claude una richiesta sull’elemento: spiegarlo, fare un esempio, scomporlo, o la tua. Salva, poi esegui /doc-to-map ask sulla mappa: le risposte arrivano come nuovi elementi, segnati come di Claude.'],
         ['Collegamenti', 'Punteggiato: suggerito da Claude, non nella fonte. Accettalo o rifiutalo nel pannello. Rosso con ≠: una contraddizione.'],
         ['Ctrl+Z, Ctrl+Y', 'Annulla, ripeti.'],
         ['Ctrl+S', 'Salva.'],
@@ -1420,6 +1494,42 @@ const I18N = (() => {
       study: 'Studia',
       studyTip: 'Ripassa con le schede della mappa e di’ se sapevi ogni risposta',
       studyThis: 'Studia questo',
+      askClaude: 'Chiedi a Claude',
+      askIntro: 'Claude risponde quando esegui /doc-to-map ask sulla mappa salvata. Le risposte arrivano come nuovi elementi sotto questo, segnati come di Claude.',
+      askQuick: [['explain', 'Spiega', 'Spiega questo più in dettaglio.'], ['example', 'Esempio', 'Fai un esempio.'],
+        ['breakdown', 'Scomponi', 'Scomponi questo nelle sue parti.'], ['check', 'Controlla la fonte', 'Controlla questo con la fonte.']],
+      askPlaceholder: 'Oppure scrivi la tua richiesta',
+      askAdd: 'Aggiungi richiesta',
+      askAdded: (file) => 'Richiesta aggiunta. Salva la mappa, poi esegui in Claude Code: /doc-to-map ask ' + file,
+      askedClaude: 'Chiesto a Claude',
+      askWaiting: 'Claude risponde quando esegui /doc-to-map ask sulla mappa salvata.',
+      askRemove: 'Togli questa richiesta',
+      askRemoved: 'Richiesta tolta.',
+      askMark: 'chiesto a Claude',
+      askTag: 'Chiesto',
+      answerTo: (q) => 'Risposta di Claude a “' + q + '”. Non è nella fonte.',
+      answerToTopic: (q) => 'Risposta di Claude a “' + q + '”.',
+      groupAnswers: 'Risposte di Claude',
+      libSearch: 'Cerca in tutte le mappe',
+      libMaps: 'Mappe',
+      libShared: 'Idee in comune',
+      libSharedNote: 'Elementi con lo stesso nome in più di una mappa.',
+      libNoShared: 'Nessun elemento ha lo stesso nome in due mappe.',
+      libOneMap: 'Con più mappe, qui compaiono gli elementi che hanno in comune.',
+      libCredit: 'Fatta con doc-to-map',
+      libCount: (maps, items) => (maps === 1 ? '1 mappa' : maps + ' mappe') + ', ' + (items === 1 ? '1 elemento' : items + ' elementi'),
+      libBuilt: (at) => 'raccolta creata il ' + at,
+      libEmpty: 'Nessuna mappa in questa cartella.',
+      libSize: 'DIMENSIONE',
+      libItems: (items, branches) => items + ' elementi in ' + (branches === 1 ? '1 ramo' : branches + ' rami'),
+      libTasks: (done, total) => done + ' su ' + total + ' fatti',
+      libStudy: (known, cards) => 'Studiati: ' + known + ' su ' + cards + ' saputi',
+      libAsks: (k) => (k === 1 ? '1 richiesta' : k + ' richieste') + ' in attesa di Claude',
+      libFound: (k) => (k === 1 ? '1 elemento trovato' : k + ' elementi trovati'),
+      libNothing: 'Niente trovato.',
+      libMore: (k) => 'Altri ' + k + ': aggiungi una parola per restringere la ricerca.',
+      mathLater: 'Questa mappa mostra le formule come sono scritte. Chiedi a Claude di ricostruirla per vederle come formule.',
+      answeredOn: (at) => 'Claude ha risposto alle tue richieste il ' + at + '.',
       studyNothing: 'Niente da studiare qui: un elemento ha bisogno di un testo, una domanda o elementi dentro.',
       studyProgress: (i, n) => i + ' / ' + n,
       whatsInside: (label) => 'Cosa c’è dentro “' + label + '”?',
@@ -1538,7 +1648,7 @@ const I18N = (() => {
         ' sotto parti che hai eliminato.',
       markSeen: 'Segna tutto come visto',
       seen: 'Modifiche segnate come viste.',
-      tag: { added: 'Nuovo', updated: 'Aggiornato', moved: 'Spostato', check: 'Controlla', stale: 'Non nella fonte' },
+      tag: { added: 'Nuovo', updated: 'Aggiornato', moved: 'Spostato', check: 'Controlla', stale: 'Non nella fonte', answer: 'Risposta' },
       newFromSource: (at) => 'Nuovo dalla fonte il ' + at + '.',
       updatedOn: (at) => 'Aggiornato dalla fonte il ' + at + '.',
       before: (field) => 'Prima (' + (T.fieldNames[field] || field) + ')',
@@ -1586,6 +1696,10 @@ const I18N = (() => {
       layout: 'Disposizione',
       layoutSides: 'Due lati',
       layoutAround: 'Tutto intorno',
+      layoutTree: 'Albero a destra',
+      layoutOrg: 'Organigramma',
+      layoutTimeline: 'Linea del tempo',
+      layoutFishbone: 'Lisca di pesce',
       preset: 'Tipo di mappa',
       presetTip: 'I tipi e gli stati che usa questa mappa',
       presetChanged: (name, n) => 'Tipo di mappa: ' + name + (n ? '. ' + (n === 1 ? 'Tolto 1 tipo o stato' : 'Tolti ' + n + ' tipi e stati') + ' che non ha.' : '.'),
@@ -1639,7 +1753,11 @@ const I18N = (() => {
         onlyBranchesTurn: () => 'Solo i rami (gli elementi attaccati al centro) ruotano intorno al centro.',
         linkToItself: () => 'Un elemento non può collegarsi a se stesso.',
         linkExists: () => 'Quei due elementi hanno già quel collegamento.',
-        onlySuggestions: () => 'Si possono accettare solo i suggerimenti di Claude.'
+        onlySuggestions: () => 'Si possono accettare solo i suggerimenti di Claude.',
+        askEmpty: () => 'Scrivi cosa vorresti che Claude facesse.',
+        askLong: (max) => 'Tieni una richiesta sotto i ' + max + ' caratteri.',
+        askMany: (max) => 'Ci sono già ' + max + ' richieste. Lascia che Claude ne risponda prima qualcuna.',
+        askGone: () => 'Quella richiesta non è più nella lista.'
       }
     })
   };
@@ -1682,6 +1800,18 @@ const Core = (() => {
   const ROUNDS = 3;      // rounds of moving blocks back in
   const COMPRESS = 0.9;  // free branches may sit this much closer than their even share, to stay put
   const CROSS = 2;       // what going past a pinned branch costs a free one (1 = a 45° move)
+  // Org chart, Timeline, Fishbone
+  const LAYOUTS = ['sides', 'around', 'tree', 'org', 'timeline', 'fishbone']; // view.layout; LAYOUTS in dtm.py
+  const ORG_GAP_X = 20;  // two subtrees side by side
+  const ORG_GAP_Y = 44;  // a parent's bottom to its children's row
+  const LIST_GAP = 8;    // a node's facing side to the first item of its list
+  const AXIS_GAP = 30;   // Timeline: the line to a branch
+  const AXIS_STEP = 28;  // Timeline: the least step along the line from one branch to the next
+  const BONE_RUN = 0.5;  // Fishbone: how far a bone leans back for each pixel it rises
+  const BONE_MIN = 64;   // Fishbone: the shortest bone (its rise)
+  const BONE_STEP = 40;  // Fishbone: the least step along the spine from one bone to the next
+  const RIB = 16;        // Fishbone: an item's end to its bone
+  const BLOCK_SPACE = 24; // two blocks on the same side of the line or spine
 
   // Flat node list (each with a parent id) -> linked tree, in document order.
   function buildTree(data) {
@@ -2191,11 +2321,166 @@ const Core = (() => {
     });
   }
 
-  // ---------------------------------------------------------------- both
+
+  // ---------------------------------------------------------------- Right-hand tree
+
+  // Two sides with every branch on the right: read top to bottom, like a table of contents.
+  function layoutTree(tree) {
+    layoutSides(tree, true);
+  }
+
+  // ---------------------------------------------------------------- Org chart
+
+  // The width each shown subtree needs. A node whose shown children are all leaves lists them
+  // in a column below it (orgList), so the chart doesn't get too wide; the others put their
+  // children in a row.
+  function orgWidth(n, levels) {
+    levels[n.depth] = Math.max(levels[n.depth] || 0, n.h);
+    n.orgList = false;
+    if (!showsKids(n)) { n.orgW = n.w; return n.orgW; }
+    if (n.depth > 0 && n.kids.every((c) => !showsKids(c))) {
+      n.orgList = true;
+      n.orgW = Math.max(n.w, INDENT + Math.max(...n.kids.map((c) => c.w)));
+      return n.orgW;
+    }
+    const row = n.kids.reduce((sum, c) => sum + orgWidth(c, levels), 0) + ORG_GAP_X * (n.kids.length - 1);
+    n.orgW = Math.max(n.w, row);
+    return n.orgW;
+  }
+
+  function placeOrg(n, left, levelY) {
+    n.ty = levelY[n.depth];
+    n.dir = 'right';
+    n.grow = 'down';
+    n.listed = false;
+    n.tx = left + (n.orgW - n.w) / 2;
+    if (!showsKids(n)) return;
+    if (n.orgList) {
+      n.tx = left;
+      let y = n.ty + n.h / 2 + LIST_GAP;
+      n.kids.forEach((c) => {
+        const h = rowH(c);
+        c.tx = n.tx + INDENT;
+        c.ty = y + h / 2;
+        c.dir = 'right';
+        c.grow = 'down';
+        c.listed = true;
+        y += h;
+      });
+      return;
+    }
+    const row = n.kids.reduce((sum, c) => sum + c.orgW, 0) + ORG_GAP_X * (n.kids.length - 1);
+    let x = left + (n.orgW - row) / 2;
+    n.kids.forEach((c) => { placeOrg(c, x, levelY); x += c.orgW + ORG_GAP_X; });
+    // Over the middle of its children, inside its own span.
+    const first = n.kids[0], last = n.kids[n.kids.length - 1];
+    const mid = (first.tx + first.w / 2 + last.tx + last.w / 2) / 2;
+    n.tx = Math.min(Math.max(mid - n.w / 2, left), left + n.orgW - n.w);
+  }
+
+  // Top-down: the root on top, each level a row below it.
+  function layoutOrg(tree) {
+    const root = tree.root, levels = [];
+    orgWidth(root, levels);
+    const levelY = [0];
+    for (let d = 1; d < levels.length; d++) levelY[d] = levelY[d - 1] + (levels[d - 1] || 0) / 2 + ORG_GAP_Y + (levels[d] || 0) / 2;
+    placeOrg(root, -root.orgW / 2, levelY);
+    const dx = -root.w / 2 - root.tx;
+    shownIn(root).forEach((n) => { n.tx += dx; });
+  }
+
+  // ---------------------------------------------------------------- Timeline and Fishbone
+
+  // A branch with what's inside it as a list, the branch's facing side at y = 0 and its left
+  // edge at x = 0: the list goes up (above the line) or down. Returns the block's width.
+  function listBlock(b, up) {
+    b.tx = 0;
+    b.ty = up ? -b.h / 2 : b.h / 2;
+    b.dir = 'right';
+    b.grow = up ? 'up' : 'down';
+    b.listed = false;
+    let y = b.h + LIST_GAP, right = b.w;
+    shownIn(b).slice(1).forEach((n) => {
+      const h = rowH(n);
+      n.tx = (n.depth - b.depth) * INDENT;
+      n.ty = up ? -(y + h / 2) : y + h / 2;
+      n.dir = 'right';
+      n.grow = b.grow;
+      n.listed = true;
+      right = Math.max(right, n.tx + n.w);
+      y += h;
+    });
+    return right;
+  }
+
+  // The root at the left end of a line; the branches along it in order, above and below in turn.
+  function layoutTimeline(tree) {
+    const root = tree.root, start = root.w / 2 + GAP_ROOT;
+    const end = { up: -Infinity, down: -Infinity };
+    let prev = null;
+    root.kids.forEach((b, i) => {
+      const up = i % 2 === 0, side = up ? 'up' : 'down';
+      const width = listBlock(b, up);
+      let x = Math.max(start, end[side] + BLOCK_SPACE);
+      if (prev) x = Math.max(x, prev.tx + Math.min(prev.w, 120) / 2 + AXIS_STEP);
+      shownIn(b).forEach((n) => { n.tx += x; n.ty += up ? -AXIS_GAP : AXIS_GAP; });
+      end[side] = x + width;
+      prev = b;
+    });
+  }
+
+  // The root is the head on the right; a spine runs left from it, and each branch sits at the
+  // end of a slanted bone, above and below in turn. Its causes (the items inside it) hang from
+  // the bone on short ribs, top to bottom in order; what's inside them is a list under them.
+  function layoutFishbone(tree) {
+    const root = tree.root;
+    const limit = { up: -root.w / 2, down: -root.w / 2 }; // the next block on each side ends left of this
+    let prevX = Infinity;
+    root.kids.forEach((b, i) => {
+      const up = i % 2 === 0, side = up ? 'up' : 'down';
+      const rows = shownIn(b).slice(1);
+      const height = rows.reduce((sum, n) => sum + rowH(n), 0);
+      const rise = Math.max(BONE_MIN, height + 2 * LIST_GAP + 12);
+      const run = rise * BONE_RUN;
+      // Laid out with the bone's spine end at x = 0, then moved left along the spine.
+      const sign = up ? -1 : 1;
+      const boneX = (y) => -run * Math.abs(y) / rise;
+      b.run = run;
+      b.tx = -run - b.w / 2;
+      b.ty = sign * (rise + b.h / 2);
+      b.dir = 'right';
+      b.grow = up ? 'down' : 'up'; // toward the spine, where its causes are
+      b.listed = false;
+      let y = up ? -rise + LIST_GAP + 6 : LIST_GAP + 6;
+      const right = new Map();
+      rows.forEach((n) => {
+        const h = rowH(n);
+        n.ty = y + h / 2;
+        let r = boneX(n.ty) - RIB - (n.depth - b.depth - 1) * INDENT;
+        if (n.depth > b.depth + 1) r = Math.min(r, right.get(n.parent.id) - INDENT);
+        right.set(n.id, r);
+        n.tx = r - n.w;
+        n.dir = 'left';
+        n.grow = 'down';
+        n.listed = true;
+        y += h;
+      });
+      const nodes = shownIn(b);
+      let lo = Infinity, hi = 0;
+      nodes.forEach((n) => { lo = Math.min(lo, n.tx); hi = Math.max(hi, n.tx + n.w); });
+      const x = Math.min(prevX - BONE_STEP, limit[side] - BLOCK_SPACE - hi);
+      nodes.forEach((n) => { n.tx += x; });
+      limit[side] = x + lo;
+      prevX = x;
+    });
+  }
+
+  // ---------------------------------------------------------------- all layouts
 
   // Sets tx (left edge) and ty (vertical centre) of every shown node; root centre at 0,0.
-  // opts.mode: 'sides' (default) or 'around'; opts.angles: pinned branch angles for 'around'.
-  // User offsets (ox, oy) move a node with its subtree.
+  // opts.mode: one of LAYOUTS ('sides' by default); opts.angles: pinned branch angles for
+  // 'around'. Each node gets dir (the way its label faces) and grow (the way what's inside it
+  // goes); listed marks an item in a list. User offsets (ox, oy) move a node with its subtree.
   function layout(tree, narrow, opts) {
     opts = opts || {};
     const root = tree.root;
@@ -2203,7 +2488,12 @@ const Core = (() => {
     root.ty = 0;
     root.dir = 'right';
     root.grow = null;
+    tree.nodes.forEach((n) => { n.listed = undefined; n.run = 0; });
     if (opts.mode === 'around') layoutAround(tree, opts.angles);
+    else if (opts.mode === 'tree') layoutTree(tree);
+    else if (opts.mode === 'org') { layoutOrg(tree); root.grow = 'down'; }
+    else if (opts.mode === 'timeline') layoutTimeline(tree);
+    else if (opts.mode === 'fishbone') layoutFishbone(tree);
     else layoutSides(tree, narrow);
 
     const shown = [];
@@ -2236,7 +2526,93 @@ const Core = (() => {
       .filter(Boolean).join(' ').toLowerCase();
   }
 
-  return { buildTree, layout, visible, showsKids, hay, growOf, angleOf, INDENT };
+  // Formulas in item text, as in Pandoc and Obsidian: $$...$$ is shown on its own, $...$ in the
+  // line. An opening $ has no space after it; a closing $ has no space before it and no digit
+  // after it, so "$5 and $10" stays text. \$ is a plain dollar sign. The text as parts:
+  // { text } or { tex, display, src } (src: the formula as written). split_math in dtm.py
+  // follows the same rules (tests/fixtures/math.json checks both).
+  const SPACE = /\s/, DIGIT = /[0-9]/;
+  function splitMath(s) {
+    s = s == null ? '' : String(s);
+    const out = [];
+    let text = '', i = 0;
+    const flush = () => { if (text) out.push({ text }); text = ''; };
+    while (i < s.length) {
+      const ch = s[i];
+      if (ch === '\\' && s[i + 1] === '$') { text += '$'; i += 2; continue; }
+      if (ch !== '$') { text += ch; i++; continue; }
+      if (s[i + 1] === '$') {
+        const end = closeDisplay(s, i + 2);
+        if (end >= 0 && s.slice(i + 2, end).trim()) {
+          flush();
+          out.push({ tex: s.slice(i + 2, end).trim(), display: true, src: s.slice(i, end + 2) });
+          i = end + 2;
+        } else { text += '$$'; i += 2; }
+        continue;
+      }
+      const end = i + 1 < s.length && !SPACE.test(s[i + 1]) ? closeInline(s, i + 1) : -1;
+      if (end >= 0) {
+        flush();
+        out.push({ tex: s.slice(i + 1, end), display: false, src: s.slice(i, end + 1) });
+        i = end + 1;
+      } else { text += '$'; i++; }
+    }
+    flush();
+    return out;
+  }
+  // Where a $$ formula ends, or -1.
+  function closeDisplay(s, from) {
+    for (let j = from; j < s.length - 1; j++) {
+      if (s[j] === '\\') j++;
+      else if (s[j] === '$' && s[j + 1] === '$') return j;
+    }
+    return -1;
+  }
+  // Where a $ formula ends, or -1: the first $ not followed by a digit, if no space comes before it.
+  function closeInline(s, from) {
+    for (let j = from; j < s.length; j++) {
+      const c = s[j];
+      if (c === '\\') j++;
+      else if (c === '\n') return -1;
+      else if (c === '$' && !DIGIT.test(s[j + 1] || '')) return SPACE.test(s[j - 1]) ? -1 : j;
+    }
+    return -1;
+  }
+  const hasMath = (s) => splitMath(s).some((p) => p.tex !== undefined);
+  // Text split into paragraphs at line breaks, except inside a $$ formula.
+  function paras(text) {
+    const out = [];
+    let open = null;
+    String(text == null ? '' : text).split(/\n+/).forEach((line) => {
+      const piece = open === null ? line : open + '\n' + line;
+      if (openDisplay(piece)) open = piece; else { out.push(piece); open = null; }
+    });
+    if (open !== null) out.push(...open.split('\n'));
+    return out;
+  }
+  function openDisplay(s) {
+    let n = 0;
+    for (let j = 0; j < s.length - 1; j++) {
+      if (s[j] === '\\') j++;
+      else if (s[j] === '$' && s[j + 1] === '$') { n++; j++; }
+    }
+    return n % 2 === 1;
+  }
+
+  // The layout a map's view asks for, as layout()'s options, and where its drag offsets are
+  // kept: view.positions for Two sides, view[layout].positions for the others.
+  const layoutName = (view) => (view && LAYOUTS.includes(view.layout) ? view.layout : 'sides');
+  function layoutOptions(view) {
+    const mode = layoutName(view);
+    return mode === 'around' ? { mode, angles: ((view && view.around) || {}).angles } : { mode };
+  }
+  function offsetsOf(view) {
+    const mode = layoutName(view);
+    if (!view) return {};
+    return (mode === 'sides' ? view.positions : view[mode] && view[mode].positions) || {};
+  }
+
+  return { buildTree, layout, visible, showsKids, hay, growOf, angleOf, layoutName, layoutOptions, offsetsOf, splitMath, hasMath, paras, LAYOUTS, INDENT };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = Core;
@@ -2256,6 +2632,7 @@ const Edit = (() => {
   const UNDIRECTED = ['relates', 'contradicts']; // no arrow: B -> A is the same link as A -> B
   const MAX_LINK_LABEL = 80;
   const COLORS = 9; // the branch palette, --b1 to --b9 in style.css
+  const ASK_MAX = 500, INBOX_ITEM_MAX = 20, INBOX_MAX = 200; // the requests to Claude (same in dtm.py)
 
   // Why an edit was refused, by code. The page shows these in English; i18n.js has the same
   // codes in other languages (EditError keeps the code and its arguments).
@@ -2290,7 +2667,11 @@ const Edit = (() => {
     onlyBranchesTurn: () => 'Only branches (the root’s children) turn around the root.',
     linkToItself: () => 'An item can’t link to itself.',
     linkExists: () => 'Those two items already have that link.',
-    onlySuggestions: () => 'Only Claude’s suggestions can be accepted.'
+    onlySuggestions: () => 'Only Claude’s suggestions can be accepted.',
+    askEmpty: () => 'Write what you’d like Claude to do.',
+    askLong: (max) => 'Keep a request under ' + max + ' characters.',
+    askMany: (max) => 'That’s already ' + max + ' requests. Let Claude answer some first.',
+    askGone: () => 'That request is no longer in the inbox.'
   };
 
   class EditError extends Error {
@@ -2382,7 +2763,46 @@ const Edit = (() => {
       if (l.from === l.to) throw fail('broken', 'a link would point back to its own item.');
       if (!LINK_TYPES.includes(typeOf(l))) throw fail('unknownLinkType', l.type);
     });
+    (data.inbox || []).forEach((x) => {
+      if (!ids.has(x.node)) throw fail('broken', 'a request to Claude would point nowhere.');
+    });
+    if (data.answered && !(data.answered.items || []).every((x) => ids.has(x))) throw fail('broken', 'an answer would point nowhere.');
     return data;
+  }
+
+  // ---------------------------------------------------------------- the inbox
+
+  // A request to Claude on an item: Claude answers it later (/doc-to-map ask) with new items.
+  function ask(data, id, text, today) {
+    const d = copy(data);
+    const n = find(index(d), id);
+    const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (!t) throw fail('askEmpty');
+    if (t.length > ASK_MAX) throw fail('askLong', ASK_MAX);
+    const inbox = Array.isArray(d.inbox) ? d.inbox : [];
+    if (inbox.length >= INBOX_MAX || inbox.filter((x) => x.node === n.id).length >= INBOX_ITEM_MAX) {
+      throw fail('askMany', inbox.length >= INBOX_MAX ? INBOX_MAX : INBOX_ITEM_MAX);
+    }
+    const used = new Set(inbox.map((x) => x.id));
+    let k = 1;
+    while (used.has('a' + k)) k++;
+    d.inbox = inbox.concat([{ id: 'a' + k, node: n.id, ask: t, at: today }]);
+    return check(d);
+  }
+
+  function unask(data, askId) {
+    const d = copy(data);
+    const inbox = Array.isArray(d.inbox) ? d.inbox : [];
+    if (!inbox.some((x) => x.id === askId)) throw fail('askGone');
+    d.inbox = inbox.filter((x) => x.id !== askId);
+    return check(d);
+  }
+
+  // Drops ids from the answered record (deleted items), and the record when it's empty.
+  function dropAnswered(d, ids) {
+    if (!d.answered) return;
+    const items = (d.answered.items || []).filter((x) => !ids.has(x));
+    if (items.length) d.answered.items = items; else delete d.answered;
   }
 
   // ---------------------------------------------------------------- links
@@ -2564,8 +2984,10 @@ const Edit = (() => {
 
   // The page's view: Two sides keeps its offsets in view.positions; All around keeps its own
   // offsets and the branch angles in view.around, so switching never mixes them.
-  const LAYOUTS = ['sides', 'around'];
-  const aroundOn = (d) => !!(d.view && d.view.layout === 'around');
+  const LAYOUTS = ['sides', 'around', 'tree', 'org', 'timeline', 'fishbone']; // LAYOUTS in core.js and dtm.py
+  const OWN_VIEW = LAYOUTS.slice(1); // layouts that keep their offsets in view[layout]
+  const layoutIn = (d) => (d.view && LAYOUTS.includes(d.view.layout) ? d.view.layout : 'sides');
+  const aroundOn = (d) => layoutIn(d) === 'around';
 
   function viewOf(d) {
     if (!d.view || typeof d.view !== 'object') d.view = {};
@@ -2577,18 +2999,19 @@ const Edit = (() => {
     const v = d.view;
     if (!v) return d;
     if (v.positions && !Object.keys(v.positions).length) delete v.positions;
-    if (v.around) {
-      ['positions', 'angles'].forEach((k) => { if (v.around[k] && !Object.keys(v.around[k]).length) delete v.around[k]; });
-      if (!Object.keys(v.around).length) delete v.around;
-    }
+    OWN_VIEW.forEach((mode) => {
+      if (!v[mode]) return;
+      ['positions', 'angles'].forEach((k) => { if (v[mode][k] && !Object.keys(v[mode][k]).length) delete v[mode][k]; });
+      if (!Object.keys(v[mode]).length) delete v[mode];
+    });
     return d;
   }
 
-  // Offsets in both layouts, and branch angles.
+  // Offsets in every layout, and branch angles.
   function dropPositions(d, ids) {
     const v = d.view;
     if (!v) return;
-    [v.positions, v.around && v.around.positions, v.around && v.around.angles].forEach((store) => {
+    [v.positions, v.around && v.around.angles].concat(OWN_VIEW.map((mode) => v[mode] && v[mode].positions)).forEach((store) => {
       if (store) ids.forEach((id) => { delete store[id]; });
     });
     tidyView(d);
@@ -2647,10 +3070,11 @@ const Edit = (() => {
     d.nodes = d.nodes.filter((m) => !ids.has(m.id));
     dropLinks(d, ids);
     if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => !ids.has(x.node));
+    dropAnswered(d, ids);
     if (d.study) ids.forEach((x) => { delete d.study[x]; });
     dropPositions(d, ids);
     if (d.view && Array.isArray(d.view.collapsed)) d.view.collapsed = d.view.collapsed.filter((x) => !ids.has(x));
-    const dropped = gone.filter((m) => m.origin !== 'user' && !m.stale).map((m) => removedEntry(m));
+    const dropped = gone.filter((m) => m.origin !== 'user' && !m.stale && !m.asked).map((m) => removedEntry(m));
     if (dropped.length) d.removed = (d.removed || []).concat(dropped);
     return { data: check(d), next, count: gone.length };
   }
@@ -2684,10 +3108,11 @@ const Edit = (() => {
     d.nodes = d.nodes.filter((m) => m !== n);
     dropLinks(d, new Set([n.id]));
     if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => x.node !== n.id);
+    dropAnswered(d, new Set([n.id]));
     if (d.study) delete d.study[n.id];
     dropPositions(d, inside.map((c) => c.id).concat([n.id]));
     if (d.view && Array.isArray(d.view.collapsed)) d.view.collapsed = d.view.collapsed.filter((x) => x !== n.id);
-    if (n.origin !== 'user' && !n.stale) d.removed = (d.removed || []).concat([removedEntry(n, into.id)]);
+    if (n.origin !== 'user' && !n.stale && !n.asked) d.removed = (d.removed || []).concat([removedEntry(n, into.id)]);
     flatten(d, t);
     return { data: check(d), next: (inside[0] || into).id, count: inside.length };
   }
@@ -2709,6 +3134,7 @@ const Edit = (() => {
   function clearRefresh(data) {
     const d = copy(data);
     delete d.refresh;
+    delete d.answered;
     return d;
   }
 
@@ -2834,11 +3260,11 @@ const Edit = (() => {
     const d = copy(data);
     find(index(d), id);
     const x = Math.round(Number(xy[0]) || 0), y = Math.round(Number(xy[1]) || 0);
-    const v = viewOf(d);
+    const v = viewOf(d), mode = layoutIn(d);
     let pos;
-    if (aroundOn(d)) {
-      v.around = Object.assign({}, v.around);
-      pos = v.around.positions = Object.assign({}, v.around.positions);
+    if (mode !== 'sides') {
+      v[mode] = Object.assign({}, v[mode]);
+      pos = v[mode].positions = Object.assign({}, v[mode].positions);
     } else {
       pos = v.positions = Object.assign({}, v.positions);
     }
@@ -2850,11 +3276,13 @@ const Edit = (() => {
   function resetPositions(data) {
     const d = copy(data);
     if (!d.view) return d;
-    if (aroundOn(d)) delete d.view.around; else delete d.view.positions;
+    const mode = layoutIn(d);
+    if (mode === 'sides') delete d.view.positions; else delete d.view[mode];
     return d;
   }
 
-  // 'sides' (the default, left and right of the root) or 'around' (branches all around it).
+  // One of LAYOUTS: 'sides' (the default, left and right of the root), 'around' (branches all
+  // around it), 'tree' (all on the right), 'org' (top-down), 'timeline' or 'fishbone'.
   function setLayout(data, layout) {
     if (!LAYOUTS.includes(layout)) throw fail('unknownLayout', layout);
     const d = copy(data);
@@ -3037,6 +3465,7 @@ const Edit = (() => {
     const linkLine = (l) => '- ' + refId(l.from) + ' -> ' + refId(l.to) + ' · ' + typeOf(l) + (l.label ? ' · ' + q(l.label) : '');
     const linksAdded = (data.links || []).filter((l) => l.origin === 'user').map(linkLine);
     const linksRemoved = (data.removedLinks || []).map((r) => linkLine(r) + (r.suggested ? ' (Claude\'s suggestion)' : ''));
+    const asks = (data.inbox || []).map((x) => '- @' + x.id + ' on ' + refId(x.node) + ': ' + q(x.ask));
 
     const meta = data.meta || {};
     const out = ['Changes in the doc-to-map map ' + q(meta.title)];
@@ -3049,7 +3478,8 @@ const Edit = (() => {
     }
     const sections = [['Preset changed by the user', preset], ['Added by the user', added], ['Changed by the user', changed], ['Moved by the user', moved],
       ['Reordered by the user', reordered], ['Removed by the user', removed], ['Notes by the user', notes],
-      ['Links added by the user', linksAdded], ['Links removed by the user', linksRemoved]];
+      ['Links added by the user', linksAdded], ['Links removed by the user', linksRemoved],
+      ['Requests to Claude (answer them with /doc-to-map ask)', asks]];
     if (sections.some((s) => s[1].length)) {
       sections.forEach(([title, lines]) => { if (lines.length) out.push('', title + ':', ...lines); });
     } else {
@@ -3117,7 +3547,8 @@ const Edit = (() => {
     EditError, MESSAGES, History, TRACKED, FIELDS, MAX_LABEL, LINK_TYPES, UNDIRECTED, MAX_LINK_LABEL,
     copy, check, addChild, addSibling, update, remove, dissolve, move, setSide, setPosition, resetPositions,
     setLayout, setAngle, setColor, setPreset, COLORS, LAYOUTS, addLink, updateLink, removeLink, acceptLink, sameLink,
-    clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash
+    clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash,
+    ask, unask, ASK_MAX
   };
 })();
 
@@ -3253,7 +3684,8 @@ const Export = (() => {
 
   const typeOf = (l) => l.type || 'relates';
   const words = (opts) => Object.assign({}, WORDS, (opts && opts.words) || {});
-  const paras = (text) => String(text).split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  // Paragraphs, one line each: a $$ formula over several lines stays whole, on one line.
+  const paras = (text) => CoreRef.paras(text).map((p) => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
 
   // A node's details as lines of text: text, facts, list, notes and the links that go out of it.
   function details(n, t, data, w, md, noLinks) {
@@ -3413,9 +3845,7 @@ const Export = (() => {
       n.w = c.width;
       n.h = c.height;
     });
-    const view = data.view || {};
-    const around = view.layout === 'around';
-    CoreRef.layout(tree, false, around ? { mode: 'around', angles: (view.around || {}).angles } : { mode: 'sides' });
+    CoreRef.layout(tree, false, CoreRef.layoutOptions(data.view));
     const colours = opts.colours || [];
     const box = new Map();
     const nodes = tree.nodes.map((n) => {
@@ -3433,7 +3863,8 @@ const Export = (() => {
       if (n.depth === 1) { fromSide = facing(p, c); toSide = facing(c, p); }
       else if (n.parent.grow === 'up' || n.parent.grow === 'down') {
         fromSide = n.parent.grow === 'down' ? 'bottom' : 'top';
-        toSide = n.dir === 'left' ? 'right' : 'left';
+        // An org chart's row: into the child's top. A list: into its side.
+        toSide = n.listed === false ? SIDE_BACK[fromSide] : n.dir === 'left' ? 'right' : 'left';
       } else {
         fromSide = n.parent.grow === 'left' ? 'left' : 'right';
         toSide = SIDE_BACK[fromSide];
@@ -3463,7 +3894,10 @@ const Export = (() => {
   // own tags. The guid stays the same for the same card, so importing again updates the notes.
   function anki(data, opts) {
     const w = words(opts), t = StudyRef.index(data), meta = data.meta || {};
-    const html = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    // Formulas in Anki's own delimiters, \(...\) and \[...\], which its MathJax shows.
+    const html = (s) => CoreRef.splitMath(s).map((p) => (p.tex === undefined ? esc(p.text)
+      : p.display ? '\\[' + esc(p.tex) + '\\]' : '\\(' + esc(p.tex) + '\\)')).join('');
     const field = (s) => s.replace(/[\t\r\n]+/g, ' ');
     const tag = (s) => String(s).trim().replace(/\s+/g, '_').replace(/"/g, '');
     const title = meta.title || t.root.label;
@@ -3595,6 +4029,43 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     if (text !== undefined && text !== null) e.textContent = text;
     return e;
   }
+
+  // Formulas ($...$ and $$...$$, split by Core.splitMath) show as math when the map carries
+  // KaTeX: build.py embeds it only in maps that have a formula. Without it they show as written.
+  // typeset() turns the formulas in the text under an element into math; form fields keep theirs.
+  const KATEX = typeof katex === 'object' && katex && typeof katex.render === 'function' ? katex : null;
+  const NO_MATH = 'input, textarea, select, option, script, style, .katex';
+  function typeset(root) {
+    if (!root) return root;
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const found = [];
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      if (t.nodeValue.includes('$') && !t.parentElement.closest(NO_MATH)) found.push(t);
+    }
+    found.forEach((t) => {
+      const parts = Core.splitMath(t.nodeValue);
+      if (parts.length === 1 && parts[0].text === t.nodeValue) return;
+      t.replaceWith(...parts.map((p) => (p.tex === undefined ? p.text : mathEl(p))));
+    });
+    return root;
+  }
+  function mathEl(p) {
+    if (!KATEX) return p.src;
+    const e = el('span', p.display ? 'math display' : 'math');
+    try {
+      KATEX.render(p.tex, e, { displayMode: p.display, throwOnError: false, strict: 'ignore', maxSize: 20, maxExpand: 500 });
+    } catch (err) {
+      e.textContent = p.src;
+    }
+    return e;
+  }
+  // A formula typed into a map without KaTeX: say once how to see it as math.
+  let mathHinted = false;
+  function mathHint(value) {
+    if (KATEX || mathHinted || !Core.hasMath([].concat(value == null ? [] : value).flat().join('\n'))) return;
+    mathHinted = true;
+    message(T.mathLater);
+  }
   function svgEl(tag, cls) {
     const e = document.createElementNS(SVG_NS, tag);
     if (cls) e.setAttribute('class', cls);
@@ -3618,6 +4089,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   // check (needs the user's eye) or stale (no longer in the source).
   function changeOf(r) {
     if (r.stale) return 'stale';
+    if (data.answered && has(data.answered.items, r.id)) return 'answer';
     const rf = data.refresh;
     if (!rf) return null;
     if ((rf.conflicts && rf.conflicts[r.id]) || has(rf.undone, r.id) || has(rf.rehomed, r.id)) return 'check';
@@ -3643,6 +4115,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   const block = $('titleblock');
   [[T.blockMap, title], [T.blockSource, sourceNames.length ? sourceNames.join(', ') : T.claude], [T.blockBuilt, META.built || '']]
     .forEach(([k, v]) => block.append(el('span', '', k), el('b', '', v)));
+  [$('heading'), $('eyebrow'), block].forEach(typeset);
   const keyLines = [];
   if (!META.topic && FILE.nodes.some((n) => n.origin === 'claude')) keyLines.push(el('span', '', T.claudeKey));
   const userKey = el('span', '', T.userKey);
@@ -3655,10 +4128,12 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   const recs = new Map();      // node id -> its elements, reused across edits
   const openState = new Map(); // node id -> open; the fold state isn't saved
   let selectedId = null, editing = false, copyText = null, helpOpen = false, changesOpen = false, askDelete = null;
+  let asking = null;             // the id of the item whose Ask Claude form is open
   let linking = null;            // the "+ Link" form: { from, to, type, label }
   let focusId = null, focusSet = null; // focus mode: the item in focus, and the nodes it keeps lit
   const byId = (id) => (tree && tree.byId.get(id)) || null;
-  const aroundMode = () => !!(data.view && data.view.layout === 'around');
+  const layoutMode = () => Core.layoutName(data.view);
+  const aroundMode = () => layoutMode() === 'around';
   const layoutPick = $('layoutPick');
 
   if (window.innerWidth < NARROW) {
@@ -3676,8 +4151,8 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     nodes = tree.nodes;
     items = nodes.filter((n) => n.depth > 0);
     const v = data.view || {};
-    const positions = (aroundMode() ? v.around && v.around.positions : v.positions) || {};
-    layoutPick.value = aroundMode() ? 'around' : 'sides';
+    const positions = Core.offsetsOf(v);
+    layoutPick.value = layoutMode();
     nodes.forEach((n) => {
       if (n.depth > 0 && openState.has(n.id)) n.open = openState.get(n.id);
       const p = positions[n.id];
@@ -3728,19 +4203,24 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     else wrap.style.removeProperty('--c');
     const st = statusOf(r), kind = kindOf(r), change = changeOf(r);
     const tag = change ? el('span', 'ctag ' + change, T.tag[change]) : null;
+    const asked = asksOn(n.id).length;
+    const mark = asked ? el('span', 'ctag askmark', T.askTag) : null;
     if (n.depth === 0) {
       sel.replaceChildren(el('b', '', r.label));
+      if (mark) sel.append(mark);
       if (tag) sel.append(tag);
     } else {
       const parts = [];
       if (st) parts.push(el('span', 'dot ' + toneOf(st)));
       if (kind && kind.badge) parts.push(el('span', 'badge', kind.badge));
       parts.push(el('span', '', r.label));
+      if (mark) parts.push(mark);
       if (tag) parts.push(tag);
       sel.replaceChildren(...parts);
     }
-    sel.setAttribute('aria-label', [r.label, kind && kind.label, st && STATUSES[st].label, change && T.tag[change]]
-      .filter(Boolean).join(', '));
+    typeset(sel);
+    sel.setAttribute('aria-label', [r.label, kind && kind.label, st && STATUSES[st].label, change && T.tag[change],
+      asked && T.askMark].filter(Boolean).join(', '));
     const needTog = n.depth > 0 && n.kids.length > 0;
     if (needTog && !rec.tog) {
       rec.tog = button('tog', '', () => toggle(wrap.node));
@@ -3828,9 +4308,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
       n.el.hidden = !vis;
       if (n.path) n.path.style.display = vis ? '' : 'none';
     });
-    const around = aroundMode() ? data.view.around || {} : null;
-    const res = Core.layout(tree, window.innerWidth < NARROW,
-      around ? { mode: 'around', angles: around.angles } : { mode: 'sides' });
+    const res = Core.layout(tree, window.innerWidth < NARROW, Core.layoutOptions(data.view));
     shown = res.shown;
     bounds = res.bounds;
     shown.forEach((n) => n.el.classList.toggle('left', n.depth > 0 && n.dir === 'left'));
@@ -3895,10 +4373,65 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
       ' Q' + sx + ' ' + ey + ' ' + (sx + hx * r) + ' ' + ey + ' H' + ex);
   }
 
+  // Org chart: down from the parent's bottom, across, and down into the child's top.
+  function drawElbow(n) {
+    const p = n.parent;
+    const x1 = p.cx + p.w / 2, y1 = p.cy + p.h / 2, x2 = n.cx + n.w / 2, y2 = n.cy - n.h / 2;
+    const my = (y1 + y2) / 2;
+    const r = Math.min(CORNER, Math.abs(x2 - x1) / 2, Math.abs(my - y1), Math.abs(y2 - my));
+    if (r < 0.5) {
+      n.path.setAttribute('d', 'M' + x1 + ' ' + y1 + ' V' + my + ' H' + x2 + ' V' + y2);
+      return;
+    }
+    const sx = Math.sign(x2 - x1), sy = Math.sign(y2 - y1) || 1;
+    n.path.setAttribute('d', 'M' + x1 + ' ' + y1 + ' V' + (my - sy * r) + ' Q' + x1 + ' ' + my + ' ' + (x1 + sx * r) + ' ' + my +
+      ' H' + (x2 - sx * r) + ' Q' + x2 + ' ' + my + ' ' + x2 + ' ' + (my + sy * r) + ' V' + y2);
+  }
+
+  // Timeline: the line from the previous branch (or the root) to this one, and a tick up or
+  // down into it. Together the branches' paths make the whole line.
+  function drawAxis(n) {
+    const p = n.parent, prev = p.kids[p.kids.indexOf(n) - 1];
+    const y = p.cy, x0 = prev ? prev.cx + Core.INDENT / 2 : p.cx + p.w;
+    const tx = n.cx + Core.INDENT / 2, ty = n.grow === 'up' ? n.cy + n.h / 2 : n.cy - n.h / 2;
+    n.path.setAttribute('d', 'M' + x0 + ' ' + y + ' H' + tx + ' V' + ty);
+  }
+
+  // Fishbone: a bone's end on the spine and its end at the branch, where they are now.
+  function boneEnds(b) {
+    const above = b.grow === 'down';
+    const ex = b.cx + b.w / 2, ey = above ? b.cy + b.h / 2 : b.cy - b.h / 2;
+    return { sx: ex + (b.run || 0), sy: b.parent.cy, ex, ey };
+  }
+
+  // The spine from the previous bone (or the head) to this one, then the bone up or down.
+  function drawBone(n) {
+    const p = n.parent, prev = p.kids[p.kids.indexOf(n) - 1], e = boneEnds(n);
+    const x0 = prev ? boneEnds(prev).sx : p.cx;
+    n.path.setAttribute('d', 'M' + x0 + ' ' + e.sy + ' H' + e.sx + ' L' + e.ex + ' ' + e.ey);
+  }
+
+  // A cause: a short rib from its bone to its end.
+  function drawRib(n) {
+    const e = boneEnds(n.parent);
+    const t = (n.cy - e.sy) / ((e.ey - e.sy) || 1);
+    n.path.setAttribute('d', 'M' + (e.sx + t * (e.ex - e.sx)) + ' ' + n.cy + ' H' + (n.cx + n.w));
+  }
+
   function drawEdge(n) {
-    if (aroundMode()) {
+    const mode = layoutMode();
+    if (mode === 'around') {
       if (n.depth === 1) { drawSpoke(n); return; }
       if (n.grow === 'down' || n.grow === 'up') { drawSpine(n); return; }
+    } else if (mode === 'org') {
+      if (n.listed) drawSpine(n); else drawElbow(n);
+      return;
+    } else if (mode === 'timeline') {
+      if (n.depth === 1) drawAxis(n); else drawSpine(n);
+      return;
+    } else if (mode === 'fishbone') {
+      if (n.depth === 1) drawBone(n); else if (n.depth === 2) drawRib(n); else drawSpine(n);
+      return;
     }
     const p = n.parent;
     const toRight = n.cx + n.w / 2 >= p.cx + p.w / 2;
@@ -4081,7 +4614,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
       printOut = el('div', 'print-outline');
       printOut.append(outlineTree(root, { all: true, print: true }));
     }
-    document.body.append(printOut);
+    document.body.append(typeset(printOut));
   }
 
   // The worksheet's blanks: the items shown with nothing inside them, below the branches (the
@@ -4139,7 +4672,11 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
         farLayer.append(e);
         farRecs.set(n.id, e);
       }
-      if (e.textContent !== n.raw.label) e.textContent = n.raw.label;
+      if (e.dataset.label !== n.raw.label) {
+        e.dataset.label = n.raw.label;
+        e.textContent = n.raw.label;
+        typeset(e);
+      }
       e.className = 'farlabel' + (n.depth ? '' : ' root') + (n.el.classList.contains('dim') ? ' dim' : '');
       if (n.depth) e.style.setProperty('--c', 'var(--b' + n.color + ')');
       const w = e.offsetWidth, h = e.offsetHeight;
@@ -4379,7 +4916,8 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
       if (j >= 0 && j < p.kids.length) moveTo(n, p.id, j);
     } else if ((key === 'ArrowLeft') === (n.dir === 'right')) {
       if (n.depth === 1) {
-        const next = attempt(() => Edit.setSide(data, n.id, n.dir === 'right' ? 'left' : 'right'));
+        // Only Two sides has sides to switch; in the other layouts a branch stays where it is.
+        const next = layoutMode() === 'sides' && attempt(() => Edit.setSide(data, n.id, n.dir === 'right' ? 'left' : 'right'));
         if (next) commit(next);
       } else {
         moveTo(n, p.parent.id, p.parent.kids.indexOf(p) + 1);
@@ -4435,6 +4973,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
       if (save && value && cur && value !== cur.raw.label) {
         const next = attempt(() => Edit.update(data, id, { label: value }));
         if (next) commit(next, { merge: fresh });
+        if (next) mathHint(value);
       } else if (fresh && (!save || !value)) {
         const step = history.drop();
         if (step) restoreStep(step);
@@ -4599,7 +5138,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
       if (b) focusNode(b.id);
       return;
     }
-    const list = n.grow === 'down' || n.grow === 'up';
+    const list = n.listed !== undefined ? n.listed : n.grow === 'down' || n.grow === 'up';
     const into = n.depth === 1 || !list ? GROW_KEY[n.grow] : n.dir === 'left' ? 'ArrowLeft' : 'ArrowRight';
     if (key === into) {
       if (!n.kids.length) return;
@@ -4609,12 +5148,14 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
       focusNode(n.parent.id);
     } else {
       const m = nearest(n, n.depth === 1 ? root.kids : shown.filter((x) => x.depth === n.depth && x.branch === n.branch), key);
+      // Nothing that way: going back up a list (against the way it grows) reaches its parent.
       if (m) focusNode(m.id);
+      else if (list && key === BACK[GROW_KEY[n.grow]]) focusNode(n.parent.id);
     }
   }
 
   function navigate(n, key) {
-    if (aroundMode()) { navigateAround(n, key); return; }
+    if (layoutMode() !== 'sides' && layoutMode() !== 'tree') { navigateAround(n, key); return; }
     if (key === 'ArrowUp' || key === 'ArrowDown') {
       if (n.depth === 0) return;
       const down = key === 'ArrowDown';
@@ -4669,6 +5210,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
       case 'l': case 'L': startLink(n); break;
       case 'f': case 'F': setFocus(focusId ? null : n.id); break;
       case 'p': case 'P': startPresent(); break;
+      case 'a': case 'A': openAsk(n.id); break;
       case '1': case '2': case '3': case '4': setLevel(Number(e.key)); break;
       case 'Escape': if (linking) { stopLink(); focusNode(n.id); } else mapEl.focus(); break;
       case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight': navigate(n, e.key); break;
@@ -4734,7 +5276,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   function select(n, scroll, panelToo) {
     const old = byId(selectedId);
     if (old) old.el.classList.remove('selected');
-    if (n.id !== selectedId) { helpOpen = false; copyText = null; changesOpen = false; askDelete = null; }
+    if (n.id !== selectedId) { helpOpen = false; copyText = null; changesOpen = false; askDelete = null; asking = null; }
     selectedId = n.id;
     n.el.classList.add('selected');
     recs.forEach((rec, id) => { rec.sel.tabIndex = id === n.id ? 0 : -1; });
@@ -4775,8 +5317,10 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     else if (changesOpen) renderChanges();
     else if (askDelete !== null) renderAskDelete(n);
     else if (linking) renderLinkForm();
+    else if (asking === n.id && !editing) renderAskForm(n);
     else if (editing) renderForm(n);
     else renderRead(n);
+    typeset(panel);
     $('changes').setAttribute('aria-pressed', String(changesOpen));
     const again = refocus ? panel.querySelector('[data-field="' + refocus + '"]') : null;
     if (again && !again.disabled) again.focus({ preventScroll: true });
@@ -4786,7 +5330,8 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   function heading(n) {
     const crumbs = [];
     for (let p = n.parent; p; p = p.parent) if (p.depth > 0 || n.depth === 1) crumbs.unshift(p.raw.label);
-    const kicker = el('div', 'kicker', n.depth === 0 ? T.overview : crumbs.join(' › '));
+    const kicker = el('div', 'kicker', n.depth === 0 ? T.overview : null);
+    crumbs.forEach((c, i) => kicker.append(i ? ' › ' : '', c));
     if (n.depth) {
       kicker.classList.add('branch');
       kicker.style.setProperty('--c', 'var(--b' + n.color + ')');
@@ -4808,8 +5353,86 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     focus.setAttribute('aria-pressed', String(!!focusId));
     bar.append(focus);
     if (Study.items(data, n.id).length) bar.append(button('btn small', T.studyThis, () => startStudy(n.id), 'study'));
+    const askBtn = button('btn small', T.askClaude, () => openAsk(asking === n.id ? null : n.id), 'ask');
+    askBtn.setAttribute('aria-pressed', String(asking === n.id));
+    bar.append(askBtn);
     if (n.depth > 0) bar.append(button('btn small danger', T.remove, () => removeNode(byId(n.id)), 'remove'));
     return bar;
+  }
+
+  // ---------------------------------------------------------------- Ask Claude
+
+  const asksOn = (id) => (data.inbox || []).filter((x) => x.node === id);
+
+  function openAsk(id) {
+    finishTyping();
+    editing = false;
+    helpOpen = false;
+    copyText = null;
+    changesOpen = false;
+    asking = id;
+    renderPanel();
+    const box = panel.querySelector('[data-field="ask-text"]');
+    if (box) box.focus({ preventScroll: true });
+  }
+
+  function renderAskForm(n) {
+    panel.append(heading(n), el('h2', '', n.raw.label), actions(n));
+    const form = el('div', 'askform');
+    form.append(el('h3', '', T.askClaude), el('p', 'origin', T.askIntro));
+    const box = el('textarea');
+    box.dataset.field = 'ask-text';
+    box.rows = 3;
+    box.maxLength = Edit.ASK_MAX;
+    box.placeholder = T.askPlaceholder;
+    box.setAttribute('aria-label', T.askClaude);
+    const quick = el('div', 'chips askquick');
+    T.askQuick.forEach(([key, name, sentence]) => {
+      if (key === 'check' && META.topic) return; // a topic map has no source to check
+      quick.append(button('btn small', name, () => { box.value = sentence; box.focus(); }, 'ask-' + key));
+    });
+    const add = () => addAsk(n.id, box.value);
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); add(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); openAsk(null); focusNode(n.id); }
+    });
+    const bar = el('div', 'actions');
+    bar.append(button('btn small primary', T.askAdd, add, 'ask-add'),
+      button('btn small', T.cancel, () => { openAsk(null); focusNode(n.id); }, 'ask-cancel'));
+    form.append(quick, box, bar);
+    panel.append(form);
+    askList(n);
+  }
+
+  // The item's requests waiting for Claude, each with a button to take it back.
+  function askList(n) {
+    const asks = asksOn(n.id);
+    if (!asks.length) return;
+    const box = el('div', 'asks');
+    box.append(el('h3', '', T.askedClaude));
+    const ul = el('ul');
+    asks.forEach((x) => {
+      const li = el('li', '', x.ask);
+      const del = button('x', '×', () => removeAsk(x.id), 'ask-remove');
+      del.title = T.askRemove;
+      del.setAttribute('aria-label', T.askRemove + ': ' + x.ask);
+      li.append(del);
+      ul.append(li);
+    });
+    box.append(ul, el('p', 'origin', T.askWaiting));
+    panel.append(box);
+  }
+
+  function addAsk(id, text) {
+    const next = attempt(() => Edit.ask(data, id, text, todayIso()));
+    if (!next) return;
+    asking = null;
+    if (commit(next, { panel: true })) message(T.askAdded(fileName()), { actions: [[T.undo, undo]], tag: 'undo' });
+  }
+
+  function removeAsk(askId) {
+    const next = attempt(() => Edit.unask(data, askId));
+    if (next && commit(next, { panel: true })) message(T.askRemoved, { actions: [[T.undo, undo]], tag: 'undo' });
   }
 
   // The Preset menu (in the root's panel): the kinds and statuses the map uses. Shown when the
@@ -4855,7 +5478,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   }
 
   function paragraphs(text) {
-    return text.split(/\n+/).map((para) => el('p', '', para));
+    return Core.paras(text).map((para) => el('p', '', para));
   }
 
   function renderRead(n) {
@@ -4868,7 +5491,8 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
       if (kind) s.append(el('span', 'badge', kind.label));
       panel.append(s);
     }
-    if (r.origin === 'claude' && !META.topic) panel.append(el('p', 'origin', T.byClaude));
+    if (r.asked) panel.append(el('p', 'origin', (META.topic ? T.answerToTopic : T.answerTo)(r.asked)));
+    else if (r.origin === 'claude' && !META.topic) panel.append(el('p', 'origin', T.byClaude));
     if (r.origin === 'user') panel.append(el('p', 'origin', T.byUser));
     if (r.origin !== 'user' && r.edited && r.edited.length) {
       const names = r.edited.map((f) => T.fieldNames[f] || f);
@@ -4915,6 +5539,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
       box.append(el('h3', '', T.notes), ...paragraphs(r.notes));
       panel.append(box);
     }
+    askList(n);
 
     linkList(n, false);
     if (n.kids.length) {
@@ -4955,6 +5580,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     if (!n) return;
     const next = attempt(() => Edit.update(data, id, { [field]: value }));
     if (next) commit(next, { panel: false });
+    if (next) mathHint(value);
     const now = byId(id);
     if (control && now && control.value !== fieldValue(now.raw, field)) control.value = fieldValue(now.raw, field);
   }
@@ -5261,6 +5887,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     const look = new Set(Object.keys(rf.conflicts || {}).concat(rf.undone || [], rf.rehomed || []));
     nodes.forEach((m) => { if (m.raw.stale) look.add(m.id); });
     return {
+      answers: inMap(new Set((data.answered || {}).items || [])),
       look: inMap(look),
       added: inMap(new Set(rf.added || [])),
       updated: inMap(new Set(Object.keys(rf.updated || {}))),
@@ -5271,7 +5898,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
 
   function changeCount() {
     const g = changeGroups(), seen = new Set();
-    [g.look, g.added, g.updated, g.moved].forEach((list) => list.forEach((m) => seen.add(m.id)));
+    [g.answers, g.look, g.added, g.updated, g.moved].forEach((list) => list.forEach((m) => seen.add(m.id)));
     return seen.size + g.removed.length;
   }
 
@@ -5298,6 +5925,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   function renderChanges() {
     const rf = data.refresh || {}, g = changeGroups();
     panel.append(el('h2', '', T.changes));
+    if (data.answered) panel.append(el('p', '', T.answeredOn(data.answered.at || '')));
     if (data.refresh) panel.append(el('p', '', T.refreshedOn(rf.at || '', rf.since || '')));
     const group = (title, list, note) => {
       if (!list.length) return;
@@ -5311,6 +5939,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
       });
       panel.append(el('h3', '', title), ul);
     };
+    group(T.groupAnswers, g.answers, (m) => m.raw.asked || '');
     group(T.groupLook, g.look, (m) => T.tag[changeOf(m.raw)] || '');
     group(T.groupAdded, g.added);
     group(T.groupUpdated, g.updated, (m) => Object.keys(rf.updated[m.id]).map((f) => T.fieldNames[f] || f).join(', '));
@@ -5322,7 +5951,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     }
     if (rf.dropped) panel.append(el('p', 'origin', T.dropped(rf.dropped)));
     const bar = el('div', 'actions');
-    if (data.refresh) bar.append(button('btn small', T.markSeen, markSeen, 'mark-seen'));
+    if (data.refresh || data.answered) bar.append(button('btn small', T.markSeen, markSeen, 'mark-seen'));
     bar.append(button('btn small', T.close, () => toggleChanges(false), 'close-changes'));
     panel.append(bar);
   }
@@ -5495,6 +6124,10 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   }
 
   function renderStudy() {
+    drawStudy();
+    typeset(studyEl);
+  }
+  function drawStudy() {
     const s = studying;
     const card = el('div', 'scard');
     const head = el('div', 'shead');
@@ -5515,7 +6148,11 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     }
     const c = Study.pick(data, s.ids[s.at]);
     if (!c) { s.at++; renderStudy(); return; }
-    if (c.path.length) card.append(el('p', 'spath', c.path.join(' › ')));
+    if (c.path.length) {
+      const path = el('p', 'spath');
+      c.path.forEach((x, i) => path.append(i ? ' › ' : '', x));
+      card.append(path);
+    }
     card.append(el('h2', 'sfront', c.kind === 'kids' ? T.whatsInside(c.front) : c.front));
     if (c.kind === 'quiz') card.append(el('p', 'sby', T.questionByClaude));
     if (!s.shown) {
@@ -5681,7 +6318,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     body.append(el('h2', '', n.raw.label));
     if (n.depth === 0 && META.subtitle) body.append(el('p', 'psub', META.subtitle));
     if (n.raw.text) body.append(...paragraphs(n.raw.text));
-    caption.replaceChildren(bar, body);
+    caption.replaceChildren(bar, typeset(body));
   }
 
   // Keys while presenting go to the presentation, never to the map's editing keys.
@@ -5744,7 +6381,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     if (!outlineOn) return;
     const hadFocus = outlineEl.contains(document.activeElement);
     const top = outlineEl.scrollTop;
-    outlineEl.replaceChildren(outlineTree(root, {}));
+    outlineEl.replaceChildren(typeset(outlineTree(root, {})));
     outlineEl.scrollTop = top;
     if (hadFocus) focusOutline();
   }
@@ -6319,7 +6956,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   $('resetLayout').addEventListener('click', resetLayout);
   layoutPick.addEventListener('change', () => {
     const next = attempt(() => Edit.setLayout(data, layoutPick.value));
-    if (!next) { layoutPick.value = aroundMode() ? 'around' : 'sides'; return; }
+    if (!next) { layoutPick.value = layoutMode(); return; }
     commit(next);
     autoFit = true;
     fit();
@@ -6364,16 +7001,30 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
 
   startDraft();
   render(false);
-  // Right after a refresh, the page opens on what changed, until the user marks it as seen.
-  if (data.refresh) {
+  // Right after a refresh or Claude's answers, the page opens on what changed, until the user
+  // marks it as seen.
+  if (data.refresh || data.answered) {
     changesOpen = true;
     renderPanel();
     updateChangesButton();
   }
+  // An address ending in #<item id> (the library's links) opens the map at that item.
+  function openFromHash() {
+    let id = '';
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
+    if (!id || !byId(id)) return;
+    if (studying) stopStudy();
+    if (presenting) stopPresent();
+    reveal(id);
+  }
+  openFromHash();
+  window.addEventListener('hashchange', openFromHash);
   updateSaveState();
 
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => { measure(); layout(false); });
+    // A formula can need a KaTeX font the page hasn't used yet: measure the items again once it's in.
+    if (KATEX) document.fonts.addEventListener('loadingdone', () => { measure(); layout(false); });
   }
   if (window.ResizeObserver) {
     new ResizeObserver(() => layout(false)).observe(mapEl);

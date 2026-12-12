@@ -469,6 +469,14 @@ button.o-sel:hover { border-color: var(--line); }
    sets the map's view for this size on beforeprint (PRINT_MAP in app.js). */
 @page { margin: 12mm; }
 @page map { size: landscape; margin: 10mm; }
+/* Formulas (KaTeX, in maps that have one): a little smaller than KaTeX's own size inside boxes; one
+   on its own line keeps a small margin, and a long one scrolls in the panel instead of overflowing. */
+.node .katex, .farlabel .katex, .titleblock .katex { font-size: 1.08em; }
+.node .katex-display { margin: 2px 0; }
+.katex-display { margin: .5em 0; }
+.panel .katex-display, .study .katex-display, .caption .katex-display, .outline .katex-display {
+  overflow-x: auto; overflow-y: hidden; padding: 2px 0;
+}
 @media screen { .print-outline, .print-answers { display: none; } }
 @media print {
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -488,6 +496,7 @@ button.o-sel:hover { border-color: var(--line); }
   /* The worksheet: the leaves' labels hidden but keeping their width, a number in their place. */
   .worksheet .node.blank .sel { color: transparent !important; }
   .worksheet .node.blank .sel .badge { visibility: hidden; }
+  .worksheet .node.blank .sel .math { visibility: hidden; }
   .worksheet .node.blank::before {
     content: attr(data-blank); position: absolute; left: 6px; top: 50%; z-index: 1; transform: translateY(-50%);
     font: 700 11px var(--font-mono); color: var(--ink);

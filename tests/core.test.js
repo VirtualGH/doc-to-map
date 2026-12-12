@@ -370,3 +370,13 @@ function shownOf(n, out) {
   if (Core.showsKids(n)) n.kids.forEach((c) => shownOf(c, out));
   return out;
 }
+
+test('formulas: splitMath follows the shared cases; paras keeps a $$ formula whole', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const cases = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'math.json'), 'utf8'));
+  cases.forEach(([s, want]) => assert.deepStrictEqual(Core.splitMath(s), want, JSON.stringify(s)));
+  assert.strictEqual(Core.hasMath('Area $\\pi r^2$'), true);
+  assert.strictEqual(Core.hasMath('From $20 to $30'), false);
+  assert.strictEqual(Core.hasMath(null), false);
+  assert.deepStrictEqual(Core.paras('a\n$$\nx\n$$\nb\n\nc $$ open\nd'), ['a', '$$\nx\n$$', 'b', 'c $$ open', 'd']);
+});

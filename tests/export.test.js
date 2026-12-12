@@ -107,3 +107,20 @@ test('JSON is the data as it is; FORMATS lists every export once', () => {
   assert.deepStrictEqual(Export.FORMATS.map((f) => f[0]), ['markdown', 'opml', 'canvas', 'mermaid', 'anki', 'json']);
   assert.ok(Export.FORMATS.every((f) => typeof f[3] === 'function' && f[1].startsWith('.')));
 });
+
+test('formulas: Anki gets its own \\( \\) and \\[ \\]; Markdown keeps a $$ formula whole, on one line', () => {
+  const d = map({
+    nodes: [
+      { id: 'r', parent: null, label: 'Root' },
+      { id: 'a', parent: 'r', label: 'Area $\\pi r^2$', text: 'From $5 to $10.\n$$\n\\int_0^1 x\\,dx\n$$', quiz: [['Is $a<b$?', '$$a^2$$']] }
+    ],
+    links: []
+  });
+  const anki = Export.anki(d, {});
+  assert.ok(anki.includes('Is \\(a&lt;b\\)?\t\\[a^2\\]'), anki);
+  assert.ok(anki.includes('Area \\(\\pi r^2\\)'), anki);
+  assert.ok(anki.includes('From $5 to $10.<br><br>\\[\\int_0^1 x\\,dx\\]'), anki);
+  const md = Export.markdown(d, {});
+  assert.ok(md.includes('## Area $\\pi r^2$'), md);
+  assert.ok(md.includes('\n$$ \\int_0^1 x\\,dx $$\n'), md);
+});

@@ -78,6 +78,7 @@ lang: en
 - Add source anchors (`p=`, `h=`, `line=`, `cell=`) wherever the source has pages, headings, lines or cells.
 - Checklist lines in a Markdown source (`- [ ]`, `- [x]`): one item each, with the preset's task kind, `status=todo` or `done`, and `line=` on its exact line, so the statuses can be written back.
 - With `quiz`: 1–2 `?` lines on the items worth testing (key ideas, terms, formulas, steps), about one item in two or three, never the root. Ask what the item says, and answer from the source in a sentence or two, in its language. A question can't contain ` :: `.
+- Formulas: when the source has math, write it in TeX, `$...$` within a line and `$$...$$` on its own, in labels, text, lists, facts and `?` lines. The page shows it as math (KaTeX, built into maps with a formula: about 640 KB more). Prices stay text (`$20 to $30`); write `\$` for a dollar sign that could pair up. Chemistry goes in `\mathrm{}`: `$\mathrm{6CO_2 + 6H_2O \to C_6H_{12}O_6 + 6O_2}$` (no `\ce`).
 - Fold (`closed`) reference branches, such as a glossary, history or appendices, so the first view shows the main content.
 - Add links where the document states the relation, at most about one per 5 nodes.
 - Where two items clearly relate, depend on each other or contradict each other but the document doesn't say so, add the link with `suggested`, at most about one per 10 items. Look hardest for contradictions, within a source or between sources. The page marks a suggestion as yours, and the user accepts or rejects it.
@@ -105,7 +106,7 @@ When the user pastes text that starts with `Changes in the doc-to-map map`, it c
 
 ## Change an existing map
 `python3 "<skill>/scripts/read.py" "<map.html>" -o "<name>.outline.txt"` writes the map's outline, with every node's id. Edit that file, keep the ids, then build it with `--force` once the user agrees. The build keeps what the outline doesn't hold (where the user moved things, folds and deleted nodes). A `layout:` line sets the layout: write `around` or `sides` when the user asks to switch; without the line the layout stays. Use `--ids` for just the tree of ids and labels, or `--json` for the raw data.
-`build.py "<map.html>" --force` rebuilds a map with the current page code and keeps its data.
+`build.py "<map.html>" --force` rebuilds a map with the current page code and keeps its data. It also adds KaTeX when the user typed a map's first formula in the page, which then asks them to have you rebuild it.
 
 ## Refresh a map from its source
 The source changed, and the map should follow it without losing the user's work.

@@ -29,7 +29,8 @@ const Export = (() => {
 
   const typeOf = (l) => l.type || 'relates';
   const words = (opts) => Object.assign({}, WORDS, (opts && opts.words) || {});
-  const paras = (text) => String(text).split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  // Paragraphs, one line each: a $$ formula over several lines stays whole, on one line.
+  const paras = (text) => CoreRef.paras(text).map((p) => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
 
   // A node's details as lines of text: text, facts, list, notes and the links that go out of it.
   function details(n, t, data, w, md, noLinks) {
@@ -238,7 +239,10 @@ const Export = (() => {
   // own tags. The guid stays the same for the same card, so importing again updates the notes.
   function anki(data, opts) {
     const w = words(opts), t = StudyRef.index(data), meta = data.meta || {};
-    const html = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    // Formulas in Anki's own delimiters, \(...\) and \[...\], which its MathJax shows.
+    const html = (s) => CoreRef.splitMath(s).map((p) => (p.tex === undefined ? esc(p.text)
+      : p.display ? '\\[' + esc(p.tex) + '\\]' : '\\(' + esc(p.tex) + '\\)')).join('');
     const field = (s) => s.replace(/[\t\r\n]+/g, ' ');
     const tag = (s) => String(s).trim().replace(/\s+/g, '_').replace(/"/g, '');
     const title = meta.title || t.root.label;

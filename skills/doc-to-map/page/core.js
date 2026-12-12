@@ -745,6 +745,79 @@ const Core = (() => {
       .filter(Boolean).join(' ').toLowerCase();
   }
 
+  // Formulas in item text, as in Pandoc and Obsidian: $$...$$ is shown on its own, $...$ in the
+  // line. An opening $ has no space after it; a closing $ has no space before it and no digit
+  // after it, so "$5 and $10" stays text. \$ is a plain dollar sign. The text as parts:
+  // { text } or { tex, display, src } (src: the formula as written). split_math in dtm.py
+  // follows the same rules (tests/fixtures/math.json checks both).
+  const SPACE = /\s/, DIGIT = /[0-9]/;
+  function splitMath(s) {
+    s = s == null ? '' : String(s);
+    const out = [];
+    let text = '', i = 0;
+    const flush = () => { if (text) out.push({ text }); text = ''; };
+    while (i < s.length) {
+      const ch = s[i];
+      if (ch === '\\' && s[i + 1] === '$') { text += '$'; i += 2; continue; }
+      if (ch !== '$') { text += ch; i++; continue; }
+      if (s[i + 1] === '$') {
+        const end = closeDisplay(s, i + 2);
+        if (end >= 0 && s.slice(i + 2, end).trim()) {
+          flush();
+          out.push({ tex: s.slice(i + 2, end).trim(), display: true, src: s.slice(i, end + 2) });
+          i = end + 2;
+        } else { text += '$$'; i += 2; }
+        continue;
+      }
+      const end = i + 1 < s.length && !SPACE.test(s[i + 1]) ? closeInline(s, i + 1) : -1;
+      if (end >= 0) {
+        flush();
+        out.push({ tex: s.slice(i + 1, end), display: false, src: s.slice(i, end + 1) });
+        i = end + 1;
+      } else { text += '$'; i++; }
+    }
+    flush();
+    return out;
+  }
+  // Where a $$ formula ends, or -1.
+  function closeDisplay(s, from) {
+    for (let j = from; j < s.length - 1; j++) {
+      if (s[j] === '\\') j++;
+      else if (s[j] === '$' && s[j + 1] === '$') return j;
+    }
+    return -1;
+  }
+  // Where a $ formula ends, or -1: the first $ not followed by a digit, if no space comes before it.
+  function closeInline(s, from) {
+    for (let j = from; j < s.length; j++) {
+      const c = s[j];
+      if (c === '\\') j++;
+      else if (c === '\n') return -1;
+      else if (c === '$' && !DIGIT.test(s[j + 1] || '')) return SPACE.test(s[j - 1]) ? -1 : j;
+    }
+    return -1;
+  }
+  const hasMath = (s) => splitMath(s).some((p) => p.tex !== undefined);
+  // Text split into paragraphs at line breaks, except inside a $$ formula.
+  function paras(text) {
+    const out = [];
+    let open = null;
+    String(text == null ? '' : text).split(/\n+/).forEach((line) => {
+      const piece = open === null ? line : open + '\n' + line;
+      if (openDisplay(piece)) open = piece; else { out.push(piece); open = null; }
+    });
+    if (open !== null) out.push(...open.split('\n'));
+    return out;
+  }
+  function openDisplay(s) {
+    let n = 0;
+    for (let j = 0; j < s.length - 1; j++) {
+      if (s[j] === '\\') j++;
+      else if (s[j] === '$' && s[j + 1] === '$') { n++; j++; }
+    }
+    return n % 2 === 1;
+  }
+
   // The layout a map's view asks for, as layout()'s options, and where its drag offsets are
   // kept: view.positions for Two sides, view[layout].positions for the others.
   const layoutName = (view) => (view && LAYOUTS.includes(view.layout) ? view.layout : 'sides');
@@ -758,7 +831,7 @@ const Core = (() => {
     return (mode === 'sides' ? view.positions : view[mode] && view[mode].positions) || {};
   }
 
-  return { buildTree, layout, visible, showsKids, hay, growOf, angleOf, layoutName, layoutOptions, offsetsOf, LAYOUTS, INDENT };
+  return { buildTree, layout, visible, showsKids, hay, growOf, angleOf, layoutName, layoutOptions, offsetsOf, splitMath, hasMath, paras, LAYOUTS, INDENT };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = Core;
