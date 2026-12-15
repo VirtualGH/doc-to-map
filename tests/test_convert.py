@@ -112,6 +112,21 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(root["label"][:-1] + " " + root["text"].split("\n")[0], long)
         self.assertTrue(root["text"].endswith("Note."))
 
+    def test_markdown_code_blocks_and_inline_code(self):
+        md = ("# Rust\n## Structs\nUse `struct` and **`impl`**.\n\n- Method\n  ```rust\n  fn area(&self) -> u32 {\n"
+              "  \tself.w\n  }\n  ```\n\n```toml,ignore\n[package]\n~~~\n```\n\n~~~~\n```\nnot closed by ```\n~~~~\n")
+        code, _, err = run(self.write("rust.md", md))
+        self.assertEqual(code, 0, err)
+        data = dtm.parse_outline(dtm.read_text(os.path.join(self.dir, "rust.outline.txt")))
+        tree = {n["label"]: n for n in data["nodes"]}
+        self.assertEqual(tree["Structs"]["text"], "Use `struct` and `impl`.", "inline code keeps its backticks")
+        self.assertEqual(tree["Method"]["code"], [{"lang": "rust", "text": "fn area(&self) -> u32 {\n\tself.w\n}"}],
+                         "a block indented under a bullet is the bullet's, without the indent")
+        self.assertEqual(tree["Structs"]["code"], [{"lang": "toml", "text": "[package]\n~~~"},
+                                                   {"lang": "", "text": "```\nnot closed by ```"}],
+                         "after a blank line, the heading's; a fence closes only with its own marker")
+        self.assertEqual(convert.plain("a `<b>` and *it* `x*y*z`"), "a `<b>` and it `x*y*z`")
+
     def test_markdown_headings_bullets_text_facts_and_lines(self):
         data, _, _ = self.outline("plan.md")
         tree = {n["label"]: n for n in data["nodes"]}

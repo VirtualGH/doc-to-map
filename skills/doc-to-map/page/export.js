@@ -32,10 +32,21 @@ const Export = (() => {
   // Paragraphs, one line each: a $$ formula over several lines stays whole, on one line.
   const paras = (text) => CoreRef.paras(text).map((p) => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
 
-  // A node's details as lines of text: text, facts, list, notes and the links that go out of it.
+  // A code block as a Markdown fenced block (one entry, over several lines): the fence is longer
+  // than any run of backticks in the code. code_fence in dtm.py.
+  function fence(b) {
+    const runs = String(b.text).match(/`+/g) || [];
+    const f = '`'.repeat(Math.max(3, ...runs.map((r) => r.length + 1)));
+    return f + (b.lang || '') + '\n' + b.text + '\n' + f;
+  }
+  const codeOf = (n) => (n.code || []).filter((b) => b && b.text);
+
+  // A node's details as lines of text: text, code, facts, list, notes and the links that go out
+  // of it. A code block is one entry over several lines: fenced in Markdown, as it is otherwise.
   function details(n, t, data, w, md, noLinks) {
     const out = [];
     if (n.text) out.push(...paras(n.text));
+    codeOf(n).forEach((b) => out.push(md ? fence(b) : b.text));
     (n.facts || []).forEach(([k, v]) => out.push(md ? '**' + k + ':** ' + v : k + ': ' + v));
     (n.list || []).forEach((x) => out.push('- ' + x));
     if (n.notes) out.push((md ? '*' + w.notes + ':* ' : w.notes + ': ') + paras(n.notes).join(' '));
@@ -79,7 +90,7 @@ const Export = (() => {
         const pad = '  '.repeat(depth - 6);
         if (depth === 6 && out[out.length - 1] !== '' && !/^\s*- /.test(out[out.length - 1])) out.push('');
         out.push(pad + '- **' + n.label + '**');
-        lines.forEach((l) => out.push(pad + '  ' + (l.startsWith('- ') ? l : '- ' + l)));
+        lines.forEach((l) => out.push(pad + '  ' + (l.startsWith('- ') ? l : '- ' + l).split('\n').join('\n' + pad + '    ')));
       }
       t.kids.get(n.id).forEach((c) => walk(c, depth + 1));
     };
@@ -160,7 +171,7 @@ const Export = (() => {
     const per = (width - 40) / 8.5;
     const rows = (s, h) => Math.max(1, Math.ceil(s.length / per)) * h;
     let height = 30 + rows(n.label, depth === 0 ? 34 : 26);
-    lines.forEach((l) => { height += rows(l, 24) + (l.startsWith('- ') ? 0 : 8); });
+    lines.forEach((l) => { height += l.split('\n').reduce((h, x) => h + rows(x, 24), 0) + (l.startsWith('- ') ? 0 : 8); });
     return { text, width, height: Math.round(height / 10) * 10 };
   }
 
@@ -241,8 +252,10 @@ const Export = (() => {
     const w = words(opts), t = StudyRef.index(data), meta = data.meta || {};
     const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     // Formulas in Anki's own delimiters, \(...\) and \[...\], which its MathJax shows.
-    const html = (s) => CoreRef.splitMath(s).map((p) => (p.tex === undefined ? esc(p.text)
-      : p.display ? '\\[' + esc(p.tex) + '\\]' : '\\(' + esc(p.tex) + '\\)')).join('');
+    const html = (s) => CoreRef.splitMath(s).map((p) => (p.code !== undefined ? '<code>' + esc(p.code) + '</code>'
+      : p.tex === undefined ? esc(p.text) : p.display ? '\\[' + esc(p.tex) + '\\]' : '\\(' + esc(p.tex) + '\\)')).join('');
+    // A code block keeps its lines and tabs inside the one-line field.
+    const pre = (b) => '<pre><code>' + esc(b.text).replace(/\t/g, '&#9;').replace(/\r?\n/g, '<br>') + '</code></pre>';
     const field = (s) => s.replace(/[\t\r\n]+/g, ' ');
     const tag = (s) => String(s).trim().replace(/\s+/g, '_').replace(/"/g, '');
     const title = meta.title || t.root.label;
@@ -257,6 +270,7 @@ const Export = (() => {
           html(c.kind === 'kids' ? w.whatsInside(c.front) : c.front);
         const b = c.back, parts = [];
         if (b.text) parts.push(paras(b.text).map(html).join('<br><br>'));
+        if (b.code) parts.push(...codeOf(b).map(pre));
         if (b.facts && b.facts.length) parts.push(b.facts.map(([k, v]) => '<b>' + html(k) + ':</b> ' + html(v)).join('<br>'));
         if (b.list && b.list.length) parts.push('<ul>' + b.list.map((x) => '<li>' + html(x) + '</li>').join('') + '</ul>');
         if (b.kids) parts.push('<ul>' + b.kids.map((x) => '<li>' + html(x) + '</li>').join('') + '</ul>');

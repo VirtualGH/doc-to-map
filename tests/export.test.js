@@ -124,3 +124,25 @@ test('formulas: Anki gets its own \\( \\) and \\[ \\]; Markdown keeps a $$ formu
   assert.ok(md.includes('## Area $\\pi r^2$'), md);
   assert.ok(md.includes('\n$$ \\int_0^1 x\\,dx $$\n'), md);
 });
+
+test('code: fenced in Markdown and Canvas, as it is in OPML, <pre> in Anki; `inline code` too', () => {
+  const block = { lang: 'rust', text: 'fn main() {\n\tprintln!("<hi> ```");\n}' };
+  const d = map({
+    nodes: [
+      { id: 'r', parent: null, label: 'Root' },
+      { id: 'a', parent: 'r', label: 'Main', text: 'Starts at `main`.', code: [block] }
+    ],
+    links: []
+  });
+  const md = Export.markdown(d, {});
+  assert.ok(md.includes('Starts at `main`.\n\n````rust\nfn main() {\n\tprintln!("<hi> ```");\n}\n````\n'), md);
+  const deep = [{ id: 'n0', parent: null, label: 'L0' }];
+  for (let i = 1; i <= 6; i++) deep.push({ id: 'n' + i, parent: 'n' + (i - 1), label: 'L' + i, code: i === 6 ? [{ lang: '', text: 'a\nb' }] : undefined });
+  assert.match(Export.markdown(map({ nodes: deep, links: [] })), /- \*\*L6\*\*\n  - ```\n    a\n    b\n    ```\n$/, 'inside a bullet, indented');
+  assert.match(Export.opml(d, {}), /_note="Starts at `main`\.&#10;fn main\(\) \{&#10;&#9;println!\(&quot;&lt;hi&gt; ```&quot;\);&#10;\}"/);
+  const canvas = JSON.parse(Export.canvas(d, {}));
+  assert.ok(canvas.nodes.find((n) => n.id === 'a').text.includes('````rust\nfn main()'));
+  const anki = Export.anki(d, {});
+  assert.ok(anki.includes('Starts at <code>main</code>.<br><pre><code>fn main() {<br>&#9;println!(&quot;&lt;hi&gt; ```&quot;);<br>}</code></pre>'), anki);
+  assert.strictEqual(anki.trim().split('\n').length, 7, 'one line per card, after the 6 header lines');
+});

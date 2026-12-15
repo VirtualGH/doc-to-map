@@ -2,20 +2,26 @@
 
 A [Claude Code](https://claude.com/claude-code) skill that turns any document into a mind map you can explore, saved as a single offline HTML file.
 
-> **Work in progress.** v0.1 isn't released yet. What works today: maps of any depth from md, txt, csv, pdf, docx, xlsx, pptx and images; labelled links between nodes, including links Claude suggests; search, folding, focus mode, drag and zoom; six layouts (two sides, all around, a tree on the right, an org chart, a timeline and a fishbone); an outline view; four themes; print; editing in the page with undo and saving; refreshing a map from its source without losing your edits; the page in English or Italian; presets for study, papers, meetings, projects, requirements, contracts and processes; exports to Markdown, OPML, JSON Canvas, Mermaid, Anki and JSON; imports from OPML and Markdown outlines; checklists written back to Markdown; study mode, quiz questions, worksheets and a Present mode; formulas shown as math; requests to Claude left in the page and answered in the map; a library page for a folder of maps; joining maps into one. Next up: the v0.1 release.
+It's for seeing a document, or any body of information, more clearly: as a map. You see the whole of it at once and how its parts fit together, then open whichever part you need. That helps with many things: studying, making a long text easier to read, finding your way around a manual, a contract or a pile of notes.
+
+> **Work in progress.** v0.1 isn't released yet. What works today: maps that cover the whole document, at any depth, from md, txt, csv, pdf, docx, xlsx, pptx, images, web pages and whole doc sites; labelled links between nodes, including links Claude suggests; search, folding, focus mode, drag and zoom; six layouts (two sides, all around, a tree on the right, an org chart, a timeline and a fishbone); an outline view; four themes; print; editing in the page with undo and saving; refreshing a map from its source without losing your edits; the page in English or Italian; presets for study, papers, meetings, projects, requirements, contracts and processes; exports to Markdown, OPML, JSON Canvas, Mermaid, Anki and JSON; imports from OPML and Markdown outlines; checklists written back to Markdown; quiz questions, worksheets and a Present mode (Study mode is switched off while it's reworked); formulas shown as math; code examples, coloured; requests to Claude left in the page and answered in the map; a library page for a folder of maps; joining maps into one. Next up: the v0.1 release.
 
 ![A map of study notes on photosynthesis: adding an item, focus mode, a request to Claude, the All around, Org chart and Timeline layouts, levels, Present, Study, themes and the outline view](examples/demo.gif)
 
 ## What you get
 - **One HTML file:** no server and no internet, and it opens in any modern browser. Send it to someone and it just works.
-- **Any document:** notes, PDFs, Word, Excel, PowerPoint, images and transcripts. If you give no file, Claude maps a topic from its own knowledge and the page says so.
+- **Any document:** notes, PDFs, Word, Excel, PowerPoint, images, transcripts and web pages. If you give no file, Claude maps a topic from its own knowledge and the page says so.
+- **The whole document:** Claude reads every section in full and puts each subheading under its section, with its key points, terms, lists and steps, folded so the first view stays clean. The map is for learning the document and for looking things up in it. Long documents are written a branch at a time, so a whole book fits.
+- **Web pages and online docs:** give a web address and Claude maps the page's article, without its menus. Add `site` for a doc site or online book (mdBook, Sphinx, MkDocs, Docusaurus and the like): every page in its menu, in order. Each item links back to its page, at its heading, and a refresh fetches the site again and rereads only the pages that changed. The fetcher asks each site's robots.txt first.
 - **Nothing invented:** every node comes from the source, with its page, heading, line or cell. Anything Claude adds itself, such as a gap or a question, has a dashed border and a label saying it's Claude's.
 - **Built to read:** set in Atkinson Hyperlegible, a typeface made so similar letters are easy to tell apart, embedded so it works offline. Branches fold, the Levels buttons (or keys `1` to `4`) show as many levels as you want, search highlights the matches, and a side panel shows the detail. Zoomed far out, items turn into coloured bars and the branch names stay readable, like the names on a city map. Focus mode (`F`) dims everything except one item, what's inside it and what it links to.
 - **Outline view:** the same map as a list you read top to bottom, with all the text. Easier on a phone and with a screen reader, and the panel works the same.
+- **A panel as wide as you like:** drag the bar between the map and the panel to make the panel wider (the map gets narrower), or press `⧉` to open the panel in its own window, like a browser's inspector, and give the map the whole page. The window follows the selection and edits as before; close it to dock the panel again.
 - **Themes:** Light, Dark, High contrast and Blueprint; Auto follows your system. Every theme is checked by a test for contrast (text at least 7:1) and for branch colours that stay apart with colour blindness.
 - **Print:** the map as you see it on one landscape page, then the whole outline with all the text. Or a worksheet: the map with its last items blank and numbered, and the answers on the next page.
-- **Study:** Study goes through the map one card at a time: an item's question or name, then its answer, and you say whether you knew it. What you didn't know comes first next time, and with the `study` preset the items turn Understood or To review. Add `quiz` when you ask for a map and Claude also writes a question or two for the items worth testing; the panel shows them under "Check yourself".
-- **Formulas:** when your notes have math, Claude writes it in TeX (`$\pi r^2$`) and the map shows it as math: in items, the panel, Study, Present and print. The math typesetter, KaTeX, is built into a map only when it has a formula, and a price like `$20` stays text. The Anki export turns formulas into Anki's own math.
+- **Quiz questions:** add `quiz` when you ask for a map and Claude also writes a question or two for the items worth testing; the panel shows them under "Check yourself", and the Anki export uses them. (Study mode, which went through the map card by card, is switched off for now while it's reworked.)
+- **Formulas:** when your notes have math, Claude writes it in TeX (`$\pi r^2$`) and the map shows it as math: in items, the panel, Present and print. The math typesetter, KaTeX, is built into a map only when it has a formula, and a price like `$20` stays text. The Anki export turns formulas into Anki's own math.
+- **Code:** from a programming book, docs or a tutorial, Claude keeps the source's code: each concept gets a short, complete example in a code block, coloured (Rust, Python, JavaScript, Go, C, Java, shell, TOML, JSON and SQL, and the basics for any other language) with a Copy button, in the panel, Outline, Present and print. Names like `impl` show as code in the text, and items with code carry a `</>` mark on the map. The colouring is built into the page, so it works offline.
 - **Present:** full screen, one item at a time in outline order, zoomed in with its text in a caption (`P`, then the arrow keys). Fold branches or pick Levels first to choose how much it shows.
 - **Your language:** the page's buttons and messages are in English or Italian, from the map's `lang`.
 - **Links that say why:** links between nodes have a type (depends on, blocks, supports, contradicts…) and a label, shown when they matter. Claude can also suggest links the document doesn't state, drawn dotted, for you to accept or reject; contradictions are marked in red.
@@ -64,6 +70,8 @@ Without them, Claude reads PDFs and images as before, and says once that they'd 
 /doc-to-map plan.opml
 /doc-to-map import outline.md
 /doc-to-map lecture.pptx mermaid
+/doc-to-map https://en.wikipedia.org/wiki/Water_cycle
+/doc-to-map https://doc.rust-lang.org/book/ site
 /doc-to-map "the French Revolution"
 /doc-to-map refresh notes.map.html
 /doc-to-map checklist todo.map.html
@@ -100,7 +108,8 @@ Measured on 2026-12-09: one run each, in a new headless Claude Code session (`cl
 | Editing and exporting in the page | $0 | $0 |
 
 - Each figure includes starting a new session (about $0.05 on Opus, $0.03 on Sonnet). Inside a long conversation a run costs more, because everything said before is read again at each step.
-- The page's code never enters Claude's context: Claude writes only the outline, and its whole output per run, thinking and reply included, is 2,000 to 6,000 tokens.
+- The page's code never enters Claude's context: Claude writes only the outline, and its whole output per run, thinking and reply included, was 2,000 to 6,000 tokens.
+- These runs came before maps began to cover every section (December 2026), so long documents now cost more than the table shows. New figures come with the release.
 - The documents: [examples/photosynthesis.md](examples/photosynthesis.md), Wikipedia's "Water cycle" article, the Federal Reserve press conference of 18 September 2024, and "Attention Is All You Need" (Vaswani et al., 2017).
 
 ## Development

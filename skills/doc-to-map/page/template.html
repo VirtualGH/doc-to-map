@@ -48,7 +48,7 @@ are under the SIL Open Font License, Version 1.1:
     </div>
     <div class="filebar">
       <span class="savestate" id="saveState" role="status"></span>
-      <div class="group">
+      <div class="group seg">
         <button class="btn" id="undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" data-t-title="undoTip" data-t-aria="undo" disabled><span aria-hidden="true">↶</span><span class="wide" data-t="undo">Undo</span></button>
         <button class="btn" id="redo" type="button" title="Redo (Ctrl+Y)" aria-label="Redo" data-t-title="redoTip" data-t-aria="redo" disabled><span aria-hidden="true">↷</span><span class="wide" data-t="redo">Redo</span></button>
       </div>
@@ -70,11 +70,14 @@ are under the SIL Open Font License, Version 1.1:
 
   <div>
     <div class="tools">
-      <input id="search" type="search" placeholder="Search the map" aria-label="Search the map" data-t-placeholder="search" data-t-aria="search">
+      <div class="searchbox">
+        <svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.7 12.7 4.3 4.3"/></svg>
+        <input id="search" type="search" placeholder="Search the map" aria-label="Search the map" data-t-placeholder="search" data-t-aria="search">
+      </div>
       <div class="chips" id="chips" role="group" aria-label="Show by status" data-t-aria="statusFilter"></div>
       <button class="btn changes" id="changes" type="button" aria-pressed="false" data-t="changes" hidden>What changed</button>
       <div class="spacer"></div>
-      <div class="group" id="viewPick" role="group"></div>
+      <div class="group seg" id="viewPick" role="group"></div>
       <div class="group">
         <button class="btn" id="studyBtn" type="button" title="Go through the map's cards and say if you knew each answer" data-t-title="studyTip" data-t="study">Study</button>
         <button class="btn map-only" id="presentBtn" type="button" title="Show the map full screen, one item at a time (P)" data-t-title="presentTip" data-t="present">Present</button>
@@ -88,12 +91,13 @@ are under the SIL Open Font License, Version 1.1:
         <option value="fishbone" data-t="layoutFishbone">Fishbone</option>
       </select>
       <label class="pick"><span class="cap" data-t="theme">Theme</span><select class="btn" id="themePick"></select></label>
-      <div class="group levels" id="levels" role="group"></div>
+      <div class="group levels seg" id="levels" role="group"></div>
       <button class="btn map-only" id="resetLayout" type="button" data-t="resetLayout">Reset layout</button>
-      <div class="group">
+      <div class="group seg">
         <button class="btn map-only" id="zoomOut" type="button" aria-label="Zoom out" data-t-aria="zoomOut" data-t-title="zoomOut">−</button>
         <button class="btn map-only" id="zoomFit" type="button" data-t="fit" data-t-title="fitTip">Fit</button>
         <button class="btn map-only" id="zoomIn" type="button" aria-label="Zoom in" data-t-aria="zoomIn" data-t-title="zoomIn">+</button>
+        <button class="btn" id="popOut" type="button" aria-label="Panel in its own window" title="Open the panel in its own window" data-t-aria="popOut" data-t-title="popOutTip"><span aria-hidden="true">⧉</span></button>
         <button class="btn" id="help" type="button" aria-label="Keys and mouse" title="Keys and mouse (?)" data-t-aria="helpTitle" data-t-title="helpTip">?</button>
       </div>
     </div>
@@ -117,6 +121,7 @@ are under the SIL Open Font License, Version 1.1:
     </div>
     <div class="outline" id="outline" hidden></div>
     <div class="study" id="study" role="region" aria-label="Study" data-t-aria="study" tabindex="-1" hidden></div>
+    <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Panel width" title="Drag to make the panel wider or narrower. Double-click: back to normal." data-t-aria="panelWidth" data-t-title="panelWidthTip"></div>
     <aside class="panel" id="panel" aria-live="polite" aria-label="Details" data-t-aria="details"></aside>
   </main>
 </div>

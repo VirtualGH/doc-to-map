@@ -741,15 +741,17 @@ const Core = (() => {
   // The lower-case text that search looks in.
   function hay(raw) {
     const pairs = (list) => (list || []).reduce((acc, f) => acc.concat(f), []);
-    return [raw.label, raw.text].concat(raw.list || [], pairs(raw.facts), pairs(raw.quiz), raw.tags || [])
+    return [raw.label, raw.text].concat(raw.list || [], pairs(raw.facts), pairs(raw.quiz), raw.tags || [],
+      (raw.code || []).map((b) => b && b.text))
       .filter(Boolean).join(' ').toLowerCase();
   }
 
   // Formulas in item text, as in Pandoc and Obsidian: $$...$$ is shown on its own, $...$ in the
   // line. An opening $ has no space after it; a closing $ has no space before it and no digit
-  // after it, so "$5 and $10" stays text. \$ is a plain dollar sign. The text as parts:
-  // { text } or { tex, display, src } (src: the formula as written). split_math in dtm.py
-  // follows the same rules (tests/fixtures/math.json checks both).
+  // after it, so "$5 and $10" stays text. \$ is a plain dollar sign. `Code` in backticks, as in
+  // Markdown, is never math: a run of backticks pairs with the next run as long, on the same line.
+  // The text as parts: { text }, { code, src } or { tex, display, src } (src: as written).
+  // split_math in dtm.py follows the same rules (tests/fixtures/math.json checks both).
   const SPACE = /\s/, DIGIT = /[0-9]/;
   function splitMath(s) {
     s = s == null ? '' : String(s);
@@ -759,6 +761,17 @@ const Core = (() => {
     while (i < s.length) {
       const ch = s[i];
       if (ch === '\\' && s[i + 1] === '$') { text += '$'; i += 2; continue; }
+      if (ch === '`') {
+        let n = 1;
+        while (s[i + n] === '`') n++;
+        const end = closeCode(s, i + n, n);
+        if (end >= 0) {
+          flush();
+          out.push({ code: codeSpan(s.slice(i + n, end)), src: s.slice(i, end + n) });
+          i = end + n;
+        } else { text += s.slice(i, i + n); i += n; }
+        continue;
+      }
       if (ch !== '$') { text += ch; i++; continue; }
       if (s[i + 1] === '$') {
         const end = closeDisplay(s, i + 2);
@@ -778,6 +791,24 @@ const Core = (() => {
     }
     flush();
     return out;
+  }
+  // Where the run of exactly n backticks that closes a code span starts, on the same line, or -1.
+  function closeCode(s, from, n) {
+    for (let j = from; j < s.length;) {
+      if (s[j] === '\n') return -1;
+      if (s[j] !== '`') { j++; continue; }
+      let k = j;
+      while (s[k] === '`') k++;
+      if (k - j === n) return j;
+      j = k;
+    }
+    return -1;
+  }
+  // A code span's text: \$ is a dollar sign, as everywhere in the text; one space inside each end
+  // goes, as in Markdown, so `` `x` `` shows `x`.
+  function codeSpan(c) {
+    c = c.replace(/\\\$/g, '$');
+    return c.length > 2 && c[0] === ' ' && c[c.length - 1] === ' ' && c.trim() ? c.slice(1, -1) : c;
   }
   // Where a $$ formula ends, or -1.
   function closeDisplay(s, from) {
@@ -818,6 +849,208 @@ const Core = (() => {
     return n % 2 === 1;
   }
 
+  // ---------------------------------------------------------------- code
+
+  // An item's code blocks are coloured here, offline, by a small scanner: comments, strings,
+  // numbers and constants, keywords, types, function and macro names, and attributes (Rust's
+  // #[...] and lifetimes, decorators, shell variables, keys in config files). Rust has its own
+  // rules, a few common languages their keywords, any other language the generic rules; console
+  // output and plain text stay as they are.
+  // highlight(text, lang) -> [[class, text], ...], class '' (plain) or one of CODE_CLASSES.
+  const CODE_CLASSES = ['com', 'str', 'num', 'kw', 'ty', 'fn', 'at'];
+  const wordSet = (s) => new Set(s.split(' '));
+  const C_COMMENTS = { line: ['//'], block: ['/*', '*/'] };
+  const CODE_LANGS = new Map();
+  const defineLang = (names, spec) => names.split(' ').forEach((n) => CODE_LANGS.set(n, spec));
+  defineLang('rust rs', Object.assign({}, C_COMMENTS, {
+    rust: true, caps: true, quotes: '"',
+    kw: wordSet('as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move ' +
+      'mut pub ref return self Self static struct super trait type union unsafe use where while yield'),
+    lit: wordSet('true false'),
+    ty: wordSet('bool char str u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize f32 f64')
+  }));
+  defineLang('python py', {
+    line: ['#'], quotes: '"\'', triple: true, prefix: /[rRbBfFuU]{1,2}(?=["'])/y, deco: true, caps: true,
+    kw: wordSet('and as assert async await break class continue def del elif else except finally for from global if import ' +
+      'in is lambda nonlocal not or pass raise return try while with yield match case'),
+    lit: wordSet('True False None'),
+    ty: wordSet('int float str bool list dict set tuple bytes object complex')
+  });
+  defineLang('javascript js jsx mjs cjs typescript ts tsx', Object.assign({}, C_COMMENTS, {
+    quotes: '"\'`', deco: true, caps: true,
+    kw: wordSet('as async await break case catch class const continue debugger default delete do else enum export extends ' +
+      'finally for from function if implements import in instanceof interface let new of private protected public readonly ' +
+      'return static super switch this throw try type typeof var void while with yield'),
+    lit: wordSet('true false null undefined NaN Infinity'),
+    ty: wordSet('string number boolean bigint symbol any unknown never object')
+  }));
+  defineLang('go golang', Object.assign({}, C_COMMENTS, {
+    quotes: '"\'`',
+    kw: wordSet('break case chan const continue default defer else fallthrough for func go goto if import interface map ' +
+      'package range return select struct switch type var'),
+    lit: wordSet('true false nil iota'),
+    ty: wordSet('bool byte complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string uint uint8 ' +
+      'uint16 uint32 uint64 uintptr any')
+  }));
+  defineLang('c h cpp c++ cc cxx hpp hxx', Object.assign({}, C_COMMENTS, {
+    quotes: '"\'', pre: true,
+    kw: wordSet('auto break case catch class const constexpr continue default delete do else enum explicit extern for friend ' +
+      'goto if inline namespace new noexcept operator private protected public return sizeof static struct switch template ' +
+      'this throw try typedef typename union using virtual volatile while'),
+    lit: wordSet('true false NULL nullptr'),
+    ty: wordSet('bool char double float int long short signed unsigned void size_t int8_t int16_t int32_t int64_t uint8_t ' +
+      'uint16_t uint32_t uint64_t string vector')
+  }));
+  defineLang('java kotlin kt cs csharp c# swift scala dart', Object.assign({}, C_COMMENTS, {
+    quotes: '"\'', deco: true, caps: true,
+    kw: wordSet('abstract as break case catch class const continue default do else enum extends final finally for fun func ' +
+      'if implements import in interface internal is let namespace new object open override package private protected ' +
+      'public return sealed static super switch this throw throws try using val var when where while'),
+    lit: wordSet('true false null nil'),
+    ty: wordSet('boolean byte char double float int long short void string bool decimal')
+  }));
+  defineLang('sh bash shell zsh', {
+    line: ['#'], quotes: '"\'', vars: true,
+    kw: wordSet('if then else elif fi for while until do done case esac in function return export local readonly exit'),
+    lit: wordSet('true false')
+  });
+  defineLang('toml ini cfg', { line: ['#', ';'], quotes: '"\'', sections: true, keys: /[A-Za-z0-9_.-]+(?=[ \t]*=)/y, lit: wordSet('true false') });
+  defineLang('yaml yml', { line: ['#'], quotes: '"\'', keys: /[A-Za-z0-9_.-]+(?=[ \t]*:(?:\s|$))/y, lit: wordSet('true false null') });
+  defineLang('json jsonc json5', Object.assign({}, C_COMMENTS, { quotes: '"', jsonKeys: true, lit: wordSet('true false null') }));
+  defineLang('sql', {
+    line: ['--'], block: ['/*', '*/'], quotes: '\'"', ci: true,
+    kw: wordSet('select from where and or not insert into values update set delete create table drop alter add primary key ' +
+      'foreign references join left right inner outer on as group by order having limit offset distinct union all is in ' +
+      'like between case when then else end index view begin commit rollback'),
+    lit: wordSet('null true false'),
+    ty: wordSet('int integer bigint smallint text varchar char boolean date timestamp real float numeric serial')
+  });
+  'text txt plain plaintext console output terminal log none'.split(' ').forEach((n) => CODE_LANGS.set(n, null));
+  const GENERIC = Object.assign({}, C_COMMENTS, {
+    quotes: '"\'',
+    kw: wordSet('if else elif for while do return break continue function func fn def class struct enum interface trait impl ' +
+      'import from export package module use let var const new this self match case switch try catch except finally throw ' +
+      'raise yield async await in of is not and or public private static'),
+    lit: wordSet('true false null nil None True False undefined')
+  });
+  const codeSpec = (lang) => {
+    const key = String(lang || '').toLowerCase();
+    return CODE_LANGS.has(key) ? CODE_LANGS.get(key) : GENERIC;
+  };
+
+  const IDENT = /[A-Za-z_][A-Za-z0-9_]*/y;
+  const NUMBER = /(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)(?:[A-Za-z_][A-Za-z0-9_]*)?/y;
+  const RUST_RAW = /b?r(#*)"[\s\S]*?"\1/y;
+  const RUST_CHAR = /b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]{1,6}\}|[^\n])|[^\\'\n])'/yu;
+  const LIFETIME = /'[A-Za-z_][A-Za-z0-9_]*/y;
+  const DECORATOR = /@[A-Za-z_][A-Za-z0-9_.]*/y;
+  const SHELL_VAR = /\$(?:\{[^}\n]*\}|[A-Za-z_][A-Za-z0-9_]*|[0-9#?@*$!-])/y;
+  const CONSTANT = /^(?:[A-Z][A-Z0-9]*_[A-Z0-9_]*|[A-Z]{2,}[A-Z0-9]*)$/;
+
+  function highlight(code, lang) {
+    code = code == null ? '' : String(code);
+    const spec = codeSpec(lang), out = [], n = code.length;
+    const push = (cls, s) => {
+      if (!s) return;
+      const last = out[out.length - 1];
+      if (last && last[0] === cls) last[1] += s; else out.push([cls, s]);
+    };
+    if (!spec) { push('', code); return out; }
+    const match = (re, at) => { re.lastIndex = at; const m = re.exec(code); return m ? m[0] : ''; };
+    const lineEnd = (at) => { const e = code.indexOf('\n', at); return e < 0 ? n : e; };
+    const lineSoFar = (at) => code.slice(code.lastIndexOf('\n', at - 1) + 1, at);
+    // The end of a quoted string that starts at `at`: a backslash escapes the next character.
+    const stringEnd = (at, q, multi) => {
+      let j = at + q.length;
+      while (j < n) {
+        if (code[j] === '\\') j += 2;
+        else if (code.startsWith(q, j)) return j + q.length;
+        else if (code[j] === '\n' && !multi) return j;
+        else j++;
+      }
+      return n;
+    };
+    let i = 0;
+    while (i < n) {
+      const ch = code[i];
+      let tok = '', cls = '';
+      if (spec.block && code.startsWith(spec.block[0], i)) {
+        // Rust's block comments nest.
+        let depth = 0, j = i;
+        while (j < n) {
+          if (code.startsWith(spec.block[0], j)) { depth++; j += 2; } else if (code.startsWith(spec.block[1], j)) {
+            depth--; j += 2;
+            if (!depth || !spec.rust) break;
+          } else j++;
+        }
+        tok = code.slice(i, j); cls = 'com';
+      } else if (spec.line && spec.line.some((m) => code.startsWith(m, i))) {
+        tok = code.slice(i, lineEnd(i)); cls = 'com';
+      } else if (spec.rust && ch === '#' && (code[i + 1] === '[' || (code[i + 1] === '!' && code[i + 2] === '['))) {
+        let depth = 0, j = i;
+        for (; j < n && code[j] !== '\n'; j++) {
+          if (code[j] === '[') depth++;
+          else if (code[j] === ']' && !--depth) { j++; break; }
+        }
+        tok = code.slice(i, j); cls = 'at';
+      } else if (spec.pre && ch === '#' && !lineSoFar(i).trim()) {
+        tok = code.slice(i, lineEnd(i)); cls = 'at';
+      } else if (spec.deco && ch === '@' && (tok = match(DECORATOR, i)).length > 1) {
+        cls = 'at';
+      } else if (spec.vars && ch === '$' && (tok = match(SHELL_VAR, i))) {
+        cls = 'at';
+      } else if (spec.sections && ch === '[' && !lineSoFar(i).trim()) {
+        const close = code.indexOf(']', i), end = lineEnd(i);
+        tok = code.slice(i, close >= 0 && close < end ? (code[close + 1] === ']' ? close + 2 : close + 1) : end); cls = 'ty';
+      } else if (spec.keys && /[A-Za-z0-9_.-]/.test(ch) && /^[ \t]*(?:-[ \t]+)?$/.test(lineSoFar(i)) && (tok = match(spec.keys, i))) {
+        cls = 'at';
+      } else if (spec.rust && (ch === 'r' || ch === 'b') && (tok = match(RUST_RAW, i) || (ch === 'b' && code[i + 1] === '"'
+        ? code.slice(i, stringEnd(i + 1, '"', true)) : ''))) {
+        cls = 'str';
+      } else if (spec.rust && (ch === '\'' || (ch === 'b' && code[i + 1] === '\'')) && (tok = match(RUST_CHAR, i))) {
+        cls = 'str';
+      } else if (spec.rust && ch === '\'' && (tok = match(LIFETIME, i))) {
+        cls = 'at';
+      } else if (spec.prefix && (tok = match(spec.prefix, i))) {
+        const q = code[i + tok.length], triple = code.startsWith(q.repeat(3), i + tok.length);
+        tok = code.slice(i, stringEnd(i + tok.length, triple ? q.repeat(3) : q, triple)); cls = 'str';
+      } else if (spec.quotes && spec.quotes.includes(ch)) {
+        const triple = spec.triple && code.startsWith(ch.repeat(3), i);
+        tok = code.slice(i, stringEnd(i, triple ? ch.repeat(3) : ch, triple || ch === '`' || spec.rust));
+        cls = spec.jsonKeys && /^[ \t]*:/.test(code.slice(i + tok.length, i + tok.length + 8)) ? 'at' : 'str';
+      } else if (ch >= '0' && ch <= '9') {
+        tok = match(NUMBER, i); cls = 'num';
+      } else if ((tok = match(IDENT, i))) {
+        const key = spec.ci ? tok.toLowerCase() : tok;
+        const after = code.slice(i + tok.length, i + tok.length + 40);
+        if (spec.kw && spec.kw.has(key)) cls = 'kw';
+        else if (spec.lit && spec.lit.has(key)) cls = 'num';
+        else if (spec.ty && spec.ty.has(key)) cls = 'ty';
+        else if (spec.rust && after[0] === '!' && after[1] !== '=') { tok += '!'; cls = 'fn'; }
+        else if (spec.caps && /^[A-Z]/.test(tok)) cls = CONSTANT.test(tok) ? 'num' : 'ty';
+        else if (/^[ \t]*\(/.test(after)) cls = 'fn';
+      } else {
+        tok = ch;
+      }
+      push(cls, tok);
+      i += tok.length;
+    }
+    return out;
+  }
+
+  // The address of an item's place in a web source (fetch.py): the source's page, or the site's
+  // page its url= anchor names, at its heading (a text fragment) when it has one. Null for other
+  // sources and for addresses that aren't http(s).
+  function webLink(sources, src) {
+    const s = (sources || []).find((x) => x.id === ((src && src.s) || 's1'));
+    if (!s || !/^https?:\/\//i.test(s.name || '')) return null;  // maps built before 'web' had no type
+    let url;
+    try { url = new URL((src && src.url) || '', s.name); } catch (e) { return null; }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    if (src && src.heading) url.hash = ':~:text=' + encodeURIComponent(src.heading).replace(/-/g, '%2D');
+    return url.href;
+  }
+
   // The layout a map's view asks for, as layout()'s options, and where its drag offsets are
   // kept: view.positions for Two sides, view[layout].positions for the others.
   const layoutName = (view) => (view && LAYOUTS.includes(view.layout) ? view.layout : 'sides');
@@ -831,7 +1064,126 @@ const Core = (() => {
     return (mode === 'sides' ? view.positions : view[mode] && view[mode].positions) || {};
   }
 
-  return { buildTree, layout, visible, showsKids, hay, growOf, angleOf, layoutName, layoutOptions, offsetsOf, splitMath, hasMath, paras, LAYOUTS, INDENT };
+  // Semantic zoom: where the root's and the branches' names go on the overlay, at screen size.
+  // Worked out from the layout's places and the zoom only, never from where the names were last
+  // time: the same map at the same zoom always gets the same names in the same places, panning
+  // only slides them, and nothing can switch on and off from one frame to the next.
+  // 1. The root's name goes on its centre. Each branch's name goes centred on the branch, else on
+  //    the free spot nearest to it that is still on or next to the branch's block (the branch and
+  //    what it shows), so a name slides along its own branch, not onto another's. All branch names
+  //    take the largest size step at which the most of them find a spot (smaller, then shorter,
+  //    with "…").
+  // 2. A name left out may push aside the one or two names in its way, if they find another spot.
+  // 3. A name still left out takes the nearest free spot within reach of its branch, at any size:
+  //    where the branches crowd (a folded map far out), a name a little away beats no name.
+  // 4. Each name, in turn, grows back to the largest size that still finds a spot by its branch.
+  // A name is left out only when nothing within reach is free for it, even at the smallest size.
+  // names: [{ id, root, ax, ay, block: [x0, y0, x1, y1], sizes: [[w, h], …] }]: the anchor (the
+  // name's middle when centred) and the block in map units, one size per step in screen pixels.
+  // Returns a Map of id -> { size, dx, dy }: the step used and the name's top-left corner from its
+  // anchor in screen pixels; or null for a name left out.
+  const NAME_GAP = 3;     // screen pixels kept between two names
+  const NAME_NEAR = 16;   // how far (screen pixels) outside its branch's block a name may sit
+  const NAME_REACH = 240; // how far (screen pixels) a name may ever be from its branch
+  const NAME_PUSH = 24;   // a name left out tries this many of its nearest spots, pushing others aside
+  const NAME_STEP_COST = 24; // a size step smaller is worth this much nearer (screen pixels), in step 3
+  function farNames(names, z) {
+    const roots = names.filter((n) => n.root), rest = names.filter((n) => !n.root);
+    const rect = (n, size, x, y) => ({ n, size, x, y, w: n.sizes[size][0], h: n.sizes[size][1] });
+    const meets = (r, q) => q.x < r.x + r.w + NAME_GAP && r.x < q.x + q.w + NAME_GAP && q.y < r.y + r.h + NAME_GAP && r.y < q.y + q.h + NAME_GAP;
+    const spots = (placed, n, size, near) => {
+      const [w, h] = n.sizes[size];
+      return nameSpots(n, w, h, z, near).filter(([x, y]) => !placed.some((r) => meets(r, { x, y, w, h })));
+    };
+    const find = (placed, n, size) => {
+      const spot = nameSpots(n, n.sizes[size][0], n.sizes[size][1], z, NAME_NEAR)
+        .find(([x, y]) => !placed.some((r) => meets(r, rect(n, size, x, y))));
+      return spot ? rect(n, size, spot[0], spot[1]) : null;
+    };
+    const left = (placed) => rest.filter((n) => !placed.some((r) => r.n === n));
+
+    let placed = null;
+    const steps = Math.max(1, ...rest.map((n) => n.sizes.length));
+    for (let s = 0; s < steps; s++) {
+      const p = roots.map((n) => rect(n, 0, n.ax * z - n.sizes[0][0] / 2, n.ay * z - n.sizes[0][1] / 2));
+      rest.forEach((n) => {
+        const r = find(p, n, Math.min(s, n.sizes.length - 1));
+        if (r) p.push(r);
+      });
+      if (!placed || p.length > placed.length) placed = p; // a tie keeps the larger size
+      if (placed.length === names.length) break;
+    }
+
+    left(placed).forEach((n) => {
+      for (let s = 0; s < n.sizes.length; s++) {
+        const [w, h] = n.sizes[s];
+        const done = nameSpots(n, w, h, z, NAME_NEAR).slice(0, NAME_PUSH).some(([x, y]) => {
+          const mine = rect(n, s, x, y);
+          const inWay = placed.filter((r) => meets(r, mine));
+          if (!inWay.length || inWay.length > 2 || inWay.some((r) => r.n.root)) return false;
+          const next = placed.filter((r) => !inWay.includes(r)).concat([mine]);
+          for (const r of inWay) {
+            let moved = null;
+            for (let t = r.size; t < r.n.sizes.length && !moved; t++) moved = find(next, r.n, t);
+            if (!moved) return false;
+            next.push(moved);
+          }
+          placed = next;
+          return true;
+        });
+        if (done) break;
+      }
+    });
+
+    left(placed).forEach((n) => {
+      let best = null, cost = Infinity;
+      n.sizes.forEach((size, s) => {
+        const spot = spots(placed, n, s, NAME_REACH)[0];
+        const c = spot ? Math.sqrt(spot[2]) + s * NAME_STEP_COST : Infinity;
+        if (c < cost) { cost = c; best = rect(n, s, spot[0], spot[1]); }
+      });
+      if (best) placed.push(best);
+    });
+
+    rest.forEach((n) => {
+      const at = placed.findIndex((r) => r.n === n);
+      if (at < 0) return;
+      const others = placed.filter((r) => r.n !== n);
+      for (let s = 0; s < placed[at].size; s++) {
+        const r = find(others, n, s);
+        if (r) { placed[at] = r; break; }
+      }
+    });
+    const out = new Map(names.map((n) => [n.id, null]));
+    placed.forEach((r) => out.set(r.n.id, { size: r.size, dx: r.x - r.n.ax * z, dy: r.y - r.n.ay * z }));
+    return out;
+  }
+
+  // The top-left corners a w×h name may take, nearest to its anchor first: wherever the name still
+  // touches its branch's block or comes within `near` of it, never further than NAME_REACH from
+  // the anchor. Its middle moves on a grid, plus the places furthest out on each side.
+  function nameSpots(n, w, h, z, near) {
+    const ax = n.ax * z, ay = n.ay * z;
+    const b = n.block || [n.ax, n.ay, n.ax, n.ay];
+    const offsets = (from, to, step) => {
+      from = Math.max(Math.min(from, 0), -NAME_REACH);
+      to = Math.min(Math.max(to, 0), NAME_REACH);
+      const list = [from, to];
+      for (let k = Math.ceil(from / step); k * step <= to; k++) list.push(k * step);
+      return [...new Set(list)];
+    };
+    const xs = offsets(b[0] * z - w / 2 - near - ax, b[2] * z + w / 2 + near - ax, Math.max(4, Math.round(w / 6)));
+    const ys = offsets(b[1] * z - h / 2 - near - ay, b[3] * z + h / 2 + near - ay, Math.max(4, Math.round((h + NAME_GAP) / 3)));
+    const list = [];
+    ys.forEach((dy) => xs.forEach((dx) => {
+      const d = dx * dx + dy * dy;
+      if (d <= NAME_REACH * NAME_REACH) list.push([ax + dx - w / 2, ay + dy - h / 2, d, dy, dx]);
+    }));
+    // Equal distances: up before down, then left before right.
+    return list.sort((p, q) => p[2] - q[2] || p[3] - q[3] || p[4] - q[4]);
+  }
+
+  return { buildTree, layout, visible, showsKids, hay, growOf, angleOf, layoutName, layoutOptions, offsetsOf, splitMath, hasMath, paras, highlight, CODE_CLASSES, webLink, farNames, LAYOUTS, INDENT };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = Core;

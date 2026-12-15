@@ -2,10 +2,11 @@
 ids and labels (--ids), as JSON (--json), only what the user changed in the page
 (--changes, the same text as the page's Copy for Claude button), or the map as Claude last
 built it from the source, without the user's work (--base, the start of a refresh), or the
-requests the user left for Claude, each with its item (--inbox, the start of an ask).
--o writes it to a file instead.
+requests the user left for Claude, each with its item (--inbox, the start of an ask), or the
+answers the user typed in study mode that wait for Claude's grade (--answers, the start of a
+study). -o writes it to a file instead.
 
-Usage: read.py <map.html> [--ids | --json | --changes | --base | --inbox] [-o <file>]
+Usage: read.py <map.html> [--ids | --json | --changes | --base | --inbox | --answers] [-o <file>]
 """
 import argparse
 import json
@@ -26,6 +27,7 @@ def main(argv=None):
     mode.add_argument("--base", action="store_true",
                       help="the outline as Claude last built it, without the user's work, and whether each source changed")
     mode.add_argument("--inbox", action="store_true", help="the requests to Claude, each with its item")
+    mode.add_argument("--answers", action="store_true", help="the typed answers waiting for Claude's grade")
     ap.add_argument("-o", "--output", help="write to this file (UTF-8) instead of printing")
     a = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
@@ -47,6 +49,8 @@ def main(argv=None):
         text = dtm.changes_text(data, file=os.path.basename(a.map))
     elif a.inbox:
         text = dtm.inbox_text(data)
+    elif a.answers:
+        text = dtm.answers_text(data)
     elif a.base:
         text = dtm.base_outline(data, dtm.source_states(data, os.path.dirname(os.path.abspath(a.map))))
     else:

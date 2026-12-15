@@ -31,19 +31,32 @@ ORIGINS = ("source", "user", "claude")
 TONES = ("done", "partial", "todo", "open", "parked", "closed", "risk", "blocked")
 HEADER_KEYS = ("title", "subtitle", "source", "lang", "focus", "layout", "preset", "imported", "built", "credit", "id")
 IMPORTED = ("opml", "md")  # imported: maps made by convert.py from another tool's file
-NODE_KEYS = ("id", "parent", "label", "text", "list", "facts", "quiz", "notes", "kind", "status", "tags",
+NODE_KEYS = ("id", "parent", "label", "text", "code", "list", "facts", "quiz", "notes", "kind", "status", "tags",
              "origin", "asked", "edited", "src", "side", "color", "closed", "stale")
-CONTENT = ("label", "text", "kind", "status", "tags", "list", "facts", "quiz")  # what a refresh reports as updated
+CONTENT = ("label", "text", "code", "kind", "status", "tags", "list", "facts", "quiz")  # what a refresh reports as updated
+# Code blocks: a fenced block in the outline (```rust ... ```) is one {lang, text} of an item's code.
+FENCE_RE = re.compile(r"(`{3,})\s*([^`]*)\Z")
+CODE_LANG_RE = re.compile(r"[A-Za-z0-9_+#.-]{0,30}\Z")
+CODE_MAX, CODE_LINES = 10, 40  # code blocks on an item; lines a block reads best within (a warning)
 QUIZ_MAX, QUESTION_MAX, ANSWER_MAX = 5, 300, 1000  # Claude's questions on an item ('? Question :: Answer')
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ASK_MAX, INBOX_ITEM_MAX, INBOX_MAX = 500, 20, 200  # requests to Claude left in the page (the inbox)
 ASK_RE = re.compile(r"^@([A-Za-z0-9][A-Za-z0-9_-]{0,63})\s*$")  # a block of answers.txt: '@a1'
+# Answers typed in the page's study mode, kept for Claude to grade (/doc-to-map study); study.js has the same.
+RESULTS = ("knew", "partly", "not")
+TYPED_MAX, FRONT_MAX, NOTE_MAX, ANSWERS_MAX = 1000, 300, 400, 200
+ANSWER_ID_RE = re.compile(r"^t[1-9][0-9]{0,5}$")
+CARD_RE = re.compile(r"^(q[0-9]|t|k)$")  # Claude's question n, the text card, the "What's inside" card
+GRADE_RE = re.compile(r"^@(t[1-9][0-9]{0,5})\s+(knew|partly|not)\s*::\s*(.*)$")  # a line of grades.txt
 TRACKED = ("label", "text", "kind", "status", "tags")  # fields the page marks as edited (TRACKED in edit.js)
 REFRESH_LISTS = ("added", "stale", "undone", "rehomed")
 REFRESH_MAPS = ("updated", "moved", "conflicts")
 ANCHORS = {"p": "page", "page": "page", "line": "line", "h": "heading", "heading": "heading",
-           "cell": "cell", "region": "region"}
-ANCHOR_ORDER = (("page", "p"), ("line", "line"), ("heading", "h"), ("cell", "cell"), ("region", "region"))
+           "cell": "cell", "region": "region", "url": "url"}
+ANCHOR_ORDER = (("page", "p"), ("line", "line"), ("url", "url"), ("heading", "h"), ("cell", "cell"),
+                ("region", "region"))
+WEB_RE = re.compile(r"https?://", re.I)  # a source named like this is a web page or site (fetch.py)
+URL_ANCHOR_RE = re.compile(r"(?![A-Za-z][A-Za-z0-9+.-]*:)[^\s\"'<>\\]{1,500}")  # a page's path in a site
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 LANG_RE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*\Z")
 TEXT_SEP = re.compile(r"\s::(?:\s|\Z)")
@@ -131,7 +144,7 @@ def parse_outline(text, today=None, reserved=()):
     except MapError as e:
         problems.extend(e.problems)
 
-    sources = [{"id": f"s{i + 1}", "name": name, "type": _ext(name)} for i, name in enumerate(header["sources"])]
+    sources = [{"id": f"s{i + 1}", "name": name, "type": source_type(name)} for i, name in enumerate(header["sources"])]
     topic = not sources
     title = header.get("title", "").strip()
     if not title:
@@ -163,7 +176,7 @@ def parse_outline(text, today=None, reserved=()):
         meta["imported"] = imported
 
     _assign_ids(nodes, problems, reserved)
-    source_ids = {s["id"] for s in sources}
+    source_ids = {s["id"]: s["type"] for s in sources}
     for nd in nodes:
         _check_node(nd, preset, topic, source_ids, problems)
     out_links = _resolve_links(links, {nd["id"] for nd in nodes}, problems)
@@ -191,6 +204,10 @@ def _ext(name):
     return base.rsplit(".", 1)[-1].lower() if "." in base else ""
 
 
+def source_type(name):
+    return "web" if WEB_RE.match(name or "") else _ext(name)
+
+
 def _parse_header(lines, problems):
     header = {"sources": []}
     for i, raw in enumerate(lines):
@@ -215,15 +232,66 @@ def _parse_header(lines, problems):
     return header, len(lines)
 
 
+def _dedent(line, cols):
+    """The line without its first `cols` columns of indentation (a tab goes to the next multiple of 4)."""
+    i = col = 0
+    while i < len(line) and col < cols and line[i] in " \t":
+        col = col + 1 if line[i] == " " else (col // 4 + 1) * 4
+        i += 1
+    return " " * max(0, col - cols) + line[i:]
+
+
+def _read_fence(lines, i, indent, opener):
+    """The code block whose ``` line is lines[i] -> (lang, text, index of its closing line), or None
+    when no line closes it. The text loses the fence's indentation, trailing spaces and the blank
+    lines around it; a closing line has only backticks, at least as many as the opening one."""
+    m = FENCE_RE.match(opener)
+    lang = re.split(r"[\s,{]", m.group(2).strip(), maxsplit=1)[0]
+    body = []
+    for j in range(i + 1, len(lines)):
+        raw = lines[j].rstrip()
+        s = raw.strip()
+        if s and set(s) == {"`"} and len(s) >= len(m.group(1)):
+            while body and not body[-1].strip():
+                body.pop()
+            while body and not body[0].strip():
+                body.pop(0)
+            return lang, "\n".join(body), j
+        body.append(_dedent(raw, indent))
+    return None
+
+
 def _parse_body(lines, start, problems):
     nodes, links, stack, roots = [], [], [], []
-    for i in range(start, len(lines)):
+    i = start - 1
+    while i + 1 < len(lines):
+        i += 1
         lineno = i + 1
         expanded = lines[i].rstrip().expandtabs(4)
         s = expanded.strip()
         if not s or s.startswith("//"):
             continue
         indent = len(expanded) - len(expanded.lstrip(" "))
+
+        if FENCE_RE.match(s):
+            fence = _read_fence(lines, i, indent, s)
+            target = next((nd for ind, nd in reversed(stack) if ind < indent), None)
+            if fence is None:
+                problems.append(f"line {lineno}: the code block that starts here has no closing ``` line.")
+                break
+            lang, code, end = fence
+            i = end
+            if target is None:
+                problems.append(f"line {lineno}: this code block must be indented under a node.")
+            elif not CODE_LANG_RE.match(lang):
+                problems.append(f"line {lineno}: '{lang}' isn't a language name such as rust, python or js.")
+            elif not code.strip():
+                problems.append(f"line {lineno}: the code block is empty.")
+            else:
+                target.setdefault("code", []).append({"lang": lang.lower(), "text": code})
+                if len(target["code"]) > CODE_MAX:
+                    problems.append(f"line {lineno}: an item takes up to {CODE_MAX} code blocks.")
+            continue
 
         if s == "-" or s.startswith("- "):
             node = _parse_node(s[2:].strip(), lineno, problems)
@@ -266,7 +334,8 @@ def _parse_body(lines, start, problems):
             more = s[2:].strip()
             target["notes"] = target["notes"] + "\n" + more if "notes" in target else more
         else:
-            problems.append(f"line {lineno}: unknown line. Nodes start with '- '; details with '+ ', '= ', '> ', '~ ' or '-> '.")
+            problems.append(f"line {lineno}: unknown line. Nodes start with '- '; details with '+ ', '= ', '> ', '~ ', "
+                            "'-> ' or a ``` code block.")
     if not roots:
         problems.append("The outline has no nodes. Add the root as '- Label :: text' after the '---' line.")
     return nodes, links
@@ -437,6 +506,10 @@ def _check_node(nd, preset, topic, source_ids, problems):
             src.setdefault("s", "s1")
             if src["s"] not in source_ids:
                 problems.append(f"{at}: src={src['s']} doesn't match a source; they are {', '.join(sorted(source_ids))}.")
+            elif "url" in src and source_ids[src["s"]] != "web":
+                problems.append(f"{at}: url= goes only with a web source (a 'source:' line with an http(s) address).")
+            elif "url" in src and not URL_ANCHOR_RE.fullmatch(src["url"]):
+                problems.append(f"{at}: url= takes the page's path as fetch.py gives it, such as url=ch04-01.html.")
 
 
 def _resolve_links(links, ids, problems):
@@ -569,6 +642,9 @@ def validate_data(data):
         if "facts" in n and not (isinstance(n["facts"], list) and all(
                 isinstance(f, list) and len(f) == 2 and all(isinstance(x, str) for x in f) for f in n["facts"])):
             problems.append(f"{at}: facts must be a list of [name, value] pairs.")
+        if "code" in n and not _code_ok(n["code"]):
+            problems.append(f"{at}: code must be a list of up to {CODE_MAX} {{lang, text}} blocks, each with some text "
+                            "and a language name (or none).")
         if "quiz" in n and not _quiz_ok(n["quiz"]):
             problems.append(f"{at}: quiz must be a list of up to {QUIZ_MAX} [question, answer] pairs, each one line "
                             f"(a question up to {QUESTION_MAX} characters without ' :: ', an answer up to {ANSWER_MAX}).")
@@ -638,8 +714,16 @@ def validate_data(data):
         problems.append("removed must be a list of {id, label} objects.")
     study = data.get("study", {})
     if not (isinstance(study, dict) and all(k in ids and _study_ok(v) for k, v in study.items())):
-        problems.append("study must map node ids to {seen, knew, last, ok}.")
+        problems.append("study must map node ids to {seen, knew, partly, last, ok, half}.")
     problems += _inbox_problems(data.get("inbox", []), ids)
+    problems += _answers_problems(data.get("answers", []), ids)
+    graded = data.get("graded")
+    answer_ids = {a.get("id") for a in data.get("answers") or [] if isinstance(a, dict)}
+    if graded is not None and not (isinstance(graded, dict) and set(graded) <= {"at", "ids"}
+                                   and isinstance(graded.get("at"), str) and DATE_RE.match(graded["at"])
+                                   and isinstance(graded.get("ids"), list)
+                                   and all(x in answer_ids for x in graded["ids"])):
+        problems.append("graded must be {at: YYYY-MM-DD, ids: [answer ids]}.")
     answered = data.get("answered")
     if answered is not None and not (isinstance(answered, dict) and set(answered) <= {"at", "items"}
                                      and isinstance(answered.get("at"), str) and DATE_RE.match(answered["at"])
@@ -677,6 +761,12 @@ def validate_data(data):
 
 def _is_number(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _code_ok(code):
+    return isinstance(code, list) and len(code) <= CODE_MAX and all(
+        isinstance(b, dict) and set(b) <= {"lang", "text"} and isinstance(b.get("text"), str) and b["text"].strip()
+        and isinstance(b.get("lang", ""), str) and CODE_LANG_RE.match(b.get("lang", "")) for b in code)
 
 
 def _offsets_ok(pos):
@@ -743,6 +833,7 @@ def carry_over(old, new):
         new["answered"] = answered
     study = old["study"] if isinstance(old.get("study"), dict) else {}
     new["study"] = {k: v for k, v in study.items() if k in ids}
+    keep_answers(old, new, ids)
     removed = [r for r in old.get("removed") or [] if isinstance(r, dict) and r.get("id") not in ids]
     if removed:
         new["removed"] = removed
@@ -759,6 +850,7 @@ def carry_over(old, new):
     refresh = filter_refresh(old.get("refresh"), ids)
     if refresh:
         new["refresh"] = refresh
+    keep_web_hashes(new, old)
     return True
 
 
@@ -869,6 +961,9 @@ def changes_text(data, file=None, unsaved=False):
         return line + (f" · {q(ln['label'])}" if ln.get("label") else "")
 
     asks = [f"- @{x.get('id')} on {ref_id(x.get('node'))}: {q(x.get('ask'))}" for x in data.get("inbox") or []]
+    waiting = [a for a in data.get("answers") or [] if not a.get("grade")]
+    to_grade = [f"- {len(waiting)} typed answer{'' if len(waiting) == 1 else 's'} on "
+                f"{len({a.get('node') for a in waiting})} item{'' if len({a.get('node') for a in waiting}) == 1 else 's'}"] if waiting else []
     links_added = [link_line(ln) for ln in data.get("links") or [] if ln.get("origin") == "user"]
     links_removed = [link_line(r) + (" (Claude's suggestion)" if r.get("suggested") else "")
                      for r in data.get("removedLinks") or []]
@@ -887,7 +982,8 @@ def changes_text(data, file=None, unsaved=False):
                 ("Added by the user", added), ("Changed by the user", changed), ("Moved by the user", moved),
                 ("Reordered by the user", reordered), ("Removed by the user", removed), ("Notes by the user", notes),
                 ("Links added by the user", links_added), ("Links removed by the user", links_removed),
-                ("Requests to Claude (answer them with /doc-to-map ask)", asks))
+                ("Requests to Claude (answer them with /doc-to-map ask)", asks),
+                ("Answers to grade (grade them with /doc-to-map study)", to_grade))
     if any(lines for _, lines in sections):
         for title, lines in sections:
             if lines:
@@ -1093,14 +1189,63 @@ def remove_extracts(data, outline_path, *folders):
 
 def add_source_hashes(data, *folders):
     """Stores the hash and size of each source found in `folders`, so a refresh can tell whether
-    it changed. Only the file name is kept, never its folder."""
+    it changed. Only the file name is kept, never its folder. A web source takes them (and a hash
+    per page of a site) from the record fetch.py wrote; without one it keeps what it has."""
+    records = None
     for s in data["meta"].get("sources") or []:
+        if source_type(s.get("name")) == "web":
+            if records is None:
+                records = fetch_records(*folders)
+            rec = records.get(s.get("name"))
+            if rec:
+                s.pop("pages", None)
+                s.update(rec)
+            continue
         s.pop("sha256", None)
         s.pop("size", None)
         path = _source_path(s, folders)
         if path:
             s["sha256"], s["size"] = file_hash(path)
     return data
+
+
+
+
+def fetch_records(*folders):
+    """-> {url: {sha256, size[, pages]}} from the records fetch.py left in `folders`
+    (<name>.dtm-extract[-<source id>].json)."""
+    out = {}
+    for folder in dict.fromkeys(os.path.abspath(f) for f in folders):
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            low = name.lower()
+            if EXTRACT_MARK not in low or not low.endswith(".json"):
+                continue
+            try:
+                rec = json.loads(read_text(os.path.join(folder, name)))
+            except (OSError, ValueError):
+                continue
+            if not (isinstance(rec, dict) and isinstance(rec.get("url"), str) and isinstance(rec.get("sha256"), str)):
+                continue
+            entry = {"sha256": rec["sha256"], "size": rec.get("size", 0)}
+            if isinstance(rec.get("pages"), dict):
+                entry["pages"] = rec["pages"]
+            out[rec["url"]] = entry
+    return out
+
+
+def keep_web_hashes(new, old):
+    """A web source that wasn't fetched again keeps the hashes the old map had for it."""
+    before = {s.get("name"): s for s in (old.get("meta") or {}).get("sources") or [] if isinstance(s, dict)}
+    for s in new["meta"].get("sources") or []:
+        was = before.get(s.get("name"))
+        if source_type(s.get("name")) == "web" and not s.get("sha256") and was and was.get("sha256"):
+            for key in ("sha256", "size", "pages"):
+                if key in was:
+                    s[key] = was[key]
 
 
 CHECKBOX = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\]\s+)(.*?)\s*$")
@@ -1150,8 +1295,11 @@ def source_states(data, *folders):
     """-> [(name, 'unchanged since the build' | 'changed since the build' | ...)]"""
     out = []
     for s in data["meta"].get("sources") or []:
-        path = _source_path(s, folders)
-        if not path:
+        path = None if source_type(s.get("name")) == "web" else _source_path(s, folders)
+        if source_type(s.get("name")) == "web":
+            state = ("a web page: fetch it again with fetch.py --map to see what changed" if s.get("sha256")
+                     else "a web page, and the map has no hash to compare")
+        elif not path:
             state = "not found next to the map"
         elif not s.get("sha256"):
             state = "found, but the map has no hash to compare"
@@ -1172,6 +1320,11 @@ def warnings(data):
         count = len(kids.get(n["id"], []))
         if count > CROWDED:
             out.append(f"'{n['label']}' has {count} children; consider splitting it into groups.")
+        for block in n.get("code") or []:
+            lines = block["text"].count("\n") + 1
+            if lines > CODE_LINES:
+                out.append(f"'{n['label']}' has a code block of {lines} lines; examples read best within {CODE_LINES}: "
+                           "keep the part that shows the point.")
     for ln in data.get("links") or []:
         if len(ln.get("label") or "") > LONG_LINK_LABEL:
             out.append(f"The link label '{ln['label']}' is long; link labels read best in a few words.")
@@ -1192,6 +1345,15 @@ def summary(data):
 
 
 # ---------------------------------------------------------------- data -> outline
+
+def code_fence(block, pad=""):
+    """A code block as the lines of a fenced block, indented by `pad`: the fence is longer than any
+    run of backticks in the code, so the code can't close it."""
+    runs = [len(r) for r in re.findall(r"`+", block["text"])]
+    fence = "`" * max(3, max(runs, default=0) + 1)
+    lines = [f"{pad}{t.rstrip()}" if t.strip() else "" for t in block["text"].split("\n")]
+    return [f"{pad}{fence}{block.get('lang', '')}"] + lines + [f"{pad}{fence}"]
+
 
 def _quote(value):
     value = str(value)
@@ -1264,6 +1426,8 @@ def to_outline(data, ids=True):
         out.append(line)
         inner = pad + "  "
         out.extend(f"{inner}> {t}".rstrip() for t in text_lines[1:])
+        for block in n.get("code", []):
+            out.extend(code_fence(block, inner))
         out.extend(f"{inner}+ {_one_line(item)}" for item in n.get("list", []))
         out.extend(f"{inner}= {_one_line(k)}: {_one_line(v)}" for k, v in n.get("facts", []))
         out.extend(f"{inner}? {_one_line(q)} :: {_one_line(a)}" for q, a in n.get("quiz", []))
@@ -1458,6 +1622,208 @@ def apply_answers(data, answers, links, today):
     return validate_data(data)
 
 
+def keep_answers(old, new, ids):
+    """A rebuild or refresh keeps the typed answers on items that remain, and what Claude graded last."""
+    answers = [a for a in old.get("answers") or [] if isinstance(a, dict) and a.get("node") in ids]
+    if answers:
+        new["answers"] = answers
+    else:
+        new.pop("answers", None)
+    graded = old.get("graded")
+    kept = {a.get("id") for a in answers}
+    if isinstance(graded, dict) and isinstance(graded.get("ids"), list) and any(x in kept for x in graded["ids"]):
+        new["graded"] = dict(graded, ids=[x for x in graded["ids"] if x in kept])
+    else:
+        new.pop("graded", None)
+
+
+def _answers_problems(answers, ids):
+    if not isinstance(answers, list):
+        return ["answers must be a list of typed answers."]
+    problems, seen = [], set()
+    for i, a in enumerate(answers):
+        at = f"answers[{i}]"
+        if not isinstance(a, dict) or set(a) - {"id", "node", "card", "front", "typed", "at", "said", "check", "grade"}:
+            problems.append(f"{at} must be {{id, node, card, front, typed, at, said, check, grade}}.")
+            continue
+        if not (isinstance(a.get("id"), str) and ANSWER_ID_RE.match(a["id"])) or a["id"] in seen:
+            problems.append(f"{at}: the id must be unique, t and a number.")
+        seen.add(a.get("id"))
+        if a.get("node") not in ids:
+            problems.append(f"{at}: node must be an item of the map.")
+        if not (isinstance(a.get("card"), str) and CARD_RE.match(a["card"])):
+            problems.append(f"{at}: card must be q0 to q9, t or k.")
+        if not (isinstance(a.get("front"), str) and len(a["front"]) <= FRONT_MAX):
+            problems.append(f"{at}: front must be text of up to {FRONT_MAX} characters.")
+        if not (isinstance(a.get("typed"), str) and a["typed"].strip() and len(a["typed"]) <= TYPED_MAX):
+            problems.append(f"{at}: typed must be text of up to {TYPED_MAX} characters.")
+        if not (isinstance(a.get("at"), str) and DATE_RE.match(a["at"])):
+            problems.append(f"{at}: at must be a date, YYYY-MM-DD.")
+        if a.get("said") not in RESULTS:
+            problems.append(f"{at}: said must be knew, partly or not.")
+        c = a.get("check")
+        if c is not None and not (isinstance(c, list) and len(c) == 2 and all(isinstance(x, int) and not isinstance(x, bool) for x in c)
+                                  and 0 <= c[0] <= c[1]):
+            problems.append(f"{at}: check must be [found, of].")
+        g = a.get("grade")
+        if g is not None and not (isinstance(g, dict) and set(g) <= {"verdict", "note", "at"} and g.get("verdict") in RESULTS
+                                  and isinstance(g.get("note"), str) and len(g["note"]) <= NOTE_MAX
+                                  and isinstance(g.get("at"), str) and DATE_RE.match(g["at"])):
+            problems.append(f"{at}: grade must be {{verdict, note, at}}.")
+    if len(answers) > ANSWERS_MAX:
+        problems.append(f"The map keeps {len(answers)} typed answers; the most is {ANSWERS_MAX}.")
+    return problems
+
+
+def _card_back(data, node, card):
+    """The answer side of one of an item's study cards, as plain lines (study.js cards())."""
+    if card.startswith("q"):
+        quiz = node.get("quiz") or []
+        k = int(card[1:])
+        return [quiz[k][1]] if k < len(quiz) else []
+    if card == "t":
+        return ([node["text"]] if node.get("text") else []) + \
+            [line for b in node.get("code") or [] for line in code_fence(b)] + \
+            [f"- {x}" for x in node.get("list") or []] + [f"{f[0]}: {f[1]}" for f in node.get("facts") or []]
+    return [f"- {c['label']}" for c in data["nodes"] if c.get("parent") == node["id"]]
+
+
+def answers_text(data):
+    """The typed answers waiting for Claude's grade, each with what grading needs: the item's place
+    and anchor, the card's question, what the map says, the typed answer and the user's result."""
+    meta = data["meta"]
+    by_id = {n["id"]: n for n in data["nodes"]}
+    names = [s["name"] for s in meta.get("sources", [])]
+    out = [f"Answers to grade in the doc-to-map map {json.dumps(meta['title'], ensure_ascii=False)}",
+           f"Map id: {meta.get('id', '')}",
+           "Sources: " + (", ".join(f"s{i + 1} {n}" for i, n in enumerate(names)) if names
+                          else "none (a topic map: grade from your own knowledge)"),
+           f"Language: {meta.get('lang', 'en')} · preset: {data['preset']['id']}"]
+    waiting = [a for a in data.get("answers") or [] if not a.get("grade")]
+    if not waiting:
+        return "\n".join(out + ["", "No answers to grade."]) + "\n"
+    for a in waiting:
+        n = by_id[a["node"]]
+        path, p = [], n
+        while p is not None:
+            path.append(p["label"])
+            p = by_id.get(p.get("parent"))
+        one = {"format": FORMAT, "version": SCHEMA, "meta": dict(meta, title="-"), "preset": data["preset"],
+               "nodes": [{k: v for k, v in n.items() if k in ("id", "label", "src")} | {"parent": None}], "links": []}
+        item = to_outline(one).partition("\n---\n")[2].strip().split("\n")[0]
+        out += ["", f"@{a['id']} · {a['at']} · on: " + " › ".join(reversed(path)), f"  item: {item}",
+                f"  question: {a['front']}"]
+        back = _card_back(data, n, a["card"])
+        out += ["  the map says: " + (back[0] if back else "(nothing now: the item changed)")] + [f"    {x}" for x in back[1:]]
+        out += [f"  typed: {json.dumps(a['typed'], ensure_ascii=False)}",
+                f"  the user said: {a['said']}" + (f" (the page found {a['check'][0]} of {a['check'][1]} key terms)" if a.get("check") else "")]
+    return "\n".join(out) + "\n"
+
+
+def parse_grades(text, data):
+    """grades.txt -> {answer id: (verdict, note)}, checked against the map: one line per answer,
+    '@t1 partly :: note'. Raises MapError."""
+    problems, grades = [], {}
+    waiting = {a["id"] for a in data.get("answers") or [] if not a.get("grade")}
+    graded = {a["id"] for a in data.get("answers") or [] if a.get("grade")}
+    for i, raw in enumerate(text.lstrip("\ufeff").splitlines()):
+        s = raw.strip()
+        if not s or s.startswith("//"):
+            continue
+        at = f"line {i + 1}"
+        m = GRADE_RE.match(s)
+        if not m:
+            problems.append(f"{at}: write '@<answer id> knew|partly|not :: <note>', such as @t1 partly :: ….")
+            continue
+        aid, verdict, note = m.group(1), m.group(2), " ".join(m.group(3).split())
+        if aid in graded:
+            problems.append(f"{at}: @{aid} is graded already.")
+        elif aid not in waiting:
+            problems.append(f"{at}: @{aid} isn't an answer waiting for a grade.")
+        elif aid in grades:
+            problems.append(f"{at}: @{aid} is graded twice.")
+        elif not note:
+            problems.append(f"{at}: @{aid} needs a note: what was right, and what was missing or wrong.")
+        elif len(note) > NOTE_MAX:
+            problems.append(f"{at}: the note on @{aid} is {len(note)} characters; the most is {NOTE_MAX}.")
+        else:
+            grades[aid] = (verdict, note)
+    if not grades and not problems:
+        problems.append("No grades: write one '@<answer id> knew|partly|not :: <note>' line per answer.")
+    if problems:
+        raise MapError(problems)
+    return grades
+
+
+def _track(n, field, before):
+    """Marks a field as the user's edit, keeping its old value (track in edit.js)."""
+    orig, edited = n.get("orig") or {}, n.get("edited") or []
+    if field not in orig and field not in edited:
+        orig[field] = before
+        edited.append(field)
+    elif field in orig and orig[field] == n.get(field):
+        del orig[field]
+        edited = [k for k in edited if k != field]
+    if edited:
+        n["edited"] = edited
+    else:
+        n.pop("edited", None)
+    if orig:
+        n["orig"] = orig
+    else:
+        n.pop("orig", None)
+
+
+def apply_grades(data, grades, today):
+    """Adds Claude's grades to the answers. Claude's grade counts: where it differs from the user's
+    result, the item's study record is fixed (the counts; ok and half, and in the study preset the
+    status, only when the answer is the item's latest result). Then only the last graded answer of
+    each card stays, with every answer still waiting, and `graded` lists what was graded now."""
+    data = json.loads(json.dumps(data))
+    answers = data.get("answers") or []
+    study = data.setdefault("study", {})
+    by_id = {n["id"]: n for n in data["nodes"]}
+    preset = data["preset"]
+    tones = {"knew": "done", "partly": "partial", "not": "todo"}
+    latest = {}
+    for i, a in enumerate(answers):
+        latest[a["node"]] = i
+    for i, a in enumerate(answers):
+        if a["id"] not in grades:
+            continue
+        verdict, note = grades[a["id"]]
+        a["grade"] = {"verdict": verdict, "note": note, "at": today}
+        rec = study.get(a["node"])
+        if verdict == a["said"] or not rec:
+            continue
+        for result, change in ((a["said"], -1), (verdict, 1)):
+            if result in ("knew", "partly"):
+                rec[result] = max(0, rec.get(result, 0) + change)
+        if not rec.get("partly"):
+            rec.pop("partly", None)
+        current = "knew" if rec.get("ok") else "partly" if rec.get("half") else "not"
+        if latest[a["node"]] == i and rec.get("last") == a["at"] and current == a["said"]:
+            rec["ok"] = verdict == "knew"
+            if verdict == "partly":
+                rec["half"] = True
+            else:
+                rec.pop("half", None)
+            want = next((k for k, v in (preset.get("statuses") or {}).items() if v.get("tone") == tones[verdict]), None)
+            n = by_id[a["node"]]
+            if preset.get("id") == "study" and want and n.get("status") != want:
+                before = n.get("status")
+                n["status"] = want
+                if n.get("origin") != "user":
+                    _track(n, "status", before)
+    last = {}
+    for i, a in enumerate(answers):
+        if a.get("grade"):
+            last[(a["node"], a["card"])] = i
+    data["answers"] = [a for i, a in enumerate(answers) if not a.get("grade") or last[(a["node"], a["card"])] == i]
+    data["graded"] = {"at": today, "ids": [a["id"] for a in data["answers"] if a["id"] in grades]}
+    return validate_data(data)
+
+
 def _quiz_ok(quiz):
     return isinstance(quiz, list) and 0 < len(quiz) <= QUIZ_MAX and all(
         isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) and x.strip() and "\n" not in x for x in p)
@@ -1465,12 +1831,14 @@ def _quiz_ok(quiz):
 
 
 def _study_ok(entry):
-    """One item's study record: {seen, knew, last: 'YYYY-MM-DD', ok}, written by the page's study mode."""
-    if not isinstance(entry, dict) or set(entry) - {"seen", "knew", "last", "ok"}:
+    """One item's study record: {seen, knew, partly, last: 'YYYY-MM-DD', ok, half}, written by the
+    page's study mode (partly and half only when there are any)."""
+    if not isinstance(entry, dict) or set(entry) - {"seen", "knew", "partly", "last", "ok", "half"}:
         return False
-    seen, knew = entry.get("seen"), entry.get("knew")
-    return (isinstance(seen, int) and not isinstance(seen, bool) and isinstance(knew, int) and not isinstance(knew, bool)
-            and 0 <= knew <= seen and isinstance(entry.get("ok"), bool)
+    count = lambda x: isinstance(x, int) and not isinstance(x, bool) and x >= 0  # noqa: E731
+    seen, knew, partly = entry.get("seen"), entry.get("knew"), entry.get("partly", 0)
+    return (count(seen) and count(knew) and count(partly) and knew + partly <= seen and isinstance(entry.get("ok"), bool)
+            and isinstance(entry.get("half", False), bool) and not (entry.get("ok") and entry.get("half"))
             and isinstance(entry.get("last"), str) and bool(DATE_RE.match(entry["last"])))
 
 
@@ -1584,7 +1952,8 @@ _KATEX_FONT = re.compile(r'src:url\(fonts/(KaTeX_[\w-]+)\.woff2\) format\("woff2
 
 
 def split_math(s):
-    """Text -> its parts, {"text": ...} or {"tex", "display", "src"}: splitMath in page/core.js, same rules."""
+    """Text -> its parts, {"text": ...}, {"code", "src"} (`code`, never math) or {"tex", "display",
+    "src"}: splitMath in page/core.js, same rules."""
     s = "" if s is None else str(s)
     out, text, i = [], [], 0
 
@@ -1598,6 +1967,16 @@ def split_math(s):
         if ch == "\\" and s[i + 1:i + 2] == "$":
             text.append("$")
             i += 2
+        elif ch == "`":
+            n = len(s[i:]) - len(s[i:].lstrip("`"))
+            end = _close_code(s, i + n, n)
+            if end >= 0:
+                flush()
+                out.append({"code": _code_span(s[i + n:end]), "src": s[i:end + n]})
+                i = end + n
+            else:
+                text.append("`" * n)
+                i += n
         elif ch != "$":
             text.append(ch)
             i += 1
@@ -1621,6 +2000,31 @@ def split_math(s):
                 i += 1
     flush()
     return out
+
+
+def _close_code(s, start, n):
+    """Where the run of exactly n backticks that closes a code span starts, on the same line, or -1."""
+    j = start
+    while j < len(s):
+        if s[j] == "\n":
+            return -1
+        if s[j] == "`":
+            k = j
+            while k < len(s) and s[k] == "`":
+                k += 1
+            if k - j == n:
+                return j
+            j = k
+        else:
+            j += 1
+    return -1
+
+
+def _code_span(c):
+    """A code span's text: \\$ is a dollar sign, as everywhere in the text; one space inside each
+    end goes, as in Markdown, so `` `x` `` shows `x`."""
+    c = c.replace("\\$", "$")
+    return c[1:-1] if len(c) > 2 and c[0] == " " and c[-1] == " " and c.strip() else c
 
 
 def _close_display(s, start):
@@ -1751,6 +2155,28 @@ def extract_data(page):
 def read_text(path):
     with open(path, encoding="utf-8-sig") as f:
         return f.read()
+
+
+def join_parts(paths):
+    """An outline written in parts (the first file holds the header and the root, the others the
+    branches, in order) -> (the whole text, relabel). relabel(problems) turns 'line N' in the
+    parser's messages into '<file> line M', the file's own line."""
+    lines, starts = [], []
+    for path in paths:
+        starts.append((len(lines), os.path.basename(path)))
+        lines += read_text(path).splitlines()
+
+    def where(match):
+        n = int(match.group(1))
+        for offset, name in reversed(starts):
+            if n > offset:
+                return f"{name} line {n - offset}"
+        return match.group(0)
+
+    def relabel(problems):
+        return [re.sub(r"\bline (\d+)", where, p) for p in problems]
+
+    return "\n".join(lines) + "\n", relabel
 
 
 def write_text(path, text):

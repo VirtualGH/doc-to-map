@@ -3,8 +3,10 @@
 The input is an outline written by Claude (<name>.outline.txt), map data as JSON, or an
 existing .map.html, which is rebuilt with the current page code and keeps its data.
 An outline built over the same map (same id) keeps the page state the outline doesn't hold.
+A long outline can come in parts: the first file holds the header and the root, the others the
+branches, joined in the order given.
 
-Usage: build.py <input> [-o <output>] [--mermaid] [--force] [--keep-outline]
+Usage: build.py <input> [<part> ...] [-o <output>] [--mermaid] [--force] [--keep-outline]
 """
 import argparse
 import json
@@ -26,10 +28,18 @@ def default_output(path, mermaid):
     return base + (".mermaid.md" if mermaid else ".map.html")
 
 
-def load(path):
-    """-> (data, is_outline)"""
-    text = dtm.read_text(path)
+def load(path, parts=()):
+    """-> (data, is_outline). `parts`: more outline files, joined after `path` in order."""
     low = path.lower()
+    if parts:
+        if low.endswith((".html", ".htm", ".json")):
+            raise dtm.MapError(["Parts go only with an outline: the first file must be <name>.outline.txt."])
+        text, relabel = dtm.join_parts([path, *parts])
+        try:
+            return dtm.parse_outline(text), True
+        except dtm.MapError as e:
+            raise dtm.MapError(relabel(e.problems))
+    text = dtm.read_text(path)
     if low.endswith((".html", ".htm")):
         data = dtm.validate_data(dtm.extract_data(text))
         data["preset"] = dtm.current_preset(data)
@@ -46,6 +56,7 @@ def load(path):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Build a doc-to-map page or Mermaid note.")
     ap.add_argument("input", help="outline (.outline.txt), map data (.json) or a map (.map.html)")
+    ap.add_argument("parts", nargs="*", help="more outline files, joined after the input in this order")
     ap.add_argument("-o", "--output", help="default: next to the input, as <name>.map.html or <name>.mermaid.md")
     ap.add_argument("--mermaid", action="store_true", help="write a read-only Mermaid mind map note instead")
     ap.add_argument("--force", action="store_true", help="replace the output if it exists")
@@ -56,14 +67,14 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8")
 
     try:
-        data, is_outline = load(a.input)
+        data, is_outline = load(a.input, a.parts)
     except dtm.MapError as e:
         print("The map wasn't built. Fix these and run again:", file=sys.stderr)
         for p in e.problems:
             print(f"- {p}", file=sys.stderr)
         return 1
     except OSError as e:
-        print(f"Can't read {a.input}: {e.strerror or e}.", file=sys.stderr)
+        print(f"Can't read {e.filename or a.input}: {e.strerror or e}.", file=sys.stderr)
         return 1
 
     out = a.output or default_output(a.input, a.mermaid)
@@ -89,7 +100,8 @@ def main(argv=None):
         print(f"Can't write {out}: {e.strerror or e}.", file=sys.stderr)
         return 1
     if is_outline and not a.keep_outline and os.path.abspath(a.input) != os.path.abspath(out):
-        os.remove(a.input)
+        for path in dict.fromkeys([a.input, *a.parts]):
+            os.remove(path)
         dtm.remove_extracts(data, a.input, os.path.dirname(os.path.abspath(a.input)), os.path.dirname(os.path.abspath(out)))
 
     print(out)

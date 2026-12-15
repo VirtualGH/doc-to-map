@@ -463,6 +463,107 @@ class PageTest(unittest.TestCase):
         self.assertIn("OTHER DEALINGS IN THE FONT SOFTWARE.", comment, "the whole licence is inside the comment")
 
 
+CODE_OUTLINE = """title: Code
+source: https://doc.rust-lang.org/book/
+---
+- Rust
+  - Method syntax {kind=example url=ch05-03-method-syntax.html} :: Methods go in an `impl` block.
+    ```rust
+    #[derive(Debug)]
+    struct Rectangle {
+        width: u32,
+    }
+
+    // a comment, not an outline comment
+    - not a node
+    impl Rectangle {
+    \tfn area(&self) -> u32 { self.width }
+    }
+    ```
+    + `&self` borrows the instance
+    ````markdown
+
+    Use ``` to fence code.
+
+    ````
+  - Plain
+    ```
+    no language
+    ```
+"""
+
+
+class CodeTest(unittest.TestCase):
+    def test_fenced_blocks_are_an_items_code(self):
+        nodes = {n["id"]: n for n in parse(CODE_OUTLINE)["nodes"]}
+        method = nodes["method-syntax"]
+        self.assertEqual(method["text"], "Methods go in an `impl` block.")
+        self.assertEqual([b["lang"] for b in method["code"]], ["rust", "markdown"])
+        self.assertEqual(method["code"][0]["text"],
+                         "#[derive(Debug)]\nstruct Rectangle {\n    width: u32,\n}\n\n"
+                         "// a comment, not an outline comment\n- not a node\nimpl Rectangle {\n"
+                         "\tfn area(&self) -> u32 { self.width }\n}")
+        self.assertEqual(method["code"][1]["text"], "Use ``` to fence code.", "blank lines around it go")
+        self.assertEqual(method["list"], ["`&self` borrows the instance"], "details after a block still count")
+        self.assertEqual(nodes["plain"]["code"], [{"lang": "", "text": "no language"}])
+        self.assertEqual(len(nodes), 3, "a '- ' line inside a block isn't a node")
+
+    def test_round_trip(self):
+        data = parse(CODE_OUTLINE)
+        text = dtm.to_outline(data)
+        self.assertIn("    ````markdown\n    Use ``` to fence code.\n    ````\n", text)
+        self.assertEqual(parse(text)["nodes"], data["nodes"])
+        data["nodes"][1]["code"].append({"lang": "text", "text": "````\n  odd ` and `` \n````"})
+        again = parse(dtm.to_outline(data))
+        self.assertEqual(again["nodes"][1]["code"][-1]["text"], "````\n  odd ` and ``\n````")
+
+    def test_the_language_tag_keeps_its_first_word(self):
+        text = "title: T\n---\n- R\n  ```Rust,ignore\n  x\n  ```\n  ```rust {.numberLines}\n  y\n  ```\n"
+        self.assertEqual([b["lang"] for b in parse(text)["nodes"][0]["code"]], ["rust", "rust"])
+
+    def test_problems(self):
+        self.assertIn("line 4: the code block that starts here has no closing ``` line.",
+                      errors("title: T\n---\n- R\n  ```rust\n  fn x() {}\n"))
+        self.assertIn("line 3: this code block must be indented under a node.",
+                      errors("title: T\n---\n```\nx\n```\n- R\n"))
+        self.assertIn("line 4: the code block is empty.", errors("title: T\n---\n- R\n  ```\n\n  ```\n"))
+        self.assertTrue(any("isn't a language name" in p for p in errors("title: T\n---\n- R\n  ```r<b>\n  x\n  ```\n")))
+        many = "".join("  ```\n  x\n  ```\n" for _ in range(dtm.CODE_MAX + 1))
+        self.assertTrue(any(f"up to {dtm.CODE_MAX} code blocks" in p for p in errors("title: T\n---\n- R\n" + many)))
+
+    def test_validate(self):
+        data = parse(CODE_OUTLINE)
+        dtm.validate_data(data)
+        for bad in ([{"lang": "rust"}], [{"text": " "}], [{"text": "x", "lang": 5}], [{"text": "x", "extra": 1}],
+                    {"text": "x"}, ["x"], [{"text": "x", "lang": "a b"}]):
+            d = json.loads(json.dumps(data))
+            d["nodes"][1]["code"] = bad
+            with self.assertRaises(dtm.MapError, msg=repr(bad)):
+                dtm.validate_data(d)
+
+    def test_long_blocks_warn(self):
+        data = parse(CODE_OUTLINE)
+        self.assertEqual([w for w in dtm.warnings(data) if "code block" in w], [])
+        data["nodes"][1]["code"][0]["text"] = "\n".join(["x"] * (dtm.CODE_LINES + 1))
+        self.assertTrue(any(f"code block of {dtm.CODE_LINES + 1} lines" in w for w in dtm.warnings(data)))
+
+    def test_code_is_never_math(self):
+        data = parse("title: T\n---\n- R :: A macro takes `$x:expr`, and `$y` too.\n  ```rust\n  ($x:expr) => { $x }\n  ```\n")
+        self.assertFalse(dtm.map_has_math(data))
+        self.assertTrue(dtm.map_has_math(parse("title: T\n---\n- R :: `code` then $x$\n")))
+
+    def test_the_study_card_back_shows_the_code(self):
+        data = parse(CODE_OUTLINE)
+        node = data["nodes"][1]
+        back = dtm._card_back(data, node, "t")
+        self.assertEqual(back[0], node["text"])
+        self.assertEqual(back[1], "```rust")
+        self.assertIn("- `&self` borrows the instance", back)
+
+    def test_refresh_reports_changed_code(self):
+        self.assertIn("code", dtm.CONTENT)
+
+
 class MathTest(unittest.TestCase):
     def test_split_math_follows_the_shared_cases(self):
         with open(os.path.join(ROOT, "tests", "fixtures", "math.json"), encoding="utf-8") as f:
@@ -625,6 +726,36 @@ class CliTest(unittest.TestCase):
             self.assertEqual(json.loads(r.stdout)["format"], "doc-to-map")
             r = self.run_script("read.py", page, "--ids")
             self.assertIn("    a1  Item A1", r.stdout)
+
+    def test_build_from_parts(self):
+        head, rest = OUTLINE.split("  - Branch B", 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            outline = os.path.join(tmp, "notes.outline.txt")
+            part = os.path.join(tmp, "notes.outline.part01.txt")
+            with open(outline, "w", encoding="utf-8") as f:
+                f.write(head)
+            with open(part, "w", encoding="utf-8-sig") as f:  # a BOM in a part is fine
+                f.write("  - Branch B" + rest.rstrip("\n"))
+            r = self.run_script("build.py", outline, part)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("6 nodes, 2 branches, 3 levels, 2 links", r.stdout)
+            self.assertFalse(os.path.exists(outline) or os.path.exists(part), "the parts should be deleted too")
+            built = dtm.extract_data(dtm.read_text(os.path.join(tmp, "notes.map.html")))
+            self.assertEqual([n["label"] for n in built["nodes"]], [n["label"] for n in parse()["nodes"]])
+
+            # a problem in a part names the part and its own line
+            with open(outline, "w", encoding="utf-8") as f:
+                f.write(head)
+            with open(part, "w", encoding="utf-8") as f:
+                f.write("  - Branch B\n    = no colon here\n")
+            r = self.run_script("build.py", outline, part, "-o", os.path.join(tmp, "other.map.html"))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("notes.outline.part01.txt line 2: write a fact", r.stderr)
+            self.assertTrue(os.path.exists(part), "a failed build keeps the parts")
+
+            r = self.run_script("build.py", os.path.join(tmp, "notes.map.html"), part, "--force")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("Parts go only with an outline", r.stderr)
 
     def test_changes_and_carry_over_through_the_scripts(self):
         with tempfile.TemporaryDirectory() as tmp:

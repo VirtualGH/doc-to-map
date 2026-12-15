@@ -26,12 +26,18 @@
     };
   })();
 
+  // Study mode is off for now (the user is rethinking how to use it, 2026-12-15): no Study
+  // button, no Study this or Your answers in the panel, no graded message, no help entry.
+  // `?study` at the end of the page's address turns it on. Its code and tests stay as they are.
+  const STUDY_ON = /(?:^|[?&])study(?:[=&]|$)/.test(location.search);
+
   // The theme: kept by this browser for every map, never in the file, so switching it doesn't
   // make unsaved changes. Auto follows the system (more contrast, then dark or light).
   const THEMES = ['auto', 'light', 'dark', 'contrast', 'blueprint'];
   const THEME_KEY = 'doc-to-map:theme';
   const query = (q) => (window.matchMedia ? window.matchMedia(q) : null);
   let themeChoice = 'auto';
+  let popWin = null; // the panel's own window, when it is popped out (popOut below)
   try {
     const saved = localStorage.getItem(THEME_KEY);
     if (THEMES.includes(saved)) themeChoice = saved;
@@ -41,6 +47,7 @@
     const theme = themeChoice !== 'auto' ? themeChoice
       : on('(prefers-contrast: more)') ? 'contrast' : on('(prefers-color-scheme: dark)') ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', theme);
+    if (popWin && !popWin.closed) popWin.document.documentElement.setAttribute('data-theme', theme);
   }
   applyTheme();
   ['(prefers-contrast: more)', '(prefers-color-scheme: dark)'].forEach((q) => {
@@ -90,22 +97,74 @@
 
   // Formulas ($...$ and $$...$$, split by Core.splitMath) show as math when the map carries
   // KaTeX: build.py embeds it only in maps that have a formula. Without it they show as written.
-  // typeset() turns the formulas in the text under an element into math; form fields keep theirs.
+  // `Code` in backticks shows as code. typeset() does both in the text under an element; form
+  // fields and code keep their text.
   const KATEX = typeof katex === 'object' && katex && typeof katex.render === 'function' ? katex : null;
-  const NO_MATH = 'input, textarea, select, option, script, style, .katex';
+  const NO_MATH = 'input, textarea, select, option, script, style, code, pre, .katex';
   function typeset(root) {
     if (!root) return root;
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const found = [];
     for (let t = walk.nextNode(); t; t = walk.nextNode()) {
-      if (t.nodeValue.includes('$') && !t.parentElement.closest(NO_MATH)) found.push(t);
+      if (/[$`]/.test(t.nodeValue) && !t.parentElement.closest(NO_MATH)) found.push(t);
     }
     found.forEach((t) => {
       const parts = Core.splitMath(t.nodeValue);
       if (parts.length === 1 && parts[0].text === t.nodeValue) return;
-      t.replaceWith(...parts.map((p) => (p.tex === undefined ? p.text : mathEl(p))));
+      t.replaceWith(...parts.map((p) => (p.code !== undefined ? el('code', 'ic', p.code) : p.tex === undefined ? p.text : mathEl(p))));
     });
     return root;
+  }
+
+  // An item's code blocks: each with its language (and "Example" on an example item), a Copy
+  // button, and its code coloured by Core.highlight. The code scrolls sideways, never wraps.
+  const LANG_NAMES = { rust: 'Rust', rs: 'Rust', python: 'Python', py: 'Python', javascript: 'JavaScript', js: 'JavaScript',
+    typescript: 'TypeScript', ts: 'TypeScript', go: 'Go', c: 'C', cpp: 'C++', 'c++': 'C++', java: 'Java', kotlin: 'Kotlin',
+    cs: 'C#', csharp: 'C#', swift: 'Swift', sh: 'Shell', bash: 'Bash', shell: 'Shell', console: 'Terminal', toml: 'TOML',
+    yaml: 'YAML', yml: 'YAML', json: 'JSON', sql: 'SQL', html: 'HTML', css: 'CSS', text: '', txt: '', plain: '' };
+  function codeBlocks(r, print) {
+    const example = r.kind === 'example' && kindOf(r);
+    return (r.code || []).filter((b) => b && b.text).map((b) => {
+      const lang = String(b.lang || '').toLowerCase();
+      const fig = el('figure', 'code' + (example ? ' example' : ''));
+      fig.dataset.lang = lang;
+      const bar = el('figcaption', 'code-bar');
+      const name = own(LANG_NAMES, lang) ? LANG_NAMES[lang] : lang;
+      const what = [example ? example.label : '', name].filter(Boolean).join(' · ') || T.code;
+      bar.append(el('span', 'code-lang', what));
+      const pre = el('pre');
+      const code = el('code');
+      Core.highlight(b.text, lang).forEach(([cls, s]) => code.append(cls ? el('span', 'tk-' + cls, s) : s));
+      pre.append(code);
+      if (!print) {
+        pre.tabIndex = 0; // a wide block scrolls with the keys
+        pre.setAttribute('aria-label', what);
+        const copy = button('code-copy', T.copyCode, () => copyCode(b.text, copy, pre));
+        copy.setAttribute('aria-label', T.copyCode + ': ' + what);
+        bar.append(copy);
+      }
+      fig.append(bar, pre);
+      return fig;
+    });
+  }
+  async function copyCode(text, btn, pre) {
+    // The window the button is in: the panel can be in its own window (popOut), and only the
+    // focused window may write to the clipboard.
+    const win = (pre.ownerDocument && pre.ownerDocument.defaultView) || window;
+    try {
+      await win.navigator.clipboard.writeText(text);
+      btn.textContent = T.copiedCode;
+    } catch (e) {
+      // No clipboard here (an old browser, or no permission): select the code to copy by hand.
+      const range = pre.ownerDocument.createRange();
+      range.selectNodeContents(pre);
+      const s = win.getSelection();
+      s.removeAllRanges();
+      s.addRange(range);
+      btn.textContent = T.selectedCode;
+    }
+    clearTimeout(btn.dtmTimer);
+    btn.dtmTimer = setTimeout(() => { btn.textContent = T.copyCode; }, 1800);
   }
   function mathEl(p) {
     if (!KATEX) return p.src;
@@ -272,13 +331,14 @@
       if (st) parts.push(el('span', 'dot ' + toneOf(st)));
       if (kind && kind.badge) parts.push(el('span', 'badge', kind.badge));
       parts.push(el('span', '', r.label));
+      if (r.code && r.code.length) parts.push(el('span', 'codemark', '</>'));
       if (mark) parts.push(mark);
       if (tag) parts.push(tag);
       sel.replaceChildren(...parts);
     }
     typeset(sel);
     sel.setAttribute('aria-label', [r.label, kind && kind.label, st && STATUSES[st].label, change && T.tag[change],
-      asked && T.askMark].filter(Boolean).join(', '));
+      asked && T.askMark, n.depth && r.code && r.code.length && T.hasCode].filter(Boolean).join(', '));
     const needTog = n.depth > 0 && n.kids.length > 0;
     if (needTog && !rec.tog) {
       rec.tog = button('tog', '', () => toggle(wrap.node));
@@ -347,6 +407,7 @@
   function measure() {
     nodes.forEach((n) => { n.el.hidden = false; });
     nodes.forEach((n) => { n.w = n.el.offsetWidth; n.h = n.el.offsetHeight; });
+    farSizes.clear(); // a font may have come in since: the names are measured again too
   }
 
   const view = { x: 0, y: 0, z: 1 };
@@ -369,6 +430,7 @@
     const res = Core.layout(tree, window.innerWidth < NARROW, Core.layoutOptions(data.view));
     shown = res.shown;
     bounds = res.bounds;
+    layoutStamp++;
     shown.forEach((n) => n.el.classList.toggle('left', n.depth > 0 && n.dir === 'left'));
     planLinks();
     if (autoFit) fit(); else applyView();
@@ -705,24 +767,48 @@
   // in their branch's colour (the label stays as a tooltip, and a click still selects), and the
   // root's and branches' names show at screen size over their place, like the names on a city map.
   const FAR = 0.45;
+  const FAR_STEPS = 4; // a branch name's sizes: .farlabel, then .s1 to .s3 (style.css); the root has one
   const farLayer = $('farLabels');
   const farRecs = new Map(); // node id -> its name on the overlay
-  let far = false, printing = false;
+  const farSizes = new Map(); // root or branch, size step, label -> [w, h] on screen, measured once
+  let far = false, printing = false, farPlan = null, farKey = '', layoutStamp = 0;
 
   function setFar(on) {
     if (on === far) return;
     far = on;
     mapEl.classList.toggle('far', far);
     nodes.forEach((n) => { if (far) n.sel.title = n.raw.label; else n.sel.removeAttribute('title'); });
-    if (!far) { farLayer.replaceChildren(); farRecs.clear(); }
+    if (!far) { farLayer.replaceChildren(); farRecs.clear(); farPlan = null; }
   }
 
+  const farClass = (n, s) => 'farlabel' + (n.depth ? '' : ' root') + (s ? ' s' + s : '') + (n.el.classList.contains('dim') ? ' dim' : '');
+
+  // A name's size at each step, measured on the name itself the first time it's needed.
+  function farMeasure(n, e) {
+    const out = [];
+    for (let s = 0; s < (n.depth ? FAR_STEPS : 1); s++) {
+      const key = (n.depth ? 'b' : 'r') + s + '|' + n.raw.label;
+      let r = farSizes.get(key);
+      if (!r) {
+        e.hidden = false;
+        e.className = farClass(n, s);
+        r = [e.offsetWidth, e.offsetHeight];
+        if (r[0]) farSizes.set(key, r); // nothing to measure while the map is hidden (Study)
+      }
+      out.push(r);
+    }
+    return out;
+  }
+
+  // The names go where Core.farNames puts them for this layout and zoom. The plan holds while
+  // those and the names stay the same: panning and an animation's frames only slide the names
+  // along with their branches.
   function placeFarLabels() {
     if (!far) return;
+    const z = view.z;
     const want = nodes.filter((n) => n.depth <= 1 && !n.el.hidden);
     const keep = new Set(want.map((n) => n.id));
     farRecs.forEach((e, id) => { if (!keep.has(id)) { e.remove(); farRecs.delete(id); } });
-    const placed = [];
     want.forEach((n) => {
       let e = farRecs.get(n.id);
       if (!e) {
@@ -735,18 +821,30 @@
         e.textContent = n.raw.label;
         typeset(e);
       }
-      e.className = 'farlabel' + (n.depth ? '' : ' root') + (n.el.classList.contains('dim') ? ' dim' : '');
       if (n.depth) e.style.setProperty('--c', 'var(--b' + n.color + ')');
-      const w = e.offsetWidth, h = e.offsetHeight;
-      const x = view.x + (n.cx + n.w / 2) * view.z - w / 2, y0 = view.y + n.cy * view.z - h / 2;
-      // A name that would cover one already placed moves down or up a line, a few times at most.
-      // One that finds no free place isn't shown: zoom in a little to see it.
-      const free = [0, 1, -1, 2, -2].map((k) => y0 + k * (h + 3))
-        .find((y) => !placed.some((r) => x < r[0] + r[2] && r[0] < x + w && y < r[1] + r[3] && r[1] < y + h));
-      e.hidden = free === undefined;
-      if (e.hidden) return;
-      placed.push([x, free, w, h]);
-      e.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(free) + 'px)';
+    });
+    const key = z + '|' + layoutStamp + '|' + want.map((n) => n.id + '\u0001' + n.raw.label).join('\u0002');
+    if (!farPlan || key !== farKey) {
+      // Each branch's block: the branch and the items it shows, where the layout puts them.
+      const blocks = new Map();
+      shown.forEach((m) => {
+        if (!m.branch) return;
+        const b = blocks.get(m.branch) || [Infinity, Infinity, -Infinity, -Infinity];
+        blocks.set(m.branch, [Math.min(b[0], m.tx), Math.min(b[1], m.ty - m.h / 2), Math.max(b[2], m.tx + m.w), Math.max(b[3], m.ty + m.h / 2)]);
+      });
+      const names = want.map((n) => ({
+        id: n.id, root: !n.depth, ax: n.tx + n.w / 2, ay: n.ty, block: blocks.get(n) || null, sizes: farMeasure(n, farRecs.get(n.id))
+      }));
+      farPlan = Core.farNames(names, z);
+      farKey = names.every((m) => m.sizes.every((r) => r[0])) ? key : '';
+    }
+    want.forEach((n) => {
+      const e = farRecs.get(n.id), p = farPlan.get(n.id);
+      e.hidden = !p;
+      if (!p) return;
+      e.className = farClass(n, p.size);
+      e.style.transform = 'translate(' + Math.round(view.x + (n.cx + n.w / 2) * z + p.dx) + 'px,' +
+        Math.round(view.y + n.cy * z + p.dy) + 'px)';
     });
   }
 
@@ -803,6 +901,7 @@
       if (Core.showsKids(m)) m.kids.forEach(move);
     };
     move(n);
+    layoutStamp++;
     draw();
   }
 
@@ -948,7 +1047,7 @@
     renderPanel();
     const first = panel.querySelector('[data-field="keep-inside"]');
     if (first) first.focus({ preventScroll: true });
-    if (window.innerWidth < NARROW) panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+    scrollToPanel();
   }
 
   function moveTo(n, parentId, at) {
@@ -1054,7 +1153,7 @@
   // Saves what is being typed (a rename, or a field in the panel) before another action.
   function finishTyping() {
     if (renaming) renaming.finish(true);
-    const a = document.activeElement;
+    const a = panel.ownerDocument.activeElement;
     if (a && a.dataset && a.dataset.field && panel.contains(a) && a.dataset.id && 'value' in a && a.tagName !== 'BUTTON' && a.tagName !== 'SELECT') {
       const n = byId(a.dataset.id);
       if (n && a.value !== fieldValue(n.raw, a.dataset.field)) fieldChange(a.dataset.id, a.dataset.field, a.value, a);
@@ -1163,6 +1262,8 @@
   }, true);
 
   mapEl.addEventListener('wheel', (e) => {
+    // Over Present's caption the wheel scrolls its text (and its code), never the map.
+    if (e.target.closest && e.target.closest('.caption')) return;
     e.preventDefault();
     const rect = mapEl.getBoundingClientRect();
     zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-e.deltaY * 0.0015));
@@ -1280,7 +1381,8 @@
   const typingIn = (t) => !!t && (t.tagName === 'TEXTAREA' || t.isContentEditable ||
     (t.tagName === 'INPUT' && !/^(button|checkbox|radio|range|color|file|submit|reset)$/i.test(t.type)));
 
-  document.addEventListener('keydown', (e) => {
+  // The page's keys: also listened to in the panel's own window (popOut).
+  function pageKeys(e) {
     if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !typingIn(e.target)) { e.preventDefault(); toggleHelp(); return; }
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const k = e.key.toLowerCase();
@@ -1288,7 +1390,127 @@
     if (typingIn(e.target)) return;
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
+  }
+  document.addEventListener('keydown', pageKeys);
+
+  // ---------------------------------------------------------------- the panel's width and window
+
+  // Drag the bar between the map and the panel to make the panel wider (the map gets narrower),
+  // or focus it and use ← and →. A double click puts it back to 350px. The width is kept by this
+  // browser, for every map, like the theme.
+  const WIDTH_KEY = 'doc-to-map:panel-width', PANEL_W = 350, PANEL_MIN = 260, MAP_MIN = 240;
+  const work = document.querySelector('.work'), splitter = $('splitter'), appEl = document.querySelector('.app');
+  // wantWidth: the width the user chose; panelWidth: what fits the window now.
+  let wantWidth = PANEL_W, panelWidth = PANEL_W;
+  try { wantWidth = Number(localStorage.getItem(WIDTH_KEY)) || PANEL_W; } catch (e) { /* 350px */ }
+
+  function panelMax() { return Math.max(PANEL_MIN, work.clientWidth - MAP_MIN - 14); }
+  function setPanelWidth(w, keep) {
+    panelWidth = Math.round(Math.min(Math.max(w, PANEL_MIN), panelMax()));
+    work.style.setProperty('--panel-w', panelWidth + 'px');
+    splitter.setAttribute('aria-valuenow', String(panelWidth));
+    splitter.setAttribute('aria-valuemin', String(PANEL_MIN));
+    splitter.setAttribute('aria-valuemax', String(panelMax()));
+    if (!keep) return;
+    wantWidth = panelWidth;
+    try {
+      if (panelWidth === PANEL_W) localStorage.removeItem(WIDTH_KEY); else localStorage.setItem(WIDTH_KEY, String(panelWidth));
+    } catch (e) { /* kept for this visit only */ }
+  }
+
+  splitter.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    splitter.setPointerCapture(e.pointerId);
+    appEl.classList.add('resizing');
+    const right = work.getBoundingClientRect().right;
+    const move = (ev) => setPanelWidth(right - ev.clientX - 7, false);
+    const end = () => {
+      splitter.removeEventListener('pointermove', move);
+      splitter.removeEventListener('pointerup', end);
+      splitter.removeEventListener('pointercancel', end);
+      appEl.classList.remove('resizing');
+      setPanelWidth(panelWidth, true);
+    };
+    splitter.addEventListener('pointermove', move);
+    splitter.addEventListener('pointerup', end);
+    splitter.addEventListener('pointercancel', end);
   });
+  splitter.addEventListener('dblclick', () => setPanelWidth(PANEL_W, true));
+  splitter.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 100 : 30;
+    const to = { ArrowLeft: panelWidth + step, ArrowRight: panelWidth - step, Home: panelMax(), End: PANEL_MIN, Enter: PANEL_W }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    setPanelWidth(to, true);
+  });
+  // A smaller window keeps room for the map.
+  window.addEventListener('resize', () => setPanelWidth(wantWidth, false));
+
+  // Pop out: the panel moves to a window of its own, like a browser's inspector, so it can be as
+  // big as a screen while the map takes the whole page. It is the same panel, not a copy: it
+  // follows the selection and edits as before. Closing that window, or Put back, docks it again.
+  const popBtn = $('popOut');
+
+  function scrollToPanel() {
+    if (popWin || window.innerWidth >= NARROW) return;
+    panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+  }
+
+  function popOut() {
+    if (popWin && !popWin.closed) { popWin.focus(); return; }
+    const w = Math.max(420, panelWidth + 60), h = Math.max(500, Math.round(window.outerHeight * 0.85));
+    const left = Math.max(0, (window.screenX || 0) + window.outerWidth - w);
+    const win = window.open('', '', 'popup,width=' + w + ',height=' + h + ',left=' + left + ',top=' + (window.screenY || 0));
+    if (!win) { message(T.popBlocked); return; }
+    let d;
+    try { d = win.document; if (!d.body) throw new Error('no body'); } catch (e) { win.close(); message(T.popBlocked); return; }
+    d.title = T.details + ' · ' + document.title;
+    d.documentElement.lang = document.documentElement.lang;
+    d.documentElement.setAttribute('data-theme', document.documentElement.getAttribute('data-theme') || 'light');
+    const head = d.head || d.documentElement.appendChild(d.createElement('head'));
+    const meta = d.createElement('meta');
+    meta.setAttribute('charset', 'utf-8');
+    head.append(meta);
+    document.querySelectorAll('style, link[rel="stylesheet"]').forEach((s) => head.append(d.importNode(s, true)));
+    d.body.className = 'popout';
+    const bar = d.createElement('div');
+    bar.className = 'popbar';
+    const name = d.createElement('span');
+    name.textContent = document.title;
+    const back = d.createElement('button');
+    back.type = 'button';
+    back.className = 'btn small';
+    back.textContent = T.popBack;
+    back.title = T.popBackTip;
+    back.addEventListener('click', () => dock(true));
+    bar.append(name, back);
+    d.body.append(bar, d.adoptNode(panel));
+    d.addEventListener('keydown', pageKeys);
+    win.addEventListener('pagehide', () => { if (popWin === win) dock(false); });
+    popWin = win;
+    appEl.classList.add('panel-out');
+    popBtn.setAttribute('aria-pressed', 'true');
+    popBtn.title = T.popBackTip;
+    renderPanel();
+    win.focus();
+  }
+
+  function dock(focusMap) {
+    const win = popWin;
+    popWin = null;
+    work.append(document.adoptNode(panel));
+    appEl.classList.remove('panel-out');
+    popBtn.setAttribute('aria-pressed', 'false');
+    popBtn.title = T.popOutTip;
+    if (win && !win.closed) win.close();
+    renderPanel();
+    if (focusMap) { window.focus(); focusNode(selectedId || root.id); }
+  }
+
+  popBtn.addEventListener('click', () => (popWin ? dock(true) : popOut()));
+  // The panel's window goes with the page.
+  window.addEventListener('pagehide', () => { if (popWin && !popWin.closed) popWin.close(); });
 
   // ---------------------------------------------------------------- the panel
 
@@ -1300,6 +1522,7 @@
       if (src.page != null) parts.push(T.page + ' ' + src.page);
       if (src.heading) parts.push('“' + src.heading + '”');
       if (src.line) parts.push(T.line + ' ' + src.line);
+      if (src.url) parts.push(src.url);
       if (src.cell) parts.push(T.cell + ' ' + src.cell);
       if (src.region) parts.push(T.region + ': ' + src.region);
     }
@@ -1359,13 +1582,13 @@
     links.forEach(linkState);
     if (panelToo !== false) renderPanel();
     if (scroll && window.innerWidth < NARROW && n.depth > 0) {
-      panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+      scrollToPanel();
     }
   }
 
   function renderPanel() {
     const n = byId(selectedId) || root;
-    const a = document.activeElement;
+    const a = panel.ownerDocument.activeElement;
     const refocus = a && panel.contains(a) && a.dataset ? a.dataset.field : null;
     panel.replaceChildren();
     if (askDelete !== null && askDelete !== n.id) askDelete = null;
@@ -1410,7 +1633,7 @@
     const focus = button('btn small', T.focusMode, () => setFocus(focusId ? null : n.id), 'focus');
     focus.setAttribute('aria-pressed', String(!!focusId));
     bar.append(focus);
-    if (Study.items(data, n.id).length) bar.append(button('btn small', T.studyThis, () => startStudy(n.id), 'study'));
+    if (STUDY_ON && Study.items(data, n.id).length) bar.append(button('btn small', T.studyThis, () => startStudy(n.id), 'study'));
     const askBtn = button('btn small', T.askClaude, () => openAsk(asking === n.id ? null : n.id), 'ask');
     askBtn.setAttribute('aria-pressed', String(asking === n.id));
     bar.append(askBtn);
@@ -1531,8 +1754,19 @@
   }
 
   function sourceLine(n) {
-    const where = META.topic ? T.noSource : anchorText(n.depth === 0 ? null : n.raw.src);
-    return where ? el('p', 'source', (META.topic ? '' : T.source + ': ') + where) : null;
+    const src = n.depth === 0 ? null : n.raw.src;
+    const where = META.topic ? T.noSource : anchorText(src);
+    if (!where) return null;
+    const p = el('p', 'source', (META.topic ? '' : T.source + ': ') + where);
+    const href = !META.topic && Core.webLink(META.sources, src);
+    if (href) {
+      const a = el('a', 'open-page', T.openPage);
+      a.href = href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      p.append(' · ', a);
+    }
+    return p;
   }
 
   function paragraphs(text) {
@@ -1559,6 +1793,7 @@
     const box = refreshBox(n);
     if (box) panel.append(box);
     if (r.text) panel.append(...paragraphs(r.text));
+    panel.append(...codeBlocks(r));
 
     if (r.list && r.list.length) {
       const ul = el('ul');
@@ -1586,6 +1821,8 @@
       });
       panel.append(box);
     }
+    const typed = STUDY_ON ? Study.answersOf(data, n.id) : [];
+    if (typed.length) panel.append(answersBox(typed));
     if (n.depth === 0) { const pick = presetPick(); if (pick) panel.append(pick); }
     if (r.tags && r.tags.length) {
       const tags = el('div', 'tags');
@@ -1803,7 +2040,7 @@
     renderPanel();
     const first = panel.querySelector('[data-field="link-to"]');
     if (first) first.focus({ preventScroll: true });
-    if (window.innerWidth < NARROW) panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+    scrollToPanel();
   }
 
   function stopLink(redraw) {
@@ -1873,7 +2110,7 @@
 
   function renderHelp() {
     const dl = el('dl', 'keys');
-    T.help.forEach(([k, v]) => dl.append(el('dt', '', k), el('dd', '', v)));
+    T.help.filter(([k]) => STUDY_ON || k !== T.study).forEach(([k, v]) => dl.append(el('dt', '', k), el('dd', '', v)));
     panel.append(el('h2', '', T.helpTitle), dl, button('btn small', T.close, () => toggleHelp(false), 'close-help'));
   }
 
@@ -1881,7 +2118,7 @@
     helpOpen = on === undefined ? !helpOpen : on;
     copyText = null;
     renderPanel();
-    if (helpOpen && window.innerWidth < NARROW) panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+    if (helpOpen) scrollToPanel();
   }
 
   function renderCopyBox() {
@@ -1934,7 +2171,10 @@
 
   function showValue(v) {
     if (v == null || v === '' || (Array.isArray(v) && !v.length)) return T.noValue;
-    if (Array.isArray(v)) return v.map((x) => (Array.isArray(x) ? x.join(': ') : String(x))).join(Array.isArray(v[0]) ? '\n' : ', ');
+    if (Array.isArray(v)) {
+      return v.map((x) => (Array.isArray(x) ? x.join(': ') : x && typeof x === 'object' ? String(x.text || '') : String(x)))
+        .join(Array.isArray(v[0]) || (v[0] && typeof v[0] === 'object') ? '\n' : ', ');
+    }
     return String(v);
   }
 
@@ -1977,7 +2217,7 @@
     askDelete = null;
     renderPanel();
     updateChangesButton();
-    if (changesOpen && window.innerWidth < NARROW) panel.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+    if (changesOpen) scrollToPanel();
   }
 
   function renderChanges() {
@@ -2012,6 +2252,26 @@
     if (data.refresh || data.answered) bar.append(button('btn small', T.markSeen, markSeen, 'mark-seen'));
     bar.append(button('btn small', T.close, () => toggleChanges(false), 'close-changes'));
     panel.append(bar);
+  }
+
+  // The answers typed on an item in study mode, newest first: the question, what you typed, your
+  // result, and Claude's grade and note once it has graded them.
+  const ANSWERS_SHOWN = 6;
+  function answersBox(list) {
+    const box = el('div', 'answers');
+    box.append(el('h3', '', T.yourAnswers));
+    const ul = el('ul');
+    const words = RESULT_WORD();
+    list.slice().reverse().slice(0, ANSWERS_SHOWN).forEach((a) => {
+      const li = el('li');
+      li.append(el('span', 'a-q', a.front), el('span', 'a-typed', '“' + a.typed + '”'),
+        el('span', 'a-meta', a.at + ' · ' + T.youSaid(words[a.said]) + (a.grade ? '' : ' · ' + T.waitingClaude)));
+      if (a.grade) li.append(el('span', 'a-grade ' + a.grade.verdict, T.claudeGrade(words[a.grade.verdict], a.grade.note)));
+      ul.append(li);
+    });
+    box.append(ul);
+    if (list.length > ANSWERS_SHOWN) box.append(el('p', 'a-more', T.olderAnswers(list.length - ANSWERS_SHOWN)));
+    return box;
   }
 
   function markSeen() {
@@ -2054,7 +2314,9 @@
       box.append(el('p', '', T.updatedOn(at)));
       Object.keys(updated).forEach((field) => {
         const before = el('div', 'before');
-        before.append(el('h3', '', T.before(field)), ...paragraphs(showValue(updated[field])));
+        const was = updated[field];
+        before.append(el('h3', '', T.before(field)), ...(field === 'code' && Array.isArray(was) && was.length
+          ? codeBlocks({ code: was }) : paragraphs(showValue(was))));
         box.append(before);
       });
     }
@@ -2138,11 +2400,14 @@
 
   // ---------------------------------------------------------------- study mode
 
-  // One card at a time in place of the board, which would show the answers: the question, then
-  // the answer with "Not yet" and "Knew it". Each answer goes into the map's study data (and in
-  // the study preset, the status); a whole session is one undo step, and the draft keeps it.
+  // One card at a time in place of the board, which would show the answers: the question and a box
+  // for your answer, then the map's answer, the key terms your answer has and misses, and Not yet,
+  // Partly or Knew it, the one the check suggests marked. Each answer goes into the map's study
+  // data (and in the study preset, the status), with what you typed, kept for Claude to grade
+  // (/doc-to-map study); a whole session is one undo step, and the draft keeps it.
   const studyEl = $('study');
-  let studying = null; // { ids, at, shown, knew, missed, first, scopeId }
+  let studying = null; // { ids, at, shown, typed, result, knew, partly, missed, first, scopeId }
+  const RESULT_WORD = () => ({ knew: T.knewIt, partly: T.partly, not: T.notYet });
 
   const todayIso = () => {
     const d = new Date(), two = (x) => String(x).padStart(2, '0');
@@ -2153,9 +2418,9 @@
     finishTyping();
     if (linking) stopLink();
     if (presenting) stopPresent();
-    const ids = only || Study.order(Study.items(data, scopeId), data.study);
+    const ids = (only || Study.order(Study.items(data, scopeId), data.study)).filter((id) => byId(id));
     if (!ids.length) { message(T.studyNothing); return; }
-    studying = { ids, at: 0, shown: false, knew: 0, missed: [], first: true, scopeId };
+    studying = { ids, at: 0, shown: false, typed: '', result: null, knew: 0, partly: [], missed: [], first: true, scopeId };
     document.querySelector('.app').classList.add('study-on');
     studyEl.hidden = false;
     mapEl.inert = true;
@@ -2185,6 +2450,8 @@
     drawStudy();
     typeset(studyEl);
   }
+  const studyFront = (c) => (c.kind === 'kids' ? T.whatsInside(c.front) : c.front);
+
   function drawStudy() {
     const s = studying;
     const card = el('div', 'scard');
@@ -2194,37 +2461,57 @@
     card.append(head);
     studyEl.replaceChildren(card);
     if (s.at >= s.ids.length) {
-      const missed = s.missed.length;
-      card.append(el('h2', 'sfront', T.studyDone(s.ids.length, s.knew, missed)));
+      const again = s.missed.concat(s.partly);
+      card.append(el('h2', 'sfront', T.studyDone(s.ids.length, s.knew, s.partly.length, s.missed.length)));
+      const waiting = Study.ungraded(data).length;
+      if (waiting) card.append(el('p', 'skeys', T.studyWaiting(waiting)));
       if (isDirty()) card.append(el('p', 'skeys', T.studySave));
       const row = el('div', 'sbtns');
-      if (missed) row.append(studyButton(T.studyAgain(missed), '', () => startStudy(s.scopeId, s.missed.slice()), 'study-again', 'primary'));
+      const order = Study.order(again, data.study);
+      if (again.length) row.append(studyButton(T.studyAgain(again.length), '', () => startStudy(s.scopeId, order), 'study-again', 'primary'));
       row.append(studyButton(T.close, '', stopStudy, 'close-study'));
       card.append(row);
       row.firstChild.focus();
       return;
     }
-    const c = Study.pick(data, s.ids[s.at]);
+    const id = s.ids[s.at];
+    const c = Study.pick(data, id);
     if (!c) { s.at++; renderStudy(); return; }
     if (c.path.length) {
       const path = el('p', 'spath');
       c.path.forEach((x, i) => path.append(i ? ' › ' : '', x));
       card.append(path);
     }
-    card.append(el('h2', 'sfront', c.kind === 'kids' ? T.whatsInside(c.front) : c.front));
+    card.append(el('h2', 'sfront', studyFront(c)));
     if (c.kind === 'quiz') card.append(el('p', 'sby', T.questionByClaude));
     if (!s.shown) {
+      // Enter in the box checks what you typed; with nothing typed it just shows the answer.
+      const box = el('textarea', 'sanswer');
+      box.rows = 3;
+      box.maxLength = Study.TYPED_MAX;
+      box.placeholder = T.typeAnswer;
+      box.setAttribute('aria-label', T.yourAnswer);
+      box.dataset.field = 'typed';
+      box.value = s.typed;
+      box.addEventListener('input', () => { s.typed = box.value; });
       const row = el('div', 'sbtns');
-      const show = studyButton(T.showAnswer, T.keySpace, showAnswer, 'show-answer', 'primary');
-      row.append(show);
-      card.append(row, el('p', 'skeys', T.studyKeys));
-      show.focus();
+      row.append(studyButton(T.check, T.keyEnter, () => checkAnswer(box.value), 'check-answer', 'primary'),
+        studyButton(T.showAnswer, '', showAnswer, 'show-answer'));
+      card.append(box, row, el('p', 'skeys', T.studyKeys));
+      box.focus();
       return;
+    }
+    if (s.typed.trim()) {
+      const mine = el('div', 'styped');
+      mine.append(el('h3', '', T.yourAnswer), ...paragraphs(s.typed.trim()));
+      card.append(mine);
     }
     const back = el('div', 'sback');
     back.setAttribute('aria-live', 'polite');
+    if (s.typed.trim()) back.append(el('h3', '', T.mapSays));
     const b = c.back;
     if (b.text) back.append(...paragraphs(b.text));
+    if (b.code) back.append(...codeBlocks({ code: b.code, kind: (byId(id) || { raw: {} }).raw.kind }));
     if (b.facts && b.facts.length) {
       const dl = el('dl');
       b.facts.forEach((f) => dl.append(el('dt', '', f[0]), el('dd', '', f[1])));
@@ -2236,40 +2523,97 @@
       list.forEach((x) => ul.append(el('li', '', x)));
       back.append(ul);
     });
+    card.append(back);
+    const r = s.result;
+    if (r && r.of) {
+      const terms = el('div', 'sterms');
+      terms.append(el('span', 'scount', T.keyTerms(r.found, r.of)));
+      r.terms.forEach((t) => {
+        const chip = el('span', 'sterm ' + (t.found ? 'found' : 'missed'), (t.found ? '✓ ' : '') + t.term);
+        chip.title = t.found ? T.termFound : T.termMissed;
+        terms.append(chip);
+      });
+      card.append(terms);
+    }
+    const graded = Study.lastGraded(data, id, c.key);
+    if (graded) card.append(el('p', 'sclaude', T.claudeOnLast(RESULT_WORD()[graded.grade.verdict], graded.grade.note)));
     const row = el('div', 'sbtns');
-    row.append(studyButton(T.notYet, '1', () => answer(false), 'not-yet'), studyButton(T.knewIt, '2', () => answer(true), 'knew-it'));
-    card.append(back, row, el('p', 'skeys', T.studyKeys));
-    studyEl.focus({ preventScroll: true });
+    const pick = r && r.suggest;
+    [['not', T.notYet, '1', 'not-yet'], ['partly', T.partly, '2', 'partly'], ['knew', T.knewIt, '3', 'knew-it']].forEach(([res, label, key, field]) => {
+      row.append(studyButton(label, key, () => answer(res), field, pick === res ? 'primary suggested' : ''));
+    });
+    if (pick) card.append(el('p', 'ssuggest', T.suggests(RESULT_WORD()[pick])));
+    card.append(row, el('p', 'skeys', T.studyKeysBack));
+    const first = row.querySelector('.suggested');
+    if (first) first.focus(); else studyEl.focus({ preventScroll: true });
   }
 
   function showAnswer() {
     if (!studying || studying.shown || studying.at >= studying.ids.length) return;
     studying.shown = true;
+    studying.result = null;
+    studying.typed = '';
     renderStudy();
   }
 
-  function answer(knew) {
+  function checkAnswer(typed) {
+    const s = studying;
+    if (!s || s.shown || s.at >= s.ids.length) return;
+    if (!String(typed).trim()) { showAnswer(); return; }
+    const c = Study.pick(data, s.ids[s.at]);
+    s.typed = String(typed);
+    s.result = c ? Study.check(s.typed, c) : null;
+    s.shown = true;
+    renderStudy();
+  }
+
+  function answer(result) {
     const s = studying;
     if (!s || !s.shown || s.at >= s.ids.length) return;
-    const next = attempt(() => Study.record(data, s.ids[s.at], knew, todayIso()));
+    const id = s.ids[s.at];
+    const c = Study.pick(data, id);
+    const typed = s.typed.trim() && c ? { card: c.key, front: studyFront(c), typed: s.typed, check: s.result && s.result.of ? s.result : null } : null;
+    const next = attempt(() => Study.record(data, id, result, todayIso(), typed));
     if (next) {
       commit(next, { merge: !s.first, panel: false });
       s.first = false;
     }
-    if (knew) s.knew++; else s.missed.push(s.ids[s.at]);
+    if (result === 'knew') s.knew++; else if (result === 'partly') s.partly.push(id); else s.missed.push(id);
     s.at++;
     s.shown = false;
+    s.typed = '';
+    s.result = null;
     renderStudy();
   }
 
   studyEl.addEventListener('keydown', (e) => {
     if (!studying || e.ctrlKey || e.metaKey || e.altKey) return;
-    // Space and Enter show the answer, also on its button; on the other buttons they press them.
-    const onButton = e.target.tagName === 'BUTTON' && e.target.dataset.field !== 'show-answer';
-    if (e.key === 'Escape') { e.preventDefault(); stopStudy(); }
-    else if (!studying.shown && !onButton && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); showAnswer(); }
-    else if (studying.shown && (e.key === '1' || e.key === '2')) { e.preventDefault(); answer(e.key === '2'); }
+    const inBox = e.target.dataset && e.target.dataset.field === 'typed';
+    if (e.key === 'Escape') { e.preventDefault(); stopStudy(); return; }
+    if (inBox) {
+      // Enter checks (an empty box shows the answer); Shift+Enter starts a new line.
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); checkAnswer(e.target.value); }
+      return;
+    }
+    // Off the box, Space and Enter show the answer; on a button they press it.
+    const onButton = e.target.tagName === 'BUTTON';
+    if (!studying.shown && !onButton && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); showAnswer(); }
+    else if (studying.shown && ['1', '2', '3'].includes(e.key)) { e.preventDefault(); answer(['not', 'partly', 'knew'][Number(e.key) - 1]); }
   });
+
+  // After /doc-to-map study: what Claude graded, with the items to study again.
+  function gradedMessage() {
+    const g = data.graded;
+    if (!g || studying) return;
+    const done = (data.answers || []).filter((a) => (g.ids || []).includes(a.id) && a.grade);
+    if (!done.length) return;
+    const count = (v) => done.filter((a) => a.grade.verdict === v).length;
+    const again = [...new Set(done.filter((a) => a.grade.verdict !== 'knew').map((a) => a.node))].filter((x) => byId(x));
+    const acts = [];
+    if (again.length) acts.push([T.studyThem, () => startStudy(null, Study.order(again, data.study))]);
+    acts.push([T.gradedSeen, () => { const next = attempt(() => Edit.clearGraded(data)); if (next) commit(next, { panel: true }); }]);
+    message(T.gradedOn(done.length, count('knew'), count('partly'), count('not')), { actions: acts, sticky: true, tag: 'graded' });
+  }
 
   // ---------------------------------------------------------------- present mode
 
@@ -2376,7 +2720,9 @@
     body.append(el('h2', '', n.raw.label));
     if (n.depth === 0 && META.subtitle) body.append(el('p', 'psub', META.subtitle));
     if (n.raw.text) body.append(...paragraphs(n.raw.text));
+    body.append(...codeBlocks(n.raw));
     caption.replaceChildren(bar, typeset(body));
+    caption.scrollTop = 0; // each step starts at its top
   }
 
   // Keys while presenting go to the presentation, never to the map's editing keys.
@@ -2492,6 +2838,7 @@
 
     const body = el('div', 'o-body');
     if (r.text) body.append(...paragraphs(r.text));
+    body.append(...codeBlocks(r, opts.print));
     if (r.list && r.list.length) {
       const ul = el('ul');
       r.list.forEach((item) => ul.append(el('li', '', item)));
@@ -3045,6 +3392,7 @@
   $('save').addEventListener('click', () => save(false));
   $('download').addEventListener('click', download);
   $('studyBtn').addEventListener('click', () => startStudy(null));
+  $('studyBtn').hidden = !STUDY_ON; // PARTS was taken before this, so a saved page keeps the button
   $('presentBtn').addEventListener('click', startPresent);
   $('copyClaude').addEventListener('click', copyForClaude);
   $('help').addEventListener('click', () => toggleHelp());
@@ -3057,6 +3405,9 @@
     focusNode(from);
   });
 
+  setPanelWidth(wantWidth, false);
+  popBtn.title = T.popOutTip;
+  popBtn.setAttribute('aria-pressed', 'false');
   startDraft();
   render(false);
   // Right after a refresh or Claude's answers, the page opens on what changed, until the user
@@ -3066,6 +3417,7 @@
     renderPanel();
     updateChangesButton();
   }
+  if (STUDY_ON) gradedMessage();
   // An address ending in #<item id> (the library's links) opens the map at that item.
   function openFromHash() {
     let id = '';

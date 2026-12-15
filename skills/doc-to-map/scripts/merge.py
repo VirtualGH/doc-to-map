@@ -452,6 +452,7 @@ class _Merge:
             data["answered"] = answered
         else:
             data.pop("answered", None)
+        dtm.keep_answers(old, data, ids)
         if not data.get("removed"):
             data.pop("removed", None)
         if removed_links:
@@ -597,6 +598,7 @@ def main(argv=None):
 
     folders = (os.path.dirname(os.path.abspath(a.outline)), os.path.dirname(os.path.abspath(a.map)))
     dtm.add_source_hashes(data, *folders)
+    dtm.keep_web_hashes(data, old)
     dtm.add_checkboxes(data, *folders)
     backup = a.map + ".bak"
     if not a.dry_run:

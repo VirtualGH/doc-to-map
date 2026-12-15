@@ -127,9 +127,11 @@ async function drag(cdp, fromLabel, toLabel) {
   await wait(400);
 }
 
-async function open(cdp, file) {
+// Study is off in the page unless the address has ?study: the checks open maps with it on,
+// except the one that checks it's off.
+async function open(cdp, file, { study = true } = {}) {
   try { await cdp.eval('window.__leaving = true'); } catch (e) { /* no page yet */ }
-  await cdp.send('Page.navigate', { url: pathToFileURL(file).href });
+  await cdp.send('Page.navigate', { url: pathToFileURL(file).href + (study ? '?study' : '') });
   for (let i = 0; i < 100; i++) {
     await wait(100);
     try { if (await cdp.eval('!window.__leaving && document.readyState === "complete" && !!window.docToMap')) break; } catch (e) { /* still loading */ }
@@ -686,6 +688,51 @@ async function main() {
     await shot(cdp, 'far');
     await click(cdp, 'Reduction');
     check('a click on a bar selects it', (await cdp.eval('document.querySelector("#panel h2").textContent')) === 'Reduction');
+    // The names have one place each for the layout and the zoom: every one shows, none overlap,
+    // and moving the board (a click that wobbles is a small drag) never switches one on or off.
+    const farNames = () => cdp.eval(`(() => {
+      const list = [...document.querySelectorAll('.farlabel')].map((e) => ({ t: e.textContent, on: !e.hidden, r: e.getBoundingClientRect() }));
+      const on = list.filter((a) => a.on);
+      let over = 0;
+      on.forEach((a, i) => on.slice(i + 1).forEach((b) => { if (a.r.left < b.r.right && b.r.left < a.r.right && a.r.top < b.r.bottom && b.r.top < a.r.bottom) over++; }));
+      return { all: list.length, on: on.length, over, key: list.map((a) => (a.on ? 1 : 0)).join(''), at: on.map((a) => [Math.round(a.r.left), Math.round(a.r.top)]) };
+    })()`);
+    const farZoom = (z) => cdp.eval(`(() => {
+      const m = document.getElementById('map'), r = m.getBoundingClientRect();
+      const z0 = Number(getComputedStyle(m).getPropertyValue('--z'));
+      m.dispatchEvent(new WheelEvent('wheel', { deltaY: -Math.log(${z} / z0) / 0.0015, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+    })()`);
+    let names = await farNames();
+    check('every name shows and none overlap', names.all === 7 && names.on === 7 && names.over === 0, JSON.stringify(names));
+    const corner = await cdp.eval(`(() => { const r = document.getElementById('map').getBoundingClientRect(); return [r.left + 6, r.top + 6]; })()`);
+    await mouse(cdp, 'mousePressed', corner);
+    const steps = [];
+    for (let i = 5; i <= 14; i++) {
+      await mouse(cdp, 'mouseMoved', [corner[0] + i, corner[1]]);
+      steps.push(await farNames());
+    }
+    await mouse(cdp, 'mouseReleased', [corner[0] + 14, corner[1]]);
+    check('moving the board 1px at a time, no name switches on or off and each moves with it',
+      steps.every((s) => s.key === names.key && s.at.every((p, k) => p[0] - steps[0].at[k][0] === steps.indexOf(s) && p[1] === steps[0].at[k][1])),
+      JSON.stringify(steps.map((s) => s.key + ' ' + s.at.map((p) => p[0]).join(','))));
+    // Folding a level animates the branches; their names go with them and none blinks.
+    const blinks = await cdp.eval(`new Promise((done) => {
+      const frames = [], t0 = performance.now();
+      document.querySelector('#levels button[data-level="1"]').click();
+      const tick = () => {
+        frames.push([...document.querySelectorAll('.farlabel')].map((e) => (e.hidden ? 0 : 1)).join(''));
+        if (performance.now() - t0 < 400) requestAnimationFrame(tick);
+        else done(frames.filter((f, i) => i && f !== frames[i - 1]).length);
+      };
+      requestAnimationFrame(tick);
+    })`);
+    check('folding while zoomed out, no name blinks', blinks === 0, blinks + ' changes');
+    await farZoom(0.12);
+    await wait(100);
+    names = await farNames();
+    check('folded and far out (12%), every name still shows and none overlap', names.on === 7 && names.over === 0, JSON.stringify(names));
+    await shot(cdp, 'far-folded');
+    await level('all');
     await cdp.eval('document.getElementById("zoomFit").click()');
     check('Fit brings the text back', !(await cdp.eval('document.getElementById("map").classList.contains("far")')) &&
       (await cdp.eval('document.querySelectorAll(".farlabel").length')) === 0);
@@ -890,24 +937,41 @@ async function main() {
     const c1 = await card();
     check('Study shows one card in place of the board and the panel', c1.on && !c1.hidden && c1.panel === 'none' &&
       c1.prog === '1 / ' + total && c1.front === 'Where it happens' && c1.path === 'Photosynthesis' && c1.back === null &&
-      c1.buttons.join() === 'show-answer', JSON.stringify(c1));
+      c1.buttons.join() === 'check-answer,show-answer' && (await cdp.eval('document.activeElement.dataset.field')) === 'typed', JSON.stringify(c1));
     await shot(cdp, 'study-card');
-    await press(cdp, ' ');
+    await press(cdp, 'Enter');
     const c1b = await card();
-    check('Space shows the answer, with Not yet and Knew it', c1b.back === 'Mostly in leaf cells.' &&
-      c1b.buttons.join() === 'not-yet,knew-it', JSON.stringify(c1b));
-    await shot(cdp, 'study-answer');
-    await press(cdp, '2');
+    check('Enter in an empty box shows the answer, with Not yet, Partly and Knew it', c1b.back === 'Mostly in leaf cells.' &&
+      c1b.buttons.join() === 'not-yet,partly,knew-it', JSON.stringify(c1b));
+    await press(cdp, '3');
     const c2 = await card();
-    await press(cdp, ' ');
+    // A typed answer: Enter checks it against the map's answer and suggests a result.
+    await type(cdp, 'organelles for photosynthesis');
+    await press(cdp, 'Enter');
+    const typedCard = await cdp.eval(`({ mine: (document.querySelector('.styped p') || {}).textContent,
+      count: (document.querySelector('.scount') || {}).textContent, found: [...document.querySelectorAll('.sterm.found')].map((x) => x.textContent),
+      missed: [...document.querySelectorAll('.sterm.missed')].map((x) => x.textContent), suggest: (document.querySelector('.ssuggest') || {}).textContent,
+      marked: (document.querySelector('.sbtns .suggested') || {}).dataset?.field, focus: document.activeElement.dataset.field })`);
+    check('Check shows your answer beside the map’s, the key terms found and missed, and the suggested result',
+      typedCard.mine === 'organelles for photosynthesis' && typedCard.count === '2 of 3 key terms' &&
+      typedCard.found.join() === '✓ organelles,✓ photosynthesis' && typedCard.missed.join() === 'happens' &&
+      /The check suggests: Partly/.test(typedCard.suggest) && typedCard.marked === 'partly' && typedCard.focus === 'partly', JSON.stringify(typedCard));
+    await shot(cdp, 'study-answer');
     await press(cdp, '1');
+    await type(cdp, 'stacked membranes that hold chlorophyll, where the light reactions happen');
+    await press(cdp, 'Enter');
+    await press(cdp, '2');
     const studied = await cdp.eval(`(() => { const d = docToMap.data(), by = (l) => d.nodes.find((n) => n.label === l);
-      const a = by('Where it happens'), b = by('Chloroplasts');
-      return { a: [a.status, (a.edited || []).join(), d.study[a.id]], b: [b.status, d.study[b.id]] }; })()`);
-    check('Knew it and Not yet set Understood and To review, and record the answers', c2.prog === '2 / ' + total &&
+      const a = by('Where it happens'), b = by('Chloroplasts'), c = by('Thylakoids');
+      return { a: [a.status, (a.edited || []).join(), d.study[a.id]], b: [b.status, d.study[b.id]], c: [c.status, d.study[c.id]], answers: d.answers }; })()`);
+    check('Knew it, Not yet and Partly set Understood, To review and Unsure, and record the answers', c2.prog === '2 / ' + total &&
       c2.front === 'Chloroplasts' && studied.a[0] === 'understood' && studied.a[1] === 'status' && studied.a[2].seen === 1 &&
       studied.a[2].knew === 1 && studied.a[2].ok === true && /^\d{4}-\d\d-\d\d$/.test(studied.a[2].last) &&
-      studied.b[0] === 'review' && studied.b[1].ok === false && studied.b[1].knew === 0, JSON.stringify({ c2, studied }));
+      studied.b[0] === 'review' && studied.b[1].ok === false && studied.b[1].knew === 0 &&
+      studied.c[0] === 'unsure' && studied.c[1].half === true && studied.c[1].partly === 1, JSON.stringify({ c2, studied }));
+    check('the typed answers are kept for Claude, with your result and the check', studied.answers.length === 2 &&
+      studied.answers[0].typed === 'organelles for photosynthesis' && studied.answers[0].said === 'not' && studied.answers[0].card === 't' &&
+      studied.answers[0].front === 'Chloroplasts' && studied.answers[0].check.join() === '2,3' && studied.answers[1].said === 'partly', JSON.stringify(studied.answers));
     await press(cdp, 'z', ['ctrl']);
     check('Ctrl+Z does nothing in the middle of a session', (await cdp.eval('docToMap.data().nodes.find((n) => n.label === "Chloroplasts").status')) === 'review');
     await press(cdp, 'Escape');
@@ -916,18 +980,18 @@ async function main() {
       !(await cdp.eval('document.getElementById("map").inert')), JSON.stringify(after));
     await press(cdp, 'z', ['ctrl']);
     await wait(200);
-    const undone = await cdp.eval(`(() => { const d = docToMap.data(); return { statuses: d.nodes.filter((n) => n.status).length, study: Object.keys(d.study || {}).length }; })()`);
-    check('one Undo takes back the whole session', undone.statuses === 0 && undone.study === 0, JSON.stringify(undone));
+    const undone = await cdp.eval(`(() => { const d = docToMap.data(); return { statuses: d.nodes.filter((n) => n.status).length, study: Object.keys(d.study || {}).length, answers: (d.answers || []).length }; })()`);
+    check('one Undo takes back the whole session', undone.statuses === 0 && undone.study === 0 && undone.answers === 0, JSON.stringify(undone));
     await click(cdp, 'Calvin cycle');
     await cdp.eval('document.querySelector("#panel [data-field=study]").click()');
     await wait(200);
     const c3 = await card();
     check('Study this studies the item and what’s inside it, Claude’s questions first', c3.prog === '1 / 4' &&
       c3.front === 'Where does the Calvin cycle happen?' && c3.by && c3.path === 'Photosynthesis', JSON.stringify(c3));
-    for (const k of ['2', '1', '2', '1']) { await press(cdp, ' '); await press(cdp, k); }
+    for (const k of ['3', '1', '3', '1']) { await press(cdp, 'Enter'); await press(cdp, k); }
     const end = await card();
     const endText = await cdp.eval('document.querySelector(".scard").textContent');
-    check('the end says how it went, and offers the ones not known', /4 cards: 2 knew it, 2 not yet\./.test(endText) &&
+    check('the end says how it went, and offers the ones not known', /4 cards: 2 knew it, 0 partly, 2 not yet\./.test(endText) &&
       end.buttons.join() === 'study-again,close-study' && /Save the map to keep what you studied/.test(endText), endText);
     await cdp.eval('document.querySelector("[data-field=study-again]").click()');
     await wait(200);
@@ -945,14 +1009,73 @@ async function main() {
     await open(cdp, page);
     await cdp.eval('document.getElementById("studyBtn").click()');
     await wait(150);
-    await press(cdp, ' ');
-    await press(cdp, '2');
+    await press(cdp, 'Enter');
+    await press(cdp, '3');
     await press(cdp, 'Escape');
     const generic = await cdp.eval(`(() => { const d = docToMap.data(); return { statuses: d.nodes.filter((n) => n.status).map((n) => n.status), study: Object.values(d.study || {}) }; })()`);
     const genericBefore = (JSON.parse(python(path.join(SCRIPTS, 'read.py'), page, '--json')).nodes || []).filter((n) => n.status).map((n) => n.status);
     check('on a generic map studying records the answer but keeps the statuses', JSON.stringify(generic.statuses) === JSON.stringify(genericBefore) &&
       generic.study.length === 1 && generic.study[0].ok === true, JSON.stringify({ generic, genericBefore }));
     await press(cdp, 'z', ['ctrl']);
+
+    // Claude grades the typed answers (/doc-to-map study): read.py --answers lists them, grade.py
+    // adds the grades, and the page says so, shows the notes in the panel and on the card.
+    await open(cdp, studyPage);
+    const studyStroma = async () => {
+      await cdp.eval('location.hash = "stroma"');
+      await wait(300);
+      await cdp.eval('document.querySelector("#panel [data-field=study]").click()');
+      await wait(150);
+    };
+    await studyStroma();
+    await type(cdp, 'the fluid around the thylakoids');
+    await press(cdp, 'Enter');
+    await press(cdp, '2');
+    const waitingText = await cdp.eval('document.querySelector(".scard").textContent');
+    await press(cdp, 'Escape');
+    const toGrade = path.join(tmp, 'tograde.map.html');
+    fs.writeFileSync(toGrade, await cdp.eval('docToMap.pageText()'), 'utf8');
+    const listed = python(path.join(SCRIPTS, 'read.py'), toGrade, '--answers');
+    check('read.py --answers lists the typed answer with the map’s answer', /@t1 · .* · on: Photosynthesis › Where it happens › Chloroplasts › Stroma/.test(listed) &&
+      /the map says: The fluid around the thylakoids\./.test(listed) && /typed: "the fluid around the thylakoids"/.test(listed) && /the user said: partly/.test(listed), listed);
+    const grades = path.join(tmp, 'tograde.grades.txt');
+    fs.writeFileSync(grades, '@t1 knew :: Right: the fluid around the thylakoids.\n', 'utf8');
+    const graded = python(path.join(SCRIPTS, 'grade.py'), toGrade, grades);
+    check('grade.py adds the grade and says what changed', /Graded 1 of 1 answers in tograde\.map\.html: 1 knew it, 0 partly, 0 not yet\./.test(graded) &&
+      /the user said partly, Claude knew it/.test(graded), graded);
+    await open(cdp, toGrade);
+    const gradedMsg = await cdp.eval('document.getElementById("toast").textContent');
+    check('the page says what Claude graded', /Claude graded 1 of your answers: 1 knew it, 0 partly, 0 not yet\./.test(gradedMsg), gradedMsg);
+    const gradedData = await cdp.eval(`(() => { const d = docToMap.data(), n = d.nodes.find((x) => x.label === 'Stroma'); return { status: n.status, rec: d.study[n.id] }; })()`);
+    check('Claude’s grade counts: the item is Understood', gradedData.status === 'understood' && gradedData.rec.ok === true && !gradedData.rec.half, JSON.stringify(gradedData));
+    await cdp.eval('location.hash = "stroma"');
+    await wait(300);
+    const answersPanel = await cdp.eval(`({ head: (document.querySelector('#panel .answers h3') || {}).textContent,
+      grade: (document.querySelector('#panel .answers .a-grade') || {}).textContent, meta: (document.querySelector('#panel .answers .a-meta') || {}).textContent })`);
+    check('the panel lists your answers with Claude’s note', answersPanel.head === 'Your answers' &&
+      answersPanel.grade === 'Claude: Knew it. Right: the fluid around the thylakoids.' && /you said partly/.test(answersPanel.meta), JSON.stringify(answersPanel));
+    await cdp.eval('document.querySelector("#panel [data-field=study]").click()');
+    await wait(150);
+    await press(cdp, 'Enter');
+    const onCard = await cdp.eval('(document.querySelector(".sclaude") || {}).textContent');
+    check('the card shows Claude’s note on your last answer', onCard === 'Claude on your last answer: Knew it. Right: the fluid around the thylakoids.', onCard);
+    await press(cdp, 'Escape');
+    check('before grading, the end of a session says the answers wait for Claude', /1 answer is kept for Claude/.test(waitingText), waitingText);
+
+    // Study is switched off unless the address has ?study: no button, no Study this, no answers,
+    // no graded message, no help entry; the map's study data stays as it is.
+    await open(cdp, toGrade, { study: false });
+    const offMsg = await cdp.eval('document.getElementById("toast").textContent');
+    await cdp.eval('location.hash = "stroma"');
+    await wait(300);
+    await cdp.eval('document.getElementById("help").click()');
+    await wait(150);
+    const off = await cdp.eval(`({ btn: document.getElementById('studyBtn').getClientRects().length, field: !!document.querySelector('#panel [data-field=study]'),
+      answers: !!document.querySelector('#panel .answers'), help: [...document.querySelectorAll('dt')].some((d) => d.textContent === 'Study'),
+      kept: !!docToMap.data().study, page: docToMap.pageText().includes('id="studyBtn"') })`);
+    check('without ?study, Study is hidden: no button, Study this, answers, graded message or help entry; its data and the saved button stay',
+      off.btn === 0 && !off.field && !off.answers && !off.help && !/Claude graded/.test(offMsg) && off.kept && off.page, JSON.stringify(Object.assign({ offMsg }, off)));
+    await open(cdp, toGrade);
 
     // Present: full screen without the tools, one step at a time; the map isn't changed.
     await click(cdp, 'Photosynthesis');
@@ -985,6 +1108,20 @@ async function main() {
     const p5 = await pres();
     check('End, Home and a click go to that step; editing keys do nothing', p3.count === p1.shown + ' / ' + p1.shown && p4.title === 'Photosynthesis' &&
       p5.title === 'Calvin cycle' && p5.nodes === p1.nodes && !(await cdp.eval('docToMap.dirty()')), JSON.stringify({ p3, p4, p5 }));
+    // A long caption scrolls under the wheel, with its buttons in view; the map keeps its zoom.
+    await wait(600);
+    const capAt = await cdp.eval(`(() => { const c = document.getElementById('caption');
+      const b = c.querySelector('.pbody'); for (let i = 0; i < 30; i++) b.append(Object.assign(document.createElement('p'), { textContent: 'Line ' + i }));
+      const r = c.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    const zoomBefore = await cdp.eval(`document.querySelector('.stage').style.transform`);
+    await mouse(cdp, 'mouseWheel', capAt, { deltaX: 0, deltaY: 400, buttons: 0 });
+    await wait(300);
+    const capScroll = await cdp.eval(`(() => { const c = document.getElementById('caption'), bar = c.querySelector('.pbar').getBoundingClientRect(), r = c.getBoundingClientRect();
+      return { top: c.scrollTop, barIn: bar.top >= r.top - 1 && bar.bottom <= r.bottom + 1, zoom: document.querySelector('.stage').style.transform }; })()`);
+    check('the wheel scrolls a long caption, keeps its buttons in view and leaves the map', capScroll.top > 0 && capScroll.barIn && capScroll.zoom === zoomBefore,
+      JSON.stringify(Object.assign({ zoomBefore }, capScroll)));
+    await press(cdp, 'ArrowLeft');
+    check('the next step starts at the top of its caption', (await cdp.eval(`document.getElementById('caption').scrollTop`)) === 0);
     await press(cdp, 'Escape');
     await wait(300);
     const p6 = await pres();
@@ -1186,6 +1323,116 @@ async function main() {
     await press(cdp, 'Escape');
     await wait(200);
 
+    // A web source: the panel's source line links to the item's page, at its heading.
+    const webOutline = path.join(tmp, 'web.outline.txt');
+    fs.writeFileSync(webOutline, ['title: Book', 'source: https://doc.rust-lang.org/book/', '---', '- Book',
+      '  - Stack {url=ch04-01-what-is-ownership.html h="The Stack and the Heap"} :: Last in, first out.', ''].join('\n'));
+    const webPage = path.join(tmp, 'web.map.html');
+    python(path.join(SCRIPTS, 'build.py'), webOutline, '-o', webPage);
+    await open(cdp, webPage);
+    await click(cdp, 'Stack');
+    const web = await cdp.eval(`(() => { const p = document.querySelector('#panel .source'), a = p && p.querySelector('a.open-page');
+      return { line: p && p.textContent, href: a && a.href, blank: a && a.target === '_blank' && a.rel.includes('noopener') }; })()`);
+    check('a web source links to the item\'s page at its heading',
+      web.href === 'https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html#:~:text=The%20Stack%20and%20the%20Heap' &&
+      web.blank && web.line.includes('ch04-01-what-is-ownership.html') && web.line.endsWith('Open the page'), JSON.stringify(web));
+
+    // Code: `inline code` as chips, code blocks coloured with a Copy button, wherever an item's text shows.
+    const codeOutline = path.join(tmp, 'rust.outline.txt');
+    const rustCode = ['#[derive(Debug)]', 'struct Rectangle {', '    width: u32,', '    height: u32,', '}', '',
+      'impl Rectangle {', '    fn area(&self) -> u32 {', '        self.width * self.height // the area, in square pixels of the window it is drawn in', '    }', '}'];
+    fs.writeFileSync(codeOutline, ['title: Rust', 'source: https://doc.rust-lang.org/book/', '---', '- Rust :: The book.',
+      '  - Structs', '    - Method syntax {#methods kind=example url=ch05-03-method-syntax.html} :: Define `area` in an `impl` block.',
+      '      ```rust', ...rustCode.map((l) => (l ? '      ' + l : '')), '      ```', '      + `&self` borrows; `$x:expr` stays text',
+      '    - `impl` blocks :: Several are allowed.', ''].join('\n'));
+    const codePage = path.join(tmp, 'rust.map.html');
+    python(path.join(SCRIPTS, 'build.py'), codeOutline, '-o', codePage);
+    await open(cdp, codePage);
+    await cdp.eval('document.fonts.ready.then(() => true)');
+    await wait(200);
+    const codeBoard = await cdp.eval(`(() => { const w = (id) => [...document.querySelectorAll('.node')].find((x) => x.node && x.node.id === id);
+      const m = w('methods'), i = w('impl-blocks');
+      return { katex: typeof katex, mark: !!m.querySelector('.sel .codemark'), aria: m.querySelector('.sel').getAttribute('aria-label'),
+        chip: i.querySelector('.sel code.ic') && i.querySelector('.sel code.ic').textContent, raw: i.querySelector('.sel').textContent.includes('\`'),
+        measured: i.node.w === i.offsetWidth }; })()`);
+    check('code on the board: a mark on items with code, `inline code` as a chip in the label, no KaTeX for $ in code',
+      codeBoard.katex === 'undefined' && codeBoard.mark && /has code/.test(codeBoard.aria) && codeBoard.chip === 'impl' && !codeBoard.raw && codeBoard.measured,
+      JSON.stringify(codeBoard));
+    await click(cdp, 'Method syntax');
+    const codePanel = await cdp.eval(`(() => { const p = document.getElementById('panel'), f = p.querySelector('figure.code'), pre = f && f.querySelector('pre');
+      return { blocks: p.querySelectorAll('figure.code').length, example: f && f.classList.contains('example'), lang: f && f.querySelector('.code-lang').textContent,
+        text: pre && pre.textContent, kw: [...p.querySelectorAll('.tk-kw')].map((e) => e.textContent).slice(0, 3),
+        ty: !!p.querySelector('.tk-ty'), at: p.querySelector('.tk-at') && p.querySelector('.tk-at').textContent, com: !!p.querySelector('.tk-com'),
+        chips: [...p.querySelectorAll('code.ic')].map((e) => e.textContent), copy: !!f.querySelector('button.code-copy'),
+        scrolls: pre.scrollWidth > pre.clientWidth, whole: pre.scrollHeight <= pre.clientHeight + 1, panelFits: p.scrollWidth <= p.clientWidth,
+        colours: [...new Set([...p.querySelectorAll('pre [class^=tk-]')].map((e) => getComputedStyle(e).color))].length }; })()`);
+    check('the panel shows the code block: coloured, as written, with its language, Example and Copy',
+      codePanel.blocks === 1 && codePanel.example && codePanel.lang === 'Example · Rust' && codePanel.text === rustCode.join('\n') &&
+      codePanel.kw.join() === 'struct,impl,fn' && codePanel.ty && codePanel.at === '#[derive(Debug)]' && codePanel.com && codePanel.copy &&
+      codePanel.colours >= 4, JSON.stringify(codePanel));
+    check('`inline code` in the text and list shows as chips, and $ in code stays text',
+      codePanel.chips.join() === 'area,impl,&self,$x:expr', JSON.stringify(codePanel.chips));
+    check('a long line scrolls inside the code block, not the panel; the block shows every line', codePanel.scrolls && codePanel.whole && codePanel.panelFits,
+      JSON.stringify(codePanel));
+    await cdp.eval(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.copiedCode = t; } } })`);
+    await cdp.eval(`document.querySelector('#panel figure.code .code-copy').click()`);
+    await wait(100);
+    const copied = await cdp.eval(`({ text: window.copiedCode, button: document.querySelector('#panel figure.code .code-copy').textContent })`);
+    check('Copy puts the code on the clipboard and says so', copied.text === rustCode.join('\n') && copied.button === 'Copied', JSON.stringify(copied));
+    await shot(cdp, 'code');
+    await view('outline');
+    await wait(300);
+    const codeOutlineView = await cdp.eval(`(() => { const o = document.getElementById('outline');
+      return { blocks: o.querySelectorAll('figure.code').length, copy: o.querySelectorAll('figure.code .code-copy').length, chips: o.querySelectorAll('code.ic').length }; })()`);
+    check('Outline shows the code block and the chips', codeOutlineView.blocks === 1 && codeOutlineView.copy === 1 && codeOutlineView.chips >= 4,
+      JSON.stringify(codeOutlineView));
+    await view('map');
+    await cdp.eval(`window.dispatchEvent(new Event('beforeprint'))`);
+    const codePrint = await cdp.eval(`(() => { const o = document.querySelector('.print-outline');
+      return { blocks: o.querySelectorAll('figure.code').length, copy: o.querySelectorAll('.code-copy').length, tokens: o.querySelectorAll('figure.code .tk-kw').length }; })()`);
+    await cdp.eval(`window.dispatchEvent(new Event('afterprint'))`);
+    check('the printed outline has the code, without a Copy button', codePrint.blocks === 1 && codePrint.copy === 0 && codePrint.tokens > 0, JSON.stringify(codePrint));
+    await cdp.eval('document.getElementById("studyBtn").click()');
+    await wait(200);
+    let codeFront = '';
+    for (let k = 0; k < 4; k++) {
+      codeFront = await cdp.eval(`document.querySelector('#study .sfront').textContent`);
+      if (codeFront === 'Method syntax') break;
+      await cdp.eval(`document.querySelector('#study [data-field="show-answer"]').click()`);
+      await wait(150);
+      await cdp.eval(`document.querySelector('#study [data-field="knew-it"]').click()`);
+      await wait(200);
+    }
+    await cdp.eval(`document.querySelector('#study [data-field="show-answer"]').click()`);
+    await wait(200);
+    const codeStudy = await cdp.eval(`(() => { const s = document.getElementById('study');
+      return { blocks: s.querySelectorAll('.sback figure.code').length, text: s.querySelector('.sback pre') && s.querySelector('.sback pre').textContent }; })()`);
+    check('Study shows the code on the back of the item’s card', codeFront === 'Method syntax' && codeStudy.blocks === 1 && codeStudy.text === rustCode.join('\n'),
+      codeFront + ' ' + JSON.stringify(codeStudy));
+    await press(cdp, 'Escape');
+    await wait(200);
+    await cdp.eval('document.getElementById("presentBtn").click()');
+    await wait(600);
+    let capLabel = '';
+    for (let k = 0; k < 6 && capLabel !== 'Method syntax'; k++) {
+      capLabel = await cdp.eval(`(document.querySelector('#caption h2') || {}).textContent || ''`);
+      if (capLabel !== 'Method syntax') { await press(cdp, 'ArrowRight'); await wait(600); }
+    }
+    const codeCaption = await cdp.eval(`document.querySelectorAll('#caption figure.code').length`);
+    check('Present shows the code under the item’s text', capLabel === 'Method syntax' && codeCaption === 1, capLabel + ' ' + codeCaption);
+    await shot(cdp, 'code-present');
+    // Long code: one scroller, the caption; scrolled to its end, the whole code block shows.
+    const longCode = await cdp.eval(`(() => { const c = document.getElementById('caption'), pre = c.querySelector('figure.code pre');
+      pre.append('\\n' + Array.from({ length: 60 }, (_, i) => 'line ' + i).join('\\n'));
+      c.scrollTop = c.scrollHeight;
+      const f = c.querySelector('figure.code').getBoundingClientRect(), r = c.getBoundingClientRect();
+      return { preScrolls: pre.scrollHeight > pre.clientHeight + 1, capScrolls: c.scrollHeight > c.clientHeight, endIn: f.bottom <= r.bottom + 1 }; })()`);
+    check('long code in Present: only the caption scrolls, and its end shows the whole block', !longCode.preScrolls && longCode.capScrolls && longCode.endIn,
+      JSON.stringify(longCode));
+    await shot(cdp, 'code-present-long');
+    await press(cdp, 'Escape');
+    await wait(300);
+
     // A formula typed into a map without KaTeX shows as written, with a word on how to see it as math.
     await open(cdp, page);
     const rootLabel = (await data()).nodes[0].label;
@@ -1199,6 +1446,52 @@ async function main() {
       return { katex: typeof katex, shown: w.querySelector('.sel').textContent, toast: document.getElementById('toast').textContent }; })()`);
     check('without KaTeX a formula shows as written, and the page says how to see it as math',
       hint.katex === 'undefined' && hint.shown.includes('Light $h\\nu$') && hint.toast.includes('rebuild'), JSON.stringify(hint));
+
+    // The panel's width: drag the bar between the map and the panel.
+    await open(cdp, page);
+    const widths = () => cdp.eval(`({ panel: document.getElementById('panel').getBoundingClientRect().width,
+      map: document.getElementById('map').getBoundingClientRect().width })`);
+    const base0 = await widths();
+    const bar = await cdp.eval(`(() => { const r = document.getElementById('splitter').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    await mouse(cdp, 'mousePressed', bar);
+    for (let i = 1; i <= 10; i++) { await mouse(cdp, 'mouseMoved', [bar[0] - 20 * i, bar[1]]); await wait(15); }
+    await mouse(cdp, 'mouseReleased', [bar[0] - 200, bar[1]]);
+    await wait(300);
+    const wider = await widths();
+    check('dragging the bar makes the panel wider and the map narrower, and the browser keeps the width',
+      Math.abs(wider.panel - base0.panel - 200) <= 4 && Math.abs(base0.map - wider.map - 200) <= 4 &&
+      Number(await cdp.eval('localStorage.getItem("doc-to-map:panel-width")')) === Math.round(wider.panel), JSON.stringify([base0, wider]));
+    await mouse(cdp, 'mousePressed', [bar[0] - 200, bar[1]], { clickCount: 2 });
+    await mouse(cdp, 'mouseReleased', [bar[0] - 200, bar[1]], { clickCount: 2 });
+    await wait(200);
+    check('a double click puts the panel back to its width', (await widths()).panel === base0.panel && !(await cdp.eval('localStorage.getItem("doc-to-map:panel-width")')));
+    await cdp.eval('document.getElementById("splitter").focus()');
+    await press(cdp, 'ArrowLeft');
+    check('← on the bar widens the panel', (await widths()).panel === base0.panel + 30);
+    await press(cdp, 'Enter');
+
+    // Pop out: the panel moves to its own window, follows the selection, and comes back.
+    await cdp.eval('(() => { const o = window.open; window.open = (...a) => (window.__pop = o.apply(window, a)); })()');
+    await cdp.eval('document.getElementById("popOut").click()');
+    await wait(400);
+    const popped = await cdp.eval(`(() => { const d = window.__pop && window.__pop.document;
+      return { inPop: !!(d && d.getElementById('panel')), inPage: !!document.getElementById('panel'),
+        map: document.getElementById('map').getBoundingClientRect().width, theme: d && d.documentElement.dataset.theme,
+        styled: d && getComputedStyle(d.getElementById('panel')).borderRadius }; })()`);
+    check('pop out moves the panel to its own window, styled, and the map takes the room',
+      popped.inPop && !popped.inPage && popped.map > base0.map + 300 && popped.theme === 'light' && popped.styled === '14px', JSON.stringify(popped));
+    await click(cdp, 'Calvin cycle');
+    check('the panel in its window follows the selection',
+      (await cdp.eval('window.__pop.document.querySelector("#panel h2").textContent')) === 'Calvin cycle');
+    await cdp.eval('window.__pop.document.querySelector(".popbar button").click()');
+    await wait(300);
+    check('Put back docks the panel and closes the window',
+      await cdp.eval('!!document.querySelector(".work > #panel") && window.__pop.closed && !document.querySelector(".app.panel-out")'));
+    await cdp.eval('document.getElementById("popOut").click()');
+    await wait(400);
+    await cdp.eval('window.__pop.close()');
+    await wait(400);
+    check('closing the window docks the panel too', await cdp.eval('!!document.querySelector(".work > #panel") && !document.querySelector(".app.panel-out")'));
 
     // Phone width.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });

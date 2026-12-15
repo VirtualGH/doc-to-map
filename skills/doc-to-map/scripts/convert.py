@@ -28,7 +28,7 @@ FORMATS = {".opml": "opml", ".xml": "opml", ".md": "md", ".markdown": "md", ".tx
 
 class Item:
     def __init__(self, label, line=None):
-        self.label, self.text, self.facts, self.kids = label, [], [], []
+        self.label, self.text, self.facts, self.kids, self.code = label, [], [], [], []
         self.line, self.box = line, None  # box: ' ' or 'x' for a checkbox bullet
         self.id = None
 
@@ -41,16 +41,42 @@ class Item:
 # ---------------------------------------------------------------- cleaning
 
 def plain(s):
-    """Inline Markdown or HTML -> plain text: links and wiki links keep their text."""
+    """Inline Markdown or HTML -> plain text: links and wiki links keep their text; `code` stays
+    as it is, in its backticks (the page shows it as code)."""
+    spans = []
+
+    def keep(piece):
+        spans.append(piece)
+        return f"\ue000{len(spans) - 1}\ue001"
+    s = _plain("".join(keep(piece) if code else piece for code, piece in _code_spans(s)))
+    return " ".join(re.sub("\ue000(\\d+)\ue001", lambda m: spans[int(m.group(1))], s).split())
+
+
+def _plain(s):
     s = re.sub(r"<[^>]+>", "", s)
     s = html.unescape(s)
     s = re.sub(r"!?\[\[([^\]|]+)\|([^\]]+)\]\]", r"\2", s)
     s = re.sub(r"!?\[\[([^\]]+)\]\]", r"\1", s)
     s = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", s)
     s = re.sub(r"(\*\*|__)(.+?)\1", r"\2", s)
-    s = re.sub(r"(?<![\w*])([*_])(?!\s)(.+?)(?<!\s)\1(?![\w*])", r"\2", s)
-    s = re.sub(r"`([^`]*)`", r"\1", s)
-    return " ".join(s.split())
+    return re.sub(r"(?<![\w*])([*_])(?!\s)(.+?)(?<!\s)\1(?![\w*])", r"\2", s)
+
+
+def _code_spans(s):
+    """s as [(is_code, piece)]: the `code` spans as written (the rules of dtm.split_math), and the rest."""
+    out, i, start = [], 0, 0
+    while i < len(s):
+        if s[i] != "`":
+            i += 1
+            continue
+        n = len(s[i:]) - len(s[i:].lstrip("`"))
+        end = dtm._close_code(s, i + n, n)
+        if end < 0:
+            i += n
+            continue
+        out += [(False, s[start:i]), (True, s[i:end + n])]
+        i = start = end + n
+    return out + [(False, s[start:])]
 
 
 def label_of(text):
@@ -102,7 +128,7 @@ HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 BULLET = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$")
 BOX = re.compile(r"^\[([ xX])\]\s+(.*)$")
 FACT = re.compile(r"^\*\*([^*]+?)(?::\*\*|\*\*:)\s*(.+)$")
-FENCE = re.compile(r"^\s*(```|~~~)")
+FENCE = re.compile(r"^(\s*)(`{3,}|~{3,})\s*([^`]*)$")
 
 
 def read_md(path, stem):
@@ -119,7 +145,7 @@ def read_md(path, stem):
     bullets = []                # (indent, item): the open bullets under the last heading
     current = top               # where a paragraph goes
     para = []                   # the paragraph being read
-    fenced = False
+    fence = None                # the open code block: (marker, indent, lang, lines)
     after_blank = False         # a blank line came before this one
 
     def flush():
@@ -137,10 +163,28 @@ def read_md(path, stem):
     for n in range(i, len(lines)):
         raw = lines[n].expandtabs(4)
         lineno = n + 1
-        if FENCE.match(raw):
-            fenced = not fenced
+        f = FENCE.match(raw)
+        if fence:
+            marker, indent, lang, body = fence
+            if f and f.group(2)[0] == marker[0] and len(f.group(2)) >= len(marker) and not f.group(3).strip():
+                code = "\n".join(body).strip("\n")
+                if code.strip() and len(current.code) < dtm.CODE_MAX:
+                    current.code.append({"lang": lang, "text": code})
+                fence = None
+            else:
+                body.append(dtm._dedent(lines[n].rstrip(), indent))
             continue
-        if fenced:
+        if f:
+            # A fenced block is the code of the item the text goes to: as for text, after a blank
+            # line and not indented under a bullet, the heading's.
+            flush()
+            if after_blank:
+                while bullets and len(f.group(1)) <= bullets[-1][0]:
+                    bullets.pop()
+                current = bullets[-1][1] if bullets else heads[-1][1]
+            after_blank = False
+            lang = re.split(r"[\s,{]", f.group(3).strip(), maxsplit=1)[0].lower()
+            fence = (f.group(2), len(f.group(1)), lang if dtm.CODE_LANG_RE.match(lang) else "", [])
             continue
         if not raw.strip():
             flush()
@@ -232,6 +276,8 @@ def to_data(root, title, source, fmt, preset, lang, map_id=None, built=None):
             n["text"] = "\n".join(it.text)
         if it.facts:
             n["facts"] = [[k or "·", v or "·"] for k, v in it.facts]
+        if it.code:
+            n["code"] = it.code
         if it.box is not None:
             if kind:
                 n["kind"] = kind

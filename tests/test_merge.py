@@ -212,6 +212,16 @@ class MergeTest(unittest.TestCase):
         self.assertIn("From the source: 0 new, 1 updated, 0 moved, 0 removed.", merge.report(new, info, "m.map.html", "m.bak"))
         self.assertStable(new)
 
+    def test_changed_code_counts_as_updated(self):
+        data = build(replace(BASE, "    - Rubisco {#rubisco} :: The enzyme.\n",
+                             "    - Rubisco {#rubisco} :: The enzyme.\n      ```python\n      fix(co2)\n      ```\n"))
+        self.assertStable(data)
+        text = replace(base_text(data), "fix(co2)", "fix(co2, rubp)")
+        new, info = refresh(data, text)
+        self.assertEqual(node(new, "rubisco")["code"], [{"lang": "python", "text": "fix(co2, rubp)"}])
+        self.assertEqual(new["refresh"]["updated"], {"rubisco": {"code": [{"lang": "python", "text": "fix(co2)"}]}})
+        self.assertStable(new)
+
     def test_edited_field_is_kept_and_a_source_change_under_it_is_a_conflict(self):
         data = edit(build(), "light", label="Light stage")
         same, _ = refresh(data, base_text(data))

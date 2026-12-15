@@ -1,39 +1,45 @@
 /* The library page (library.py), on top of style.css: its colours, fonts and buttons. */
 body:has(.lib) { overflow: auto; }
-.lib { max-width: 1180px; margin: 0 auto; padding: 20px 20px 40px; display: grid; gap: 18px; }
+.lib { max-width: 1180px; margin: 0 auto; padding: 24px 20px 48px; display: grid; gap: 22px; }
 .libtop { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .libtop h1 { margin: 0; }
 .lib #search {
-  width: 100%; height: 40px; padding: 0 12px; font: 400 16px/1.5 var(--font-body); color: var(--ink);
-  background: var(--surface); border: 1px solid var(--line); border-radius: 2px;
+  width: 100%; height: 44px; padding: 0 16px; font: 400 16px/1.5 var(--font-body); color: var(--ink);
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-1);
 }
 .lib #search::placeholder { color: var(--muted); }
-.lib h2 { margin: 0 0 8px; font-size: 18px; }
+.lib h2 { margin: 0 0 8px; font-size: 18px; letter-spacing: -.01em; }
 .lib .note { margin: 0 0 8px; color: var(--muted); }
-.lib a { color: var(--link); }
-.results, .libpart { display: grid; gap: 4px; }
+.lib a { color: var(--link); text-underline-offset: 3px; }
+.results, .libpart { display: grid; gap: 6px; }
 .results ul, .ideas, .ideas ul { margin: 0; padding: 0; list-style: none; }
-.results li { padding: 6px 0; border-bottom: 1px solid var(--surface); }
+.results li { padding: 8px 0; border-bottom: 1px solid var(--hairline); }
 .results li p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
 .results small, .ideas small { color: var(--muted); }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
 .card {
-  display: grid; align-content: start; gap: 8px; padding: 14px; background: var(--surface);
-  border: 1px solid var(--line); border-radius: 2px;
+  display: grid; align-content: start; gap: 8px; padding: 16px 18px; background: var(--bg);
+  border: 1px solid var(--hairline); border-radius: var(--r-lg); box-shadow: var(--shadow-1);
+  transition: box-shadow .15s, border-color .15s;
 }
-.card h3 { margin: 0; font-size: 17px; }
+.card:hover { border-color: var(--line); box-shadow: var(--shadow-2); }
+.card h3 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
 .card .sub { margin: 0; color: var(--muted); font-size: 14px; }
 .card dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; font-size: 13px; }
 .card dt { color: var(--muted); font: 700 11px/1.9 var(--font-mono); text-transform: uppercase; letter-spacing: .04em; }
 .card dd { margin: 0; overflow-wrap: anywhere; }
-.meter { display: grid; gap: 3px; font-size: 13px; }
-.meter .track { height: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
-.meter .fill { display: block; height: 100%; background: var(--done); }
+.meter { display: grid; gap: 4px; font-size: 13px; }
+.meter .track { height: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-pill); overflow: hidden; }
+.meter .fill { display: block; height: 100%; background: var(--done); border-radius: var(--r-pill); }
 .card .asks { margin: 0; font-size: 13px; color: var(--accent); font-weight: 700; }
-.ideas { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
-.ideas > li { padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--surface); }
+.ideas { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.ideas > li {
+  padding: 12px 14px; background: var(--bg); border: 1px solid var(--hairline); border-left: 3px solid var(--accent);
+  border-radius: var(--r-md); box-shadow: var(--shadow-1);
+}
 .ideas ul { margin-top: 4px; display: grid; gap: 2px; font-size: 14px; }
 .lib .credit { margin: 0; font-size: 13px; }
 @media (max-width: 600px) {
-  .lib { padding: 14px 12px 30px; }
+  .lib { padding: 16px 14px 32px; }
 }
+@media (prefers-reduced-motion: reduce) { .card { transition: none; } }

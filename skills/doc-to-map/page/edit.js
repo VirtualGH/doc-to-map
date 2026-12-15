@@ -148,7 +148,22 @@ const Edit = (() => {
       if (!ids.has(x.node)) throw fail('broken', 'a request to Claude would point nowhere.');
     });
     if (data.answered && !(data.answered.items || []).every((x) => ids.has(x))) throw fail('broken', 'an answer would point nowhere.');
+    (data.answers || []).forEach((a) => {
+      if (!ids.has(a.node)) throw fail('broken', 'a typed answer would point nowhere.');
+    });
     return data;
+  }
+
+  // The typed answers on items that go, and what Claude graded among them (keep_answers in dtm.py).
+  function dropTyped(d, ids) {
+    if (!Array.isArray(d.answers)) return;
+    d.answers = d.answers.filter((a) => !ids.has(a.node));
+    if (!d.answers.length) delete d.answers;
+    if (d.graded) {
+      const kept = new Set((d.answers || []).map((a) => a.id));
+      const left = (d.graded.ids || []).filter((x) => kept.has(x));
+      if (left.length) d.graded = Object.assign({}, d.graded, { ids: left }); else delete d.graded;
+    }
   }
 
   // ---------------------------------------------------------------- the inbox
@@ -452,6 +467,7 @@ const Edit = (() => {
     dropLinks(d, ids);
     if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => !ids.has(x.node));
     dropAnswered(d, ids);
+    dropTyped(d, ids);
     if (d.study) ids.forEach((x) => { delete d.study[x]; });
     dropPositions(d, ids);
     if (d.view && Array.isArray(d.view.collapsed)) d.view.collapsed = d.view.collapsed.filter((x) => !ids.has(x));
@@ -490,6 +506,7 @@ const Edit = (() => {
     dropLinks(d, new Set([n.id]));
     if (Array.isArray(d.inbox)) d.inbox = d.inbox.filter((x) => x.node !== n.id);
     dropAnswered(d, new Set([n.id]));
+    dropTyped(d, new Set([n.id]));
     if (d.study) delete d.study[n.id];
     dropPositions(d, inside.map((c) => c.id).concat([n.id]));
     if (d.view && Array.isArray(d.view.collapsed)) d.view.collapsed = d.view.collapsed.filter((x) => x !== n.id);
@@ -516,6 +533,13 @@ const Edit = (() => {
     const d = copy(data);
     delete d.refresh;
     delete d.answered;
+    return d;
+  }
+
+  // Done with the message about Claude's grades (/doc-to-map study): the grades stay on the answers.
+  function clearGraded(data) {
+    const d = copy(data);
+    delete d.graded;
     return d;
   }
 
@@ -847,6 +871,10 @@ const Edit = (() => {
     const linksAdded = (data.links || []).filter((l) => l.origin === 'user').map(linkLine);
     const linksRemoved = (data.removedLinks || []).map((r) => linkLine(r) + (r.suggested ? ' (Claude\'s suggestion)' : ''));
     const asks = (data.inbox || []).map((x) => '- @' + x.id + ' on ' + refId(x.node) + ': ' + q(x.ask));
+    const waiting = (data.answers || []).filter((a) => !a.grade);
+    const onItems = new Set(waiting.map((a) => a.node)).size;
+    const toGrade = waiting.length ? ['- ' + waiting.length + ' typed answer' + (waiting.length === 1 ? '' : 's') + ' on ' +
+      onItems + ' item' + (onItems === 1 ? '' : 's')] : [];
 
     const meta = data.meta || {};
     const out = ['Changes in the doc-to-map map ' + q(meta.title)];
@@ -860,7 +888,8 @@ const Edit = (() => {
     const sections = [['Preset changed by the user', preset], ['Added by the user', added], ['Changed by the user', changed], ['Moved by the user', moved],
       ['Reordered by the user', reordered], ['Removed by the user', removed], ['Notes by the user', notes],
       ['Links added by the user', linksAdded], ['Links removed by the user', linksRemoved],
-      ['Requests to Claude (answer them with /doc-to-map ask)', asks]];
+      ['Requests to Claude (answer them with /doc-to-map ask)', asks],
+      ['Answers to grade (grade them with /doc-to-map study)', toGrade]];
     if (sections.some((s) => s[1].length)) {
       sections.forEach(([title, lines]) => { if (lines.length) out.push('', title + ':', ...lines); });
     } else {
@@ -928,7 +957,7 @@ const Edit = (() => {
     EditError, MESSAGES, History, TRACKED, FIELDS, MAX_LABEL, LINK_TYPES, UNDIRECTED, MAX_LINK_LABEL,
     copy, check, addChild, addSibling, update, remove, dissolve, move, setSide, setPosition, resetPositions,
     setLayout, setAngle, setColor, setPreset, COLORS, LAYOUTS, addLink, updateLink, removeLink, acceptLink, sameLink,
-    clearRefresh, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash,
+    clearRefresh, clearGraded, resolveConflict, adopt, changesText, blockJson, readPage, pageText, diskState, hash,
     ask, unask, ASK_MAX
   };
 })();

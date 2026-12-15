@@ -18,6 +18,8 @@ const THEMES = {
 const BRANCHES = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => '--b' + i);
 const TONES = ['--done', '--todo', '--open', '--parked', '--blocked', '--closed', '--risk'];
 const TAGS = ['--tag-added', '--tag-updated', '--tag-moved', '--tag-check'];
+const CODE_TOKENS = ['--tk-com', '--tk-str', '--tk-num', '--tk-kw', '--tk-ty', '--tk-fn', '--tk-at'];
+const INLINE_CODE = (under) => 'color-mix(in srgb, var(--ink) var(--chip), var(' + under + '))'; // code.ic in style.css
 const CVD_MIN = 7;     // CIEDE2000 between any two branch colours, for each kind of colour blindness
 const NORMAL_MIN = 15; // and with normal colour vision
 
@@ -59,7 +61,32 @@ for (const theme of Object.keys(THEMES)) {
     need('--accent', '--bg', 4.5, 'accent text (a selected link label) on the board');
     need('--on-accent', '--accent', 4.5, 'text on a pressed button');
     need('--open', '--bg', 4.5, 'red text (a contradiction label) on the board');
+    need('--ink', '--canvas', 7, 'the title on the page background');
+    need('--muted', '--canvas', 4.5, 'muted text on the page background');
+    need('--accent', '--canvas', 4.5, 'accent text (Unsaved changes) on the page background');
     TAGS.forEach((t) => need('--tag-ink', t, 4.5, 'tag text on ' + t));
+    assert.deepStrictEqual(fails, []);
+  });
+
+  test(theme + ': code blocks and inline code', () => {
+    const p = tokens(theme);
+    const fails = [];
+    const need = (a, b, min, what) => {
+      const r = ratio(p, a, b);
+      if (r < min) fails.push(what + ' ' + r.toFixed(2) + ' < ' + min);
+    };
+    need('var(--code-ink)', 'var(--code-bg)', 7, 'plain code');
+    CODE_TOKENS.forEach((t) => need('var(' + t + ')', 'var(--code-bg)', 4.5, t + ' in a code block'));
+    need('var(--muted)', 'var(--code-bg)', 4.5, 'the language and Copy on a code block');
+    need('var(--ink)', 'var(--code-bg)', 4.5, 'Example on a code block');
+    need('var(--accent)', 'var(--code-bg)', 3, 'an example\'s edge and the focus ring in a code block');
+    need('var(--ink)', INLINE_CODE('--bg'), 7, 'inline code on the board and in the panel');
+    need('var(--ink)', INLINE_CODE('--surface'), 7, 'inline code on a study card');
+    BRANCHES.forEach((b) => {
+      const pb = tokens(theme, b);
+      const r = ratio(pb, BRANCH_TEXT, 'color-mix(in srgb, var(--ink) var(--chip), ' + BRANCH_FILL + ')');
+      if (r < 7) fails.push(b + ' inline code in a branch box ' + r.toFixed(2) + ' < 7');
+    });
     assert.deepStrictEqual(fails, []);
   });
 
@@ -74,6 +101,8 @@ for (const theme of Object.keys(THEMES)) {
     need('var(--line)', 'var(--surface)', 3, 'borders on the panel');
     need('var(--accent)', 'var(--bg)', 3, 'focus ring on the board');
     need('var(--accent)', 'var(--surface)', 3, 'focus ring on the panel');
+    need('var(--line)', 'var(--canvas)', 3, 'borders on the page background');
+    need('var(--accent)', 'var(--canvas)', 3, 'focus ring on the page background');
     need('var(--ink)', 'var(--bg)', 3, 'the root border');
     TONES.forEach((t) => {
       need('var(' + t + ')', 'var(--bg)', 3, t + ' on the board');

@@ -17,5 +17,14 @@
   ["Only $", [{"text": "Only $"}]],
   ["\\frac{a}{b} without dollars", [{"text": "\\frac{a}{b} without dollars"}]],
   ["$\\frac{a}{b}$ {braces}", [{"tex": "\\frac{a}{b}", "display": false, "src": "$\\frac{a}{b}$"}, {"text": " {braces}"}]],
+  ["Use `$x:expr` here", [{"text": "Use "}, {"code": "$x:expr", "src": "`$x:expr`"}, {"text": " here"}]],
+  ["`a` and $b$", [{"code": "a", "src": "`a`"}, {"text": " and "}, {"tex": "b", "display": false, "src": "$b$"}]],
+  ["`` a`b ``", [{"code": "a`b", "src": "`` a`b ``"}]],
+  ["``x` y``", [{"code": "x` y", "src": "``x` y``"}]],
+  ["it`s odd", [{"text": "it`s odd"}]],
+  ["`\\$5`", [{"code": "$5", "src": "`\\$5`"}]],
+  ["`a\nb`", [{"text": "`a\nb`"}]],
+  ["$a`b$ `c`", [{"tex": "a`b", "display": false, "src": "$a`b$"}, {"text": " "}, {"code": "c", "src": "`c`"}]],
+  ["` `", [{"code": " ", "src": "` `"}]],
   ["", []]
 ]

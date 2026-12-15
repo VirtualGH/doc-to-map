@@ -38,3 +38,6 @@ Links removed by the user:
 Requests to Claude (answer them with /doc-to-map ask):
 - @a1 on #light "Light reactions": "Give an \"example\""
 - @a2 on #root "Photosynthesis": "What's missing?"
+
+Answers to grade (grade them with /doc-to-map study):
+- 2 typed answers on 1 item

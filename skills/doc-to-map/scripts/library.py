@@ -66,7 +66,7 @@ def entry(data, href):
         text = " ".join((n.get("text") or "").split())
         return text if len(text) <= SNIPPET else text[:SNIPPET - 1].rstrip() + "…"
 
-    cards = sum(1 for n in nodes if n is not root and (n.get("quiz") or n.get("text") or n.get("list")
+    cards = sum(1 for n in nodes if n is not root and (n.get("quiz") or n.get("text") or n.get("code") or n.get("list")
                                                        or n.get("facts") or n["id"] in kids))
     meta = data["meta"]
     return {

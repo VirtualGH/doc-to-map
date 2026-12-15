@@ -1,8 +1,8 @@
 """Join doc-to-map maps into a new one: a new root with the title, each map's root as a branch,
 in the order given. Everything is kept: items, notes, kinds, statuses, tags, edits, questions,
-links, study progress, requests, folds and offsets. Ids get a prefix per map (m1-, m2-...); the
-sources are listed in order (the same file once), their anchors renumbered, with paths relative
-to the new map. The maps given stay as they are. No Claude tokens.
+links, study progress, typed answers, requests, folds and offsets. Ids get a prefix per map
+(m1-, m2-...); the sources are listed in order (the same file once), their anchors renumbered,
+with paths relative to the new map. The maps given stay as they are. No Claude tokens.
 
 Usage: join.py <map.html> <map.html> [...] -o <out.map.html> [--title <text>] [--preset <name>] [--force]
 """
@@ -32,7 +32,10 @@ def _fit(nid, used):
 
 
 def source_name(name, map_folder, out_folder):
-    """A source's name for the joined map: its path from the new map's folder, so a refresh finds it."""
+    """A source's name for the joined map: its path from the new map's folder, so a refresh finds it.
+    A web address stays as it is."""
+    if dtm.WEB_RE.match(name):
+        return name
     try:
         rel = os.path.relpath(os.path.join(map_folder, name), out_folder)
     except ValueError:  # another drive
@@ -75,7 +78,7 @@ def join(maps, out_path, title, preset=None, today=None):
     if topic:
         nodes[0]["origin"] = "claude"
     used = {ROOT_ID}
-    links, study, inbox, removed, removed_links = [], {}, [], [], []
+    links, study, inbox, answers, removed, removed_links = [], {}, [], [], [], []
     view = {}
     cleared = {"kinds": {}, "statuses": {}}
     report = {"maps": [], "cleared": cleared, "sources": sources}
@@ -109,6 +112,8 @@ def join(maps, out_path, title, preset=None, today=None):
         study.update({ids[nid]: v for nid, v in (d.get("study") or {}).items() if nid in ids})
         for x in d.get("inbox") or []:
             inbox.append(dict(x, id=f"a{len(inbox) + 1}", node=ids[x["node"]]))
+        for x in d.get("answers") or []:
+            answers.append(dict(x, id=f"t{len(answers) + 1}", node=ids[x["node"]]))
         for r in d.get("removed") or []:
             removed.append(dict(r, **{key: moved(r[key]) for key in ("id", "parent", "into") if r.get(key)}))
         for r in d.get("removedLinks") or []:
@@ -140,6 +145,8 @@ def join(maps, out_path, title, preset=None, today=None):
     }
     data = {"format": dtm.FORMAT, "version": dtm.SCHEMA, "meta": meta, "preset": chosen,
             "nodes": nodes, "links": links, "inbox": inbox, "study": study, "view": view}
+    if answers:
+        data["answers"] = answers[-dtm.ANSWERS_MAX:]
     if removed:
         data["removed"] = removed
     if removed_links:

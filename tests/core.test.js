@@ -265,6 +265,63 @@ test('growOf and angleOf', () => {
 test('hay collects the searchable text', () => {
   const h = Core.hay({ label: 'Rubisco', text: 'Fixes CO2', list: ['Enzyme'], facts: [['Where', 'Stroma']], tags: ['Exam'] });
   assert.strictEqual(h, 'rubisco fixes co2 enzyme where stroma exam');
+  assert.ok(Core.hay({ label: 'Area', code: [{ lang: 'rust', text: 'fn area(&self)' }] }).includes('fn area(&self)'), 'and the code');
+});
+
+// ---------------------------------------------------------------- code
+
+const tokens = (code, lang) => Core.highlight(code, lang).filter(([c]) => c).map(([c, s]) => c + ':' + s);
+
+test('highlight: Rust', () => {
+  const code = '#[derive(Debug)]\nstruct Rectangle {\n    width: u32, // px\n}\n' +
+    'impl Rectangle {\n    fn area(&self) -> u32 { self.width * self.height }\n}\n' +
+    'enum IpAddr { V4(u8, u8, u8, u8), V6(String) }\n' +
+    'fn main() {\n    let s: &\'static str = r#"say "hi""#;\n    let c = \'x\';\n    let b = b\'\\n\';\n' +
+    '    /* outer /* inner */ still */\n    const MAX_POINTS: u32 = 100_000;\n    println!("{}", Some(1.5e3f64));\n}';
+  assert.deepStrictEqual(tokens(code, 'rust'), [
+    'at:#[derive(Debug)]', 'kw:struct', 'ty:Rectangle', 'ty:u32', 'com:// px',
+    'kw:impl', 'ty:Rectangle', 'kw:fn', 'fn:area', 'kw:self', 'ty:u32', 'kw:self', 'kw:self',
+    'kw:enum', 'ty:IpAddr', 'ty:V4', 'ty:u8', 'ty:u8', 'ty:u8', 'ty:u8', 'ty:V6', 'ty:String',
+    'kw:fn', 'fn:main', 'kw:let', 'at:\'static', 'ty:str', 'str:r#"say "hi""#', 'kw:let', 'str:\'x\'', 'kw:let', 'str:b\'\\n\'',
+    'com:/* outer /* inner */ still */', 'kw:const', 'num:MAX_POINTS', 'ty:u32', 'num:100_000',
+    'fn:println!', 'str:"{}"', 'ty:Some', 'num:1.5e3f64'
+  ]);
+  assert.deepStrictEqual(tokens('a != b; x..10', 'rust'), ['num:10'], 'a != b is no macro, and a range is no float');
+});
+
+test('highlight: other languages, and plain text as it is', () => {
+  assert.deepStrictEqual(tokens('@cache\ndef f(x=None):\n    return f"{x}" + """doc\n"""  # note', 'python'),
+    ['at:@cache', 'kw:def', 'fn:f', 'num:None', 'kw:return', 'str:f"{x}"', 'str:"""doc\n"""', 'com:# note']);
+  assert.deepStrictEqual(tokens('[package]\nname = "hello" # crate\nedition = 2021', 'toml'),
+    ['ty:[package]', 'at:name', 'str:"hello"', 'com:# crate', 'at:edition', 'num:2021']);
+  assert.deepStrictEqual(tokens('const n = `a ${b}`; // c', 'js'), ['kw:const', 'str:`a ${b}`', 'com:// c']);
+  assert.deepStrictEqual(tokens('echo "$HOME" $PATH # c', 'bash'), ['str:"$HOME"', 'at:$PATH', 'com:# c']);
+  assert.deepStrictEqual(tokens('{"a": 1, "b": "c"}', 'json'), ['at:"a"', 'num:1', 'at:"b"', 'str:"c"']);
+  assert.deepStrictEqual(tokens('SELECT name FROM t -- c', 'sql'), ['kw:SELECT', 'kw:FROM', 'com:-- c']);
+  assert.deepStrictEqual(tokens('#include <stdio.h>\nint x = 0;', 'c'), ['at:#include <stdio.h>', 'ty:int', 'num:0']);
+  assert.deepStrictEqual(tokens('if x { return "s" } // c', 'nim'), ['kw:if', 'kw:return', 'str:"s"', 'com:// c'], 'generic rules');
+  assert.deepStrictEqual(Core.highlight('$ cargo run\nerror[E0382]: borrow of moved value: `s1`', 'console'),
+    [['', '$ cargo run\nerror[E0382]: borrow of moved value: `s1`']]);
+  assert.deepStrictEqual(Core.highlight('', 'rust'), []);
+});
+
+test('highlight keeps every character, in order, whatever the input', () => {
+  const samples = ['fn f<\'a>(x: &\'a str) -> &\'a str { x }', 'r##"a"# b"##', '/* open', '"open', 'b"bytes"', '\'', '#[open',
+    'x = 1e', '0xffu8 0b1010 0o17', 'a\tb\r\nc', '`', '@', '$', '[', 'émoji 😀 \'😀\''];
+  const langs = ['rust', 'python', 'js', 'go', 'c', 'java', 'bash', 'toml', 'yaml', 'json', 'sql', '', 'nim', 'text'];
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const chars = 'abfnrsx019_ \n\t"\'`#/*[]{}()!@$:=.-<>\\😀';
+  for (let k = 0; k < 300; k++) {
+    let s = '';
+    for (let j = 0; j < 40; j++) s += chars[Math.floor(rnd() * chars.length)];
+    samples.push(s);
+  }
+  samples.forEach((s) => langs.forEach((lang) => {
+    const parts = Core.highlight(s, lang);
+    assert.strictEqual(parts.map((p) => p[1]).join(''), s, lang + ': ' + JSON.stringify(s));
+    parts.forEach(([c, t]) => assert.ok(t && (c === '' || Core.CODE_CLASSES.includes(c)), lang + ': ' + JSON.stringify(s)));
+  }));
 });
 
 // ---------------------------------------------------------------- Right-hand tree, Org chart, Timeline, Fishbone
@@ -379,4 +436,103 @@ test('formulas: splitMath follows the shared cases; paras keeps a $$ formula who
   assert.strictEqual(Core.hasMath('From $20 to $30'), false);
   assert.strictEqual(Core.hasMath(null), false);
   assert.deepStrictEqual(Core.paras('a\n$$\nx\n$$\nb\n\nc $$ open\nd'), ['a', '$$\nx\n$$', 'b', 'c $$ open', 'd']);
+});
+
+test('webLink: a web source page, at its heading; nothing for files or other schemes', () => {
+  const sources = [{ id: 's1', name: 'https://doc.rust-lang.org/book/', type: 'web' },
+    { id: 's2', name: 'notes.pdf', type: 'pdf' }, { id: 's3', name: 'javascript:alert(1)//', type: 'web' }];
+  assert.strictEqual(Core.webLink(sources, null), 'https://doc.rust-lang.org/book/');
+  assert.strictEqual(Core.webLink(sources, { s: 's1', url: 'ch04-01.html' }), 'https://doc.rust-lang.org/book/ch04-01.html');
+  assert.strictEqual(Core.webLink(sources, { url: 'ch04-01.html', heading: 'Stack-only data: Copy' }),
+    'https://doc.rust-lang.org/book/ch04-01.html#:~:text=Stack%2Donly%20data%3A%20Copy');
+  assert.strictEqual(Core.webLink(sources, { s: 's2', page: 3 }), null);
+  assert.strictEqual(Core.webLink(sources, { s: 's3' }), null);
+  assert.strictEqual(Core.webLink([], null), null);
+  assert.strictEqual(Core.webLink([{ id: 's1', name: 'https://x.org/a.html', type: '' }], null), 'https://x.org/a.html');
+});
+
+// Semantic zoom names. Sizes per step like the page's: 15px, 13px, 12px, then 12px cut short.
+const NAME_STEPS = [[15, 30], [13, 24], [12, 16], [12, 10]];
+const nameSizes = (label, root) => (root ? [[label.length * 10 + 28, 31]] :
+  NAME_STEPS.map(([px, ch]) => [Math.min(label.length, ch) * px * 0.6 + 20, Math.round(px * 1.3) + 6]));
+const nameOverlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+function nameBoxes(names, plan, z) {
+  return names.filter((n) => plan.get(n.id)).map((n) => {
+    const p = plan.get(n.id), [w, h] = n.sizes[p.size];
+    return [n.ax * z + p.dx, n.ay * z + p.dy, w, h, n.id];
+  });
+}
+// The names the page asks for: the root and the shown branches, each with its block.
+function namesOf(t) {
+  const blocks = new Map();
+  t.shown.forEach((m) => {
+    if (!m.branch) return;
+    const b = blocks.get(m.branch) || [Infinity, Infinity, -Infinity, -Infinity];
+    blocks.set(m.branch, [Math.min(b[0], m.tx), Math.min(b[1], m.ty - m.h / 2), Math.max(b[2], m.tx + m.w), Math.max(b[3], m.ty + m.h / 2)]);
+  });
+  return t.shown.filter((n) => n.depth <= 1).map((n) => ({
+    id: n.id, root: !n.depth, ax: n.tx + n.w / 2, ay: n.ty, block: blocks.get(n) || null, sizes: nameSizes('Name of ' + n.id, !n.depth)
+  }));
+}
+
+test('far names: with room, each sits centred on its own place at full size', () => {
+  const names = [
+    { id: 'r', root: true, ax: 0, ay: 0, sizes: [[120, 31]] },
+    { id: 'a', ax: 1000, ay: -400, block: [900, -500, 1400, -300], sizes: nameSizes('Alpha') },
+    { id: 'b', ax: -1000, ay: 400, block: [-1400, 300, -900, 500], sizes: nameSizes('Beta') }
+  ];
+  const plan = Core.farNames(names, 0.3);
+  names.forEach((n) => {
+    const p = plan.get(n.id), [w, h] = n.sizes[0];
+    assert.deepStrictEqual(p, { size: 0, dx: -w / 2, dy: -h / 2 }, n.id);
+  });
+});
+
+test('far names: a crowded name slides inside its own block, then gets smaller, and is left out last', () => {
+  const r = { id: 'r', root: true, ax: -4000, ay: 0, sizes: [[120, 31]] };
+  // b sits right on a's place: it moves to the free part of its block (to the right).
+  const a = { id: 'a', ax: 400, ay: 0, block: [380, -20, 420, 20], sizes: nameSizes('Alpha branch') };
+  const b = { id: 'b', ax: 400, ay: 0, block: [380, -20, 1400, 20], sizes: nameSizes('Beta branch') };
+  let plan = Core.farNames([r, a, b], 0.25);
+  let boxes = nameBoxes([r, a, b], plan, 0.25);
+  assert.strictEqual(boxes.length, 3);
+  assert.ok(plan.get('b').dx > plan.get('a').dx, JSON.stringify([...plan]));
+  boxes.forEach((p, i) => boxes.slice(i + 1).forEach((q) => assert.ok(!nameOverlap(p, q), p[4] + ' covers ' + q[4])));
+  // A block with just room for the short form: the name takes a smaller step.
+  const c = { id: 'c', ax: 0, ay: 60, block: [-10, 50, 10, 70], sizes: nameSizes('A rather long branch name') };
+  const wall = (id, x, y) => ({ id, ax: x, ay: y, block: [x, y, x, y], sizes: [[200, 200]] });
+  const walls = [wall('w1', -700, 60), wall('w2', 700, 60)]; // 150px apart on screen
+  plan = Core.farNames([{ id: 'r', root: true, ax: 0, ay: -4000, sizes: [[120, 31]] }, ...walls, c], 0.25);
+  assert.ok(plan.get('c') && plan.get('c').size > 0, JSON.stringify(plan.get('c')));
+  // No room at all: left out, and the same every time.
+  const d = { id: 'd', ax: 0, ay: 0, block: [-1, -1, 1, 1], sizes: [[500, 400]] };
+  const big = { id: 'big', root: true, ax: 0, ay: 0, sizes: [[2000, 2000]] };
+  plan = Core.farNames([big, d], 0.25);
+  assert.strictEqual(plan.get('d'), null);
+  assert.deepStrictEqual([...Core.farNames([big, d], 0.25)], [...plan]);
+});
+
+test('far names: every layout at 10–45% zoom, open or folded: every name shows, none overlap, the root keeps its centre', () => {
+  const spec = (folded) => {
+    const list = [['r', null]];
+    for (let b = 1; b <= 9; b++) {
+      list.push(['b' + b, 'r', folded ? { closed: true } : {}]);
+      for (let i = 1; i <= 4 + (b * 5) % 9; i++) list.push(['b' + b + 'i' + i, 'b' + b]);
+    }
+    return list;
+  };
+  [false, true].forEach((folded) => Core.LAYOUTS.forEach((mode) => {
+    const t = sized(Core.buildTree(data(spec(folded))));
+    const res = Core.layout(t, false, { mode });
+    const names = namesOf(Object.assign({}, t, { shown: res.shown }));
+    [0.45, 0.3, 0.2, 0.15, 0.1].forEach((z) => {
+      const plan = Core.farNames(names, z);
+      const boxes = nameBoxes(names, plan, z);
+      boxes.forEach((p, i) => boxes.slice(i + 1).forEach((q) => assert.ok(!nameOverlap(p, q), mode + (folded ? ' folded' : '') + ' at ' + z + ': ' + p[4] + ' covers ' + q[4])));
+      const root = names.find((n) => n.root);
+      assert.deepStrictEqual(plan.get(root.id), { size: 0, dx: -root.sizes[0][0] / 2, dy: -root.sizes[0][1] / 2 }, mode);
+      assert.ok(boxes.length === names.length, mode + (folded ? ' folded' : '') + ' at ' + z + ': ' + (names.length - boxes.length) + ' left out');
+      assert.deepStrictEqual([...Core.farNames(names, z)], [...plan], mode + ': the same plan twice');
+    });
+  }));
 });
