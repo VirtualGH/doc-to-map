@@ -16,8 +16,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPTS = path.join(ROOT, 'plugins', 'doc-to-map', 'skills', 'doc-to-map', 'scripts');
 const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const OUT = path.resolve(process.argv[2] || path.join(ROOT, 'examples', 'demo.gif'));
-const W = 1440, H = 900;          // the browser viewport
-const GIF_W = 1200, FPS = 10;     // the GIF
+// GitHub shows the README GIF about 830px wide: a narrow viewport, kept at its own width in the
+// GIF, keeps the text close to its real size (1440px made it about 58%).
+const W = 1024, H = 800;          // the browser viewport
+const GIF_W = W, FPS = 10;        // the GIF
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function findChrome() {
@@ -208,18 +210,18 @@ async function main() {
     await wait(1300);
     await cdp.eval(`location.hash = 'method-syntax'`);     // the match selected and brought into view
     await wait(600);
-    await wheelTo(cdp, 1, await centre(cdp, nodeEl('Method Syntax')));   // zoom in on it
+    await wheelTo(cdp, 1.3, await centre(cdp, nodeEl('Method Syntax')));   // zoom in on it
     await wait(300);
     await clickAt(cdp, nodeEl('Method Syntax'));           // the panel: the text and the code, coloured
-    await wait(2800);
+    await wait(3800);
     await clickAt(cdp, buttonEl('Focus'));                 // focus mode
     await wait(1800);
     await clickAt(cdp, buttonEl('Focus'));
     await wait(500);
     await clickAt(cdp, buttonEl('Present'));               // present, one item at a time, with its code
-    await wait(2600);
+    await wait(3400);
     await press(cdp, 'ArrowRight');
-    await wait(2200);
+    await wait(3000);
     await press(cdp, 'Escape');
     await wait(700);
     await clickAt(cdp, `document.getElementById('search')`);
