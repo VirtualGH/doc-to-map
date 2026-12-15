@@ -137,7 +137,7 @@ Measured on 2026-12-09: one run each, in a new headless Claude Code session (`cl
 
 - Each figure includes starting a new session (about $0.05 on Opus, $0.03 on Sonnet). Inside a long conversation a run costs more, because everything said before is read again at each step.
 - The page's code never enters Claude's context: Claude writes only the outline, and its whole output per run, thinking and reply included, was 2,000 to 6,000 tokens.
-- These runs came before maps began to cover every section (December 2026), so long documents now cost more than the table shows. New figures come with the release.
+- These runs came before maps began to cover every section (December 2026), so long documents now cost more than the table shows.
 - The documents: [examples/photosynthesis.md](examples/photosynthesis.md), Wikipedia's "Water cycle" article, the Federal Reserve press conference of 18 September 2024, and "Attention Is All You Need" (Vaswani et al., 2017).
 
 ## Development
@@ -153,4 +153,4 @@ The last one edits a map in headless Chrome, Edge or Brave (set `CHROME` to pick
 ## Licence
 [MIT](LICENSE) © 2026 Andrea Fantini. The maps you make are yours. Each map carries the MIT notice for the page code inside it.
 
-Built in: the Atkinson Hyperlegible Next and Mono fonts (SIL Open Font License 1.1, in `page/fonts`) and, in maps with formulas, [KaTeX](https://katex.org) with its fonts (MIT, in `page/katex`). Their licences go into each map with them.
+Built in: the Atkinson Hyperlegible Next and Mono fonts (SIL Open Font License 1.1, in [`page/fonts`](plugins/doc-to-map/skills/doc-to-map/page/fonts)) and, in maps with formulas, [KaTeX](https://katex.org) with its fonts (MIT, in [`page/katex`](plugins/doc-to-map/skills/doc-to-map/page/katex)). Their licences go into each map with them.

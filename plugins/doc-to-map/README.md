@@ -8,6 +8,14 @@ The map opens in any browser with no internet. In it you can fold branches, sear
 
 **Try it:** [the Rust Book as a map](https://virtualgh.github.io/doc-to-map/rust-book.html) · [a small one](https://virtualgh.github.io/doc-to-map/)
 
+## Install
+In Claude Code:
+```
+/plugin marketplace add VirtualGH/doc-to-map
+/plugin install doc-to-map@doc-to-map
+```
+On Claude Code 2.1.275 or later, one line does both: `/plugin install doc-to-map --marketplace VirtualGH/doc-to-map`.
+
 ## Use
 ```
 /doc-to-map:doc-to-map notes.pdf
