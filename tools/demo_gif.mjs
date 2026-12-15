@@ -1,6 +1,6 @@
-// Records the README demo GIF: builds the example map, drives it in headless Chrome
-// (or Edge/Brave) through the DevTools protocol, takes frames while it works, and joins
-// them with ffmpeg into one GIF.
+// Records the README demo GIF: gives the Rust Book example map the current page, drives it
+// in headless Chrome (or Edge/Brave) through the DevTools protocol, takes frames while it
+// works, and joins them with ffmpeg into one GIF.
 // Needs Node 22+, a Chromium browser, Python and ffmpeg on PATH.
 //
 //   node tools/demo_gif.mjs [out.gif]        (default: examples/demo.gif)
@@ -16,8 +16,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPTS = path.join(ROOT, 'skills', 'doc-to-map', 'scripts');
 const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const OUT = path.resolve(process.argv[2] || path.join(ROOT, 'examples', 'demo.gif'));
-const W = 1200, H = 740;          // the browser viewport
-const GIF_W = 1200, FPS = 12;     // the GIF
+const W = 1440, H = 900;          // the browser viewport
+const GIF_W = 1200, FPS = 10;     // the GIF
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function findChrome() {
@@ -140,14 +140,29 @@ async function pick(cdp, id, value) {
   await wait(300);
 }
 
+// Zooms with the wheel at a point (the point stays put), in small steps, to the zoom asked.
+async function wheelTo(cdp, target, at) {
+  await pointTo(cdp, at);
+  for (let i = 0; i < 40; i++) {
+    const z = await cdp.eval(`+/scale\\(([\\d.]+)\\)/.exec(document.getElementById('stage').style.transform)[1]`);
+    const gap = Math.log(z / target);
+    if (Math.abs(gap) < 0.04) break;
+    const step = Math.max(-0.16, Math.min(0.16, gap));
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at[0], y: at[1], deltaX: 0, deltaY: step / 0.0015 });
+    await wait(80);
+  }
+  await wait(200);
+}
+
 async function main() {
   const chrome = findChrome();
   if (!chrome) throw new Error('no Chrome, Edge or Brave found (set CHROME)');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dtm-demo-'));
   const frames = path.join(tmp, 'frames');
   fs.mkdirSync(frames);
-  const page = path.join(tmp, 'photosynthesis.map.html');
-  run(PY, [path.join(SCRIPTS, 'build.py'), path.join(ROOT, 'examples', 'photosynthesis.outline.txt'), '-o', page, '--keep-outline']);
+  const page = path.join(tmp, 'rust-book.map.html');
+  fs.copyFileSync(path.join(ROOT, 'examples', 'rust-book.map.html'), page);
+  run(PY, [path.join(SCRIPTS, 'build.py'), page, '-o', page, '--force']);   // the current page code
 
   const profile = path.join(tmp, 'profile');
   const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile,
@@ -176,63 +191,55 @@ async function main() {
     await wait(600);
     await cdp.eval(POINTER);
 
+    await cdp.eval(`[...document.querySelectorAll('#levels button')].find((b) => b.textContent.trim() === '2').click()`);
+    await cdp.eval(`document.getElementById('zoomFit').click()`);
+    await wait(800);
+
     rec.start();
-    await wait(1800);                                      // the map as built
-    await clickAt(cdp, nodeEl('Light reactions'));         // select: the panel shows the node
+    await wait(1600);                                      // the book's parts and chapters
+    await clickAt(cdp, buttonEl('All'));                   // every level: the whole book, 533 items
+    await wait(700);
+    await cdp.eval(`location.hash = 'the-rust-book'`);     // (the address isn't in the GIF) the root in view
+    await wait(500);
+    await wheelTo(cdp, 0.17, await centre(cdp, nodeEl('The Rust Book')));   // zoomed out, it reads like a city map
+    await wait(2400);
+    await clickAt(cdp, `document.getElementById('search')`); // search dims what doesn't match
+    await typeSlowly(cdp, 'method syntax');
     await wait(1300);
-    await press(cdp, 'Tab');                               // add a child and name it
+    await cdp.eval(`location.hash = 'method-syntax'`);     // the match selected and brought into view
+    await wait(600);
+    await wheelTo(cdp, 1, await centre(cdp, nodeEl('Method Syntax')));   // zoom in on it
     await wait(300);
-    await typeSlowly(cdp, 'My own example');
-    await press(cdp, 'Enter');
-    await wait(1400);
-    await clickAt(cdp, nodeEl('Light reactions'));
-    await wait(400);
+    await clickAt(cdp, nodeEl('Method Syntax'));           // the panel: the text and the code, coloured
+    await wait(2800);
     await clickAt(cdp, buttonEl('Focus'));                 // focus mode
-    await wait(1900);
+    await wait(1800);
     await clickAt(cdp, buttonEl('Focus'));
     await wait(500);
-    await clickAt(cdp, nodeEl('Calvin cycle'));            // Ask Claude: a request for the next run
-    await wait(500);
-    await clickAt(cdp, `document.querySelector('[data-field=ask]')`);
-    await wait(900);
-    await clickAt(cdp, `document.querySelector('[data-field=ask-example]')`);
-    await wait(1000);
-    await clickAt(cdp, `document.querySelector('[data-field=ask-add]')`);
-    await wait(1600);
-    await pick(cdp, 'layoutPick', 'around');               // layouts: All around, Org chart, Timeline
-    await wait(1700);
-    await pick(cdp, 'layoutPick', 'org');
-    await wait(1500);
-    await pick(cdp, 'layoutPick', 'timeline');
-    await wait(1500);
-    await pick(cdp, 'layoutPick', 'sides');
-    await wait(600);
-    await clickAt(cdp, buttonEl('1'));                     // levels
-    await wait(1200);
-    await clickAt(cdp, buttonEl('All'));
-    await wait(1000);
-    await clickAt(cdp, buttonEl('Present'));               // present, one item at a time
-    await wait(1600);
+    await clickAt(cdp, buttonEl('Present'));               // present, one item at a time, with its code
+    await wait(2600);
     await press(cdp, 'ArrowRight');
-    await wait(1500);
-    await press(cdp, 'ArrowRight');
-    await wait(1500);
+    await wait(2200);
     await press(cdp, 'Escape');
     await wait(700);
-    await clickAt(cdp, buttonEl('Study'));                 // study: a card, its answer
-    await wait(1300);
-    await clickAt(cdp, `document.querySelector('[data-field=show-answer]')`);
-    await wait(1400);
-    await clickAt(cdp, `document.querySelector('[data-field=knew-it]')`);
-    await wait(1300);
-    await clickAt(cdp, `document.querySelector('[data-field=end-study]')`);
-    await wait(700);
+    await clickAt(cdp, `document.getElementById('search')`);
+    await press(cdp, 'Escape');                            // search cleared
+    await clickAt(cdp, buttonEl('2'));                     // back to the chapters
+    await wait(400);
+    await clickAt(cdp, buttonEl('Fit'));
+    await wait(900);
+    await pick(cdp, 'layoutPick', 'around');               // layouts: All around, Org chart
+    await wait(1800);
+    await pick(cdp, 'layoutPick', 'org');
+    await wait(1800);
+    await pick(cdp, 'layoutPick', 'sides');
+    await wait(600);
     await pick(cdp, 'themePick', 'dark');                  // themes
-    await wait(1300);
+    await wait(1400);
     await pick(cdp, 'themePick', 'blueprint');
-    await wait(1300);
+    await wait(1400);
     await clickAt(cdp, buttonEl(await cdp.eval(`[...document.querySelectorAll('#viewPick button')].find((b) => b.dataset.view === 'outline').textContent.trim()`)));
-    await wait(2000);                                      // outline view
+    await wait(2200);                                      // outline view
     await rec.stop();
   } finally {
     ws.close();
