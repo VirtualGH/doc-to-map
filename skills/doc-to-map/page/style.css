@@ -720,6 +720,11 @@ figure.code code { font: inherit; }
 .panel .katex-display, .study .katex-display, .caption .katex-display, .outline .katex-display {
   overflow-x: auto; overflow-y: hidden; padding: 2px 0;
 }
+/* An inline formula KaTeX can't break (one group, such as \mathrm{...} around a whole equation)
+   scrolls with its line's block instead of running out of the panel. */
+:is(.panel, .o-body, .caption, .study) :is(p, li, dd, h2, h3):has(.math:not(.display)) {
+  overflow-x: auto; overflow-y: hidden;
+}
 @media screen { .print-outline, .print-answers { display: none; } }
 @media print {
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
