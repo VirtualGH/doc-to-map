@@ -1,6 +1,6 @@
-# The live demo: the example map, served by GitHub Pages at https://virtualgh.github.io/doc-to-map/
-# It runs only on a public repo (Pages on a private repo needs a paid plan), so it skips until then.
-# Once public, turn Pages on with "GitHub Actions" as the source (Settings > Pages), then run it once.
+# The live demo: the example maps, served by GitHub Pages at https://virtualgh.github.io/doc-to-map/ (Photosynthesis) and .../rust-book.html
+# It runs only on a public repo (Pages on a private repo needs a paid plan), so it skips while private.
+# Pages is on, with "GitHub Actions" as the source (Settings > Pages); a push to examples/ redeploys.
 name: Demo on GitHub Pages
 
 on:
@@ -31,6 +31,7 @@ jobs:
         run: |
           mkdir _site
           cp examples/photosynthesis.map.html _site/index.html
+          cp examples/rust-book.map.html _site/rust-book.html
           cp examples/demo.gif _site/demo.gif
           touch _site/.nojekyll
       - uses: actions/configure-pages@v6

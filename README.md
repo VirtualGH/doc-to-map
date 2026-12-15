@@ -5,11 +5,13 @@ A [Claude Code](https://claude.com/claude-code) skill that turns any document in
 It's for seeing a document, or any body of information, more clearly: as a map. You see the whole of it at once and how its parts fit together, then open whichever part you need. That helps with many things: studying, making a long text easier to read, finding your way around a manual, a contract or a pile of notes.
 
 > [!NOTE]
-> **Work in progress.** v0.1 isn't released yet. Everything below works in Chrome, Edge and Brave. Study mode is switched off while it's reworked.
+> **Work in progress.** v0.1 isn't released yet, but the plugin installs and runs (checked on Claude Code 2.1.347). Everything below works in Chrome, Edge and Brave. Study mode is switched off while it's reworked.
 
 ![The Rust Book as a map: its chapters, then all 533 items zoomed out, a search, an item's code in the panel, focus mode, Present, the All around and Org chart layouts, the Dark and Blueprint themes and the outline view](examples/demo.gif)
 
-<sub>The map in the demo is the whole of [The Rust Programming Language](https://doc.rust-lang.org/book/) (Klabnik, Nichols, Krycho and the Rust Community, MIT or Apache 2.0), made with `/doc-to-map https://doc.rust-lang.org/book/ site`. Open it yourself: [examples/rust-book.map.html](examples/rust-book.map.html).</sub>
+<sub>The map in the demo is the whole of [The Rust Programming Language](https://doc.rust-lang.org/book/) (Klabnik, Nichols, Krycho and the Rust Community, MIT or Apache 2.0), made with `/doc-to-map https://doc.rust-lang.org/book/ site`.</sub>
+
+**Try it in your browser:** [the Rust Book map](https://virtualgh.github.io/doc-to-map/rust-book.html), or a small one, [Photosynthesis](https://virtualgh.github.io/doc-to-map/), made from [these notes](examples/photosynthesis.md). They're the same files as in [examples](examples): download one and it works offline.
 
 ## What you get
 
