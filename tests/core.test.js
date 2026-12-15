@@ -1,7 +1,7 @@
 // Tests for the page core (tree and layout). Run from the repo root: node --test "tests/*.test.js"
 const test = require('node:test');
 const assert = require('node:assert');
-const Core = require('../skills/doc-to-map/page/core.js');
+const Core = require('../plugins/doc-to-map/skills/doc-to-map/page/core.js');
 
 function data(spec) {
   // spec: [id, parent, extra?]

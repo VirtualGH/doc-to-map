@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const C = require('./colour.js');
 
-const CSS = fs.readFileSync(path.join(__dirname, '..', 'skills', 'doc-to-map', 'page', 'style.css'), 'utf8');
+const CSS = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'doc-to-map', 'skills', 'doc-to-map', 'page', 'style.css'), 'utf8');
 const BLOCKS = C.themeBlocks(CSS);
 const THEMES = {
   light: ':root, :root[data-theme="light"]',

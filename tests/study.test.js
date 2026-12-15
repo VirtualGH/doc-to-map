@@ -2,8 +2,8 @@
 // Run from the repo root: node --test "tests/*.test.js"
 const test = require('node:test');
 const assert = require('node:assert');
-const Study = require('../skills/doc-to-map/page/study.js');
-const Export = require('../skills/doc-to-map/page/export.js');
+const Study = require('../plugins/doc-to-map/skills/doc-to-map/page/study.js');
+const Export = require('../plugins/doc-to-map/skills/doc-to-map/page/export.js');
 
 const STUDY = { id: 'study', name: 'Study', kinds: { topic: {}, term: { label: 'Term' } },
   statuses: { understood: { tone: 'done' }, unsure: { tone: 'partial' }, review: { tone: 'todo' } } };

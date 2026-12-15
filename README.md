@@ -77,7 +77,7 @@ On Claude Code 2.1.275 or later, one line does both: `/plugin install doc-to-map
 
 As a plugin, the skill is called `/doc-to-map:doc-to-map`. Claude also uses it by itself when you ask for a mind map of a file.
 
-Without the plugin system, copy the `skills/doc-to-map` folder into `~/.claude/skills/`; then it's `/doc-to-map`, as in the examples below.
+Without the plugin system, copy the `plugins/doc-to-map/skills/doc-to-map` folder into `~/.claude/skills/`; then it's `/doc-to-map`, as in the examples below.
 
 You need Python 3.8 or later. The scripts use only the standard library.
 
@@ -121,7 +121,7 @@ source: lecture3.pdf
     -> #light depends-on :: needs ATP and NADPH
 ```
 
-`build.py` checks the outline and builds the page. Claude never sees the page's own code, which keeps each run cheap. `read.py` turns a map back into its outline, so Claude can change or extend it later. For a refresh, Claude writes a fresh outline that keeps the ids of the items it already had, and `merge.py` merges it by fixed rules: your items, notes and edits stay, and Claude's items follow the source. See [SKILL.md](skills/doc-to-map/SKILL.md) for the full format, and [examples/](examples/) for a source, its outline and the built map (photosynthesis), and a whole book (the Rust Book).
+`build.py` checks the outline and builds the page. Claude never sees the page's own code, which keeps each run cheap. `read.py` turns a map back into its outline, so Claude can change or extend it later. For a refresh, Claude writes a fresh outline that keeps the ids of the items it already had, and `merge.py` merges it by fixed rules: your items, notes and edits stay, and Claude's items follow the source. See [SKILL.md](plugins/doc-to-map/skills/doc-to-map/SKILL.md) for the full format, and [examples/](examples/) for a source, its outline and the built map (photosynthesis), and a whole book (the Rust Book).
 
 ## What it costs
 Measured on 2026-12-09: one run each, in a new headless Claude Code session (`claude -p`, high effort), at API prices. On a Pro or Max plan there's no bill per run; it counts toward your plan's usage.

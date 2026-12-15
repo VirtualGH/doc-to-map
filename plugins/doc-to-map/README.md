@@ -1,0 +1,28 @@
+# doc-to-map
+
+Turn any document into a mind map you can explore, edit and share, saved as a single offline HTML file.
+
+Give Claude a file (Markdown, text, CSV, PDF, Word, Excel, PowerPoint, an image or a transcript), a web page, a whole doc site, or just a topic. Claude reads all of it and writes the map: every section with its key points, terms, steps and code, each item linked back to its page, heading, line or cell. Anything Claude adds on its own is marked as Claude's.
+
+The map opens in any browser with no internet. In it you can fold branches, search, zoom out to see everything, switch between six layouts and four themes, present it one item at a time, print it, edit it and save it back to the file. It exports to Markdown, OPML, JSON Canvas (Obsidian), Mermaid and Anki. Later, Claude can refresh the map from the source and keep your edits.
+
+**Try it:** [the Rust Book as a map](https://virtualgh.github.io/doc-to-map/rust-book.html) · [a small one](https://virtualgh.github.io/doc-to-map/)
+
+## Use
+```
+/doc-to-map:doc-to-map notes.pdf
+/doc-to-map:doc-to-map report.docx "only the budget and the risks"
+/doc-to-map:doc-to-map https://doc.rust-lang.org/book/ site
+```
+Or just ask Claude for a mind map of a file.
+
+You need Python 3.8 or later. Optional, to spend fewer tokens: `pip install pypdf Pillow` (the plugin never installs anything itself).
+
+## What it runs, reads and sends
+- **Local scripts:** Claude runs the Python scripts in `skills/doc-to-map/scripts` (standard library only) to read your file and build the map. They read only the files you name and write the map next to them. Working files (the outline, text taken from the source) are deleted once the map is built; a refresh keeps the old map as `.bak`.
+- **Web pages:** only when you give a web address, `fetch.py` downloads that page, or with `site` the pages listed in that site's menu, after checking the site's robots.txt. It sends nothing but ordinary page requests, with the user agent `doc-to-map/0.1 (+https://github.com/VirtualGH/doc-to-map)`.
+- **Nothing else:** no accounts, no telemetry, no other servers. The map is a self-contained file: its fonts and formula renderer (KaTeX) are inside it, and it loads nothing from the internet.
+
+Full documentation, examples and costs: https://github.com/VirtualGH/doc-to-map
+
+MIT licence, © 2026 Andrea Fantini.

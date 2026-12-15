@@ -3,10 +3,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const I18N = require('../skills/doc-to-map/page/i18n.js');
-const Edit = require('../skills/doc-to-map/page/edit.js');
+const I18N = require('../plugins/doc-to-map/skills/doc-to-map/page/i18n.js');
+const Edit = require('../plugins/doc-to-map/skills/doc-to-map/page/edit.js');
 
-const PAGE = path.join(__dirname, '..', 'skills', 'doc-to-map', 'page');
+const PAGE = path.join(__dirname, '..', 'plugins', 'doc-to-map', 'skills', 'doc-to-map', 'page');
 const EN = I18N.strings('en');
 const shape = (v) => (Array.isArray(v) ? 'array of ' + v.length : v === null ? 'null' : typeof v);
 

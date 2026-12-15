@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const Edit = require('../skills/doc-to-map/page/edit.js');
+const Edit = require('../plugins/doc-to-map/skills/doc-to-map/page/edit.js');
 
 const PRESET = {
   id: 'generic', name: 'Generic',
@@ -268,7 +268,7 @@ test('setAngle pins a branch, keeps it in 0..359, clears its offset; null unpins
 });
 
 test('setColor gives a node its own colour; null gives back its parent’s; the root has none', () => {
-  const Core = require('../skills/doc-to-map/page/core.js');
+  const Core = require('../plugins/doc-to-map/skills/doc-to-map/page/core.js');
   let d = Edit.setColor(map(), 'a2', 5);
   assert.strictEqual(node(d, 'a2').color, 5);
   assert.strictEqual(node(d, 'a2').edited, undefined, 'a colour isn’t a tracked edit: a refresh keeps it anyway');

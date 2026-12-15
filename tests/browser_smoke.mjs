@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SCRIPTS = path.join(ROOT, 'skills', 'doc-to-map', 'scripts');
+const SCRIPTS = path.join(ROOT, 'plugins', 'doc-to-map', 'skills', 'doc-to-map', 'scripts');
 const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const shotsAt = process.argv.indexOf('--shots');
 const SHOTS = shotsAt > 0 ? path.resolve(process.argv[shotsAt + 1]) : null;

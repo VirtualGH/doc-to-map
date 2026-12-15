@@ -11,7 +11,7 @@ import zipfile
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPTS = os.path.join(ROOT, "skills", "doc-to-map", "scripts")
+SCRIPTS = os.path.join(ROOT, "plugins", "doc-to-map", "skills", "doc-to-map", "scripts")
 EXTRACT = os.path.join(SCRIPTS, "extract.py")
 
 _spec = importlib.util.spec_from_file_location("extract", EXTRACT)

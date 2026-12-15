@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPTS = os.path.join(ROOT, "skills", "doc-to-map", "scripts")
+SCRIPTS = os.path.join(ROOT, "plugins", "doc-to-map", "skills", "doc-to-map", "scripts")
 sys.path.insert(0, SCRIPTS)
 import build  # noqa: E402
 import checklist  # noqa: E402

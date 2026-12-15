@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const Export = require('../skills/doc-to-map/page/export.js');
+const Export = require('../plugins/doc-to-map/skills/doc-to-map/page/export.js');
 
 const fixture = (name) => fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8');
 

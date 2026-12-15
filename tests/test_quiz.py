@@ -8,7 +8,7 @@ import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "skills", "doc-to-map", "scripts"))
+sys.path.insert(0, os.path.join(ROOT, "plugins", "doc-to-map", "skills", "doc-to-map", "scripts"))
 import dtm  # noqa: E402
 import merge  # noqa: E402
 

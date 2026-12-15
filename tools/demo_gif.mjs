@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SCRIPTS = path.join(ROOT, 'skills', 'doc-to-map', 'scripts');
+const SCRIPTS = path.join(ROOT, 'plugins', 'doc-to-map', 'skills', 'doc-to-map', 'scripts');
 const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const OUT = path.resolve(process.argv[2] || path.join(ROOT, 'examples', 'demo.gif'));
 const W = 1440, H = 900;          // the browser viewport
