@@ -45,6 +45,7 @@ It's for seeing a document, or any body of information, more clearly: as a map. 
 | | |
 |---|---|
 | **Present** | Full screen, one item at a time in outline order, zoomed in, with its text and code in a caption (<kbd>P</kbd>, then the arrow keys). Fold branches or pick Levels first to choose how much it shows. |
+| **Quiz me** | Pick an item, press **Quiz me** and choose how deep to go: Claude asks you questions on it and what's inside it, one at a time. You answer in your own words; a half-right answer gets a hint and a second try, then you see what was right and what to fix. The next quiz starts from what you missed. See [Quiz yourself on a map](#quiz-yourself-on-a-map). |
 | **Quiz questions** | Add `quiz` when you ask and Claude writes a question or two for the items worth testing; the panel shows them under "Check yourself", and the Anki export uses them. |
 | **Print** | The map on one landscape page, then the whole outline with all the text. Or a worksheet: the map with its last items blank and numbered, and the answers on the next page. |
 | **Presets** | Name one when you ask (`study`, `paper`, `meeting`, `project`, `requirements`, `contract` or `process`) and the map uses its kinds of item and statuses: action items with an owner and a due date, requirements covered or missing, terms to review. |
@@ -108,6 +109,16 @@ Without them, Claude reads PDFs and images as before, and says once that they'd 
 /doc-to-map join week1.map.html week2.map.html "Biology" by topic
 ```
 
+## Quiz yourself on a map
+1. Open the map's file in your browser, pick an item and press **Quiz me**.
+2. Choose **Low** (only the main ideas), **Medium** (the details that matter too) or **High** (almost every item), then press **Open Claude Code** and allow it in the browser.
+3. Claude Code opens in a terminal with the request already written. Press Enter there and go back to your tab: the quiz starts in it by itself. Other quizzes in that tab start at once, while that Claude Code session stays open.
+
+- **This first version works with the Claude Code CLI only**, not with the Claude desktop app. You need the CLI, logged in, and doc-to-map on the same computer. With another AI, **Copy for another AI** copies the instructions and the item's text to paste into its chat.
+- Claude gets only the item you picked and what's inside it, never your notes. Questions and results, not your answers, are saved next to the map in `<name>.quiz.json`; you can move or delete them from the page.
+- It uses your Claude plan or API credit, like any other request.
+- A map made before this version has no Quiz me button. Rebuild it once, and your changes stay: `python <skill folder>/scripts/build.py old.map.html -o old.map.html --force`.
+
 ## How it works
 Claude reads the document and writes a short outline:
 
@@ -145,8 +156,9 @@ Measured on 2026-12-09: one run each, in a new headless Claude Code session (`cl
 python -m unittest discover -s tests
 node --test "tests/*.test.js"
 node tests/browser_smoke.mjs
+node tests/quiz_smoke.mjs
 ```
-The last one edits a map in headless Chrome, Edge or Brave (set `CHROME` to pick one) and checks the saved page. It needs Node 22 or later.
+The last two use headless Chrome, Edge or Brave (set `CHROME` to pick one) and need Node 22 or later: one edits a map and checks the saved page, the other takes quizzes with a fake Claude.
 
 `node tools/demo_gif.mjs` records the GIF above from the Rust Book example map (it also needs ffmpeg).
 
