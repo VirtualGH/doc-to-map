@@ -1928,7 +1928,7 @@ FONTS = (
     ("Atkinson Hyperlegible Mono", "atkinson-mono-latin.woff2", LATIN),
     ("Atkinson Hyperlegible Mono", "atkinson-mono-latin-ext.woff2", LATIN_EXT),
 )
-PAGE_SCRIPTS = ("i18n.js", "core.js", "edit.js", "study.js", "export.js", "app.js")
+PAGE_SCRIPTS = ("i18n.js", "core.js", "edit.js", "study.js", "quiz.js", "export.js", "app.js")
 
 
 def font_css():

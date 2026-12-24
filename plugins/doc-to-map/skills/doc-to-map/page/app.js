@@ -246,6 +246,8 @@
   const openState = new Map(); // node id -> open; the fold state isn't saved
   let selectedId = null, editing = false, copyText = null, helpOpen = false, changesOpen = false, askDelete = null;
   let asking = null;             // the id of the item whose Ask Claude form is open
+  let quiz = null;               // the quiz in the panel (quiz.js), null when there is none
+  let quizDrawn = null;          // what the panel shows of it: { of: the quiz, el }
   let linking = null;            // the "+ Link" form: { from, to, type, label }
   let focusId = null, focusSet = null; // focus mode: the item in focus, and the nodes it keeps lit
   const byId = (id) => (tree && tree.byId.get(id)) || null;
@@ -1557,7 +1559,10 @@
   function select(n, scroll, panelToo) {
     const old = byId(selectedId);
     if (old) old.el.classList.remove('selected');
-    if (n.id !== selectedId) { helpOpen = false; copyText = null; changesOpen = false; askDelete = null; asking = null; }
+    if (n.id !== selectedId) {
+      helpOpen = false; copyText = null; changesOpen = false; askDelete = null; asking = null;
+      if (quiz && quiz.step === 'how') quiz = null; // only a quiz that has started stays
+    }
     selectedId = n.id;
     n.el.classList.add('selected');
     recs.forEach((rec, id) => { rec.sel.tabIndex = id === n.id ? 0 : -1; });
@@ -1590,14 +1595,17 @@
     const n = byId(selectedId) || root;
     const a = panel.ownerDocument.activeElement;
     const refocus = a && panel.contains(a) && a.dataset ? a.dataset.field : null;
-    panel.replaceChildren();
     if (askDelete !== null && askDelete !== n.id) askDelete = null;
     if (linking && !byId(linking.from)) stopLink(false);
+    // A quiz already on screen isn't drawn again: its box keeps the focus, the cursor and the scroll.
+    if (quizFirst() && quizDrawn && quizDrawn.of === quiz && panel.contains(quizDrawn.el)) return;
+    panel.replaceChildren();
     if (copyText !== null) renderCopyBox();
     else if (helpOpen) renderHelp();
     else if (changesOpen) renderChanges();
     else if (askDelete !== null) renderAskDelete(n);
     else if (linking) renderLinkForm();
+    else if (quiz) renderQuiz();
     else if (asking === n.id && !editing) renderAskForm(n);
     else if (editing) renderForm(n);
     else renderRead(n);
@@ -1605,7 +1613,10 @@
     $('changes').setAttribute('aria-pressed', String(changesOpen));
     const again = refocus ? panel.querySelector('[data-field="' + refocus + '"]') : null;
     if (again && !again.disabled) again.focus({ preventScroll: true });
-    else panel.scrollTop = 0;
+    else {
+      panel.scrollTop = 0;
+      if (refocus && quizFirst()) focusQuiz(); // back from Help and the others
+    }
   }
 
   function heading(n) {
@@ -1636,7 +1647,7 @@
     if (STUDY_ON && Study.items(data, n.id).length) bar.append(button('btn small', T.studyThis, () => startStudy(n.id), 'study'));
     const askBtn = button('btn small', T.askClaude, () => openAsk(asking === n.id ? null : n.id), 'ask');
     askBtn.setAttribute('aria-pressed', String(asking === n.id));
-    bar.append(askBtn);
+    bar.append(askBtn, button('btn small', T.quizMe, () => startQuiz(n.id), 'quiz-me'));
     if (n.depth > 0) bar.append(button('btn small danger', T.remove, () => removeNode(byId(n.id)), 'remove'));
     return bar;
   }
@@ -1646,6 +1657,8 @@
   const asksOn = (id) => (data.inbox || []).filter((x) => x.node === id);
 
   function openAsk(id) {
+    if (quiz && quiz.step === 'how') quiz = null;
+    if (quiz) { if (quizFirst()) focusQuiz(); return; } // the quiz keeps the panel until it ends
     finishTyping();
     editing = false;
     helpOpen = false;
@@ -1714,6 +1727,184 @@
   function removeAsk(askId) {
     const next = attempt(() => Edit.unask(data, askId));
     if (next && commit(next, { panel: true })) message(T.askRemoved, { actions: [[T.undo, undo]], tag: 'undo' });
+  }
+
+  // ---------------------------------------------------------------- Quiz me
+
+  // Claude asks about the item and what's inside it, and judges the answers. The steps are in
+  // quiz.js; here they are drawn and sent to quiz.py, which serves the page and says so in a meta
+  // tag. The quiz stays in the panel, in place of any item's text, until the user ends it.
+  // Nothing of it goes into the map.
+  const QUIZ_API = (document.querySelector('meta[name="doc-to-map-quiz"]') || { content: '' }).content;
+
+  // Whether the quiz is what the panel shows: nothing that comes before it (renderPanel) is open.
+  function quizFirst() {
+    return !!quiz && copyText === null && !helpOpen && !changesOpen && askDelete === null && !linking;
+  }
+
+  function startQuiz(id) {
+    finishTyping();
+    const n = byId(id);
+    if (!n) return;
+    editing = false;
+    asking = null;
+    setQuiz((QUIZ_API ? Quiz.start : Quiz.how)(n.id, n.raw.label));
+  }
+
+  // Shows the quiz's new step, and sends what it asks for.
+  function setQuiz(next) {
+    if (next === quiz) return;
+    quiz = next;
+    // The focus follows the quiz, unless the user is somewhere else on the page.
+    const d = panel.ownerDocument, a = d.activeElement;
+    const here = !a || a === d.body || panel.contains(a);
+    renderPanel();
+    if (quizFirst()) {
+      panel.scrollTop = 0;
+      if (here) { focusQuiz(); scrollToPanel(); }
+    }
+    if (Quiz.waiting(quiz)) sendQuiz(quiz);
+  }
+
+  // A reply counts only while the quiz still waits for it: not after End quiz, nor in a new quiz.
+  async function sendQuiz(waiting) {
+    const req = Quiz.request(waiting);
+    let next;
+    try {
+      const res = await fetch(QUIZ_API + req.path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req.body) });
+      const r = await res.json().catch(() => null);
+      next = res.ok ? Quiz.reply(waiting, r) : Quiz.fail(waiting, r && r.error);
+    } catch (e) {
+      next = Quiz.fail(waiting, 'offline');
+    }
+    if (quiz === waiting) setQuiz(next);
+  }
+
+  function endQuiz() {
+    quiz = null;
+    quizDrawn = null;
+    renderPanel();
+    const b = panel.querySelector('[data-field="quiz-me"]');
+    if (b) b.focus({ preventScroll: true });
+  }
+
+  // The step's box or main button. While Claude works it's the quiz itself, so a second Enter does
+  // nothing.
+  function focusQuiz() {
+    const field = { answer: 'quiz-answer', verdict: 'quiz-next', done: 'quiz-again', error: 'quiz-retry' }[quiz.step];
+    const to = (field && quizDrawn.el.querySelector('[data-field="' + field + '"]')) || quizDrawn.el;
+    to.focus({ preventScroll: true });
+    if (to.tagName === 'TEXTAREA') to.setSelectionRange(to.value.length, to.value.length);
+  }
+
+  // The quiz is drawn once per step: after Help and the others the panel gets the same box back.
+  function renderQuiz() {
+    if (!quizDrawn || quizDrawn.of !== quiz) quizDrawn = { of: quiz, el: drawQuiz(quiz) };
+    panel.append(quizDrawn.el);
+  }
+
+  // Claude's text: paragraphs, and code blocks where it has them. Always as text, never as HTML.
+  function quizText(text) {
+    return [].concat(...Quiz.parts(text).map((p) => (p.code ? codeBlocks({ code: [p] }) : paragraphs(p.text))));
+  }
+  function quizPart(title, text, cls) {
+    const box = el('div', cls || 'qpart');
+    box.append(el('h3', '', title), ...quizText(text));
+    return box;
+  }
+  function quizMark(result) {
+    const [mark, word] = T.quizMeResults[result];
+    const s = el('span', 'qmark'), sign = el('span', '', mark);
+    sign.setAttribute('aria-hidden', 'true');
+    s.append(sign, ' ' + word);
+    return s;
+  }
+
+  function drawQuiz(q) {
+    const box = el('div', 'quiz'), bar = el('div', 'actions'), head = el('div', 'qhead');
+    box.dataset.step = q.step;
+    box.tabIndex = -1;
+    head.append(el('span', '', T.quizMeOn(q.label)));
+    box.append(head);
+    if (q.questions.length && q.step !== 'done') {
+      head.append(el('span', 'qcount', T.quizMeOf(q.at + 1, q.questions.length)));
+      const ask = el('div', 'qquestion');
+      ask.append(...quizText(Quiz.question(q)));
+      box.append(ask);
+    }
+    if (q.wait === 'answer' && ['judging', 'verdict', 'error'].includes(q.step)) {
+      const mine = el('div', 'qpart');
+      mine.append(el('h3', '', T.quizMeBox), el('p', 'qyours', q.typed.trim()));
+      box.append(mine);
+    }
+    const main = (text, step, field) => button('btn small primary', text, () => setQuiz(step(quiz)), field);
+    if (q.step === 'how') {
+      box.append(el('p', '', T.quizMeHow), ...codeBlocks({ code: [{ lang: 'sh', text: 'python scripts/quiz.py "' + fileName() + '"' }] }));
+    } else if (q.step === 'asking' || q.step === 'judging') {
+      box.append(el('p', 'origin', q.wait === 'quiz' ? T.quizMeAsking : q.wait === 'skip' ? T.quizMeExplaining : T.quizMeJudging));
+    } else if (q.step === 'answer') {
+      if (q.hint) box.append(quizPart(T.quizMeHint, q.hint, 'qhint'), el('p', 'qkeys', T.quizMeAgainTry));
+      const { input, send } = quizBox(q);
+      box.append(input, el('p', 'qkeys', T.quizMeKeys));
+      bar.append(button('btn small primary', T.quizMeSend, send, 'quiz-send'),
+        button('btn small', T.quizMeSkip, () => setQuiz(Quiz.skip(quiz)), 'quiz-skip'));
+    } else if (q.step === 'verdict') {
+      const r = Quiz.result(q), line = el('p', 'qverdict');
+      line.dataset.result = r.result;
+      line.append(quizMark(r.result), r.verdict ? '. ' + r.verdict : '');
+      box.append(line);
+      if (r.right) box.append(quizPart(T.quizMeRight, r.right));
+      if (r.fix) box.append(quizPart(T.quizMeFix, r.fix));
+      if (r.answer) box.append(quizPart(r.result === 'skipped' ? T.quizMeExplained : T.quizMeAnswer, r.answer));
+      if (r.remember) box.append(quizPart(T.quizMeRemember, r.remember, 'qpart remember'));
+      bar.append(main(q.at + 1 < q.questions.length ? T.quizMeNext : T.quizMeFinish, Quiz.next, 'quiz-next'));
+    } else if (q.step === 'done') {
+      const list = el('ul', 'qresults'), keep = Quiz.toRemember(q);
+      Quiz.summary(q).forEach((x) => {
+        const li = el('li');
+        li.append(quizMark(x.result), ...quizText(x.question));
+        list.append(li);
+      });
+      box.append(el('h2', '', T.quizMeDone), list);
+      if (keep.length) {
+        const part = el('div', 'qpart remember'), ul = el('ul');
+        keep.forEach((s) => ul.append(el('li', '', s)));
+        part.append(el('h3', '', T.quizMeRemember), ul);
+        box.append(part);
+      }
+      bar.append(main(T.quizMeAgain, (x) => Quiz.start(x.node, x.label), 'quiz-again'));
+    } else {
+      box.append(el('p', '', T.quizMeErrors[q.error === 'gone' && q.wait === 'quiz' ? 'goneItem' : q.error]));
+      bar.append(main(T.quizMeRetry, Quiz.retry, 'quiz-retry'));
+    }
+    bar.append(button('btn small', q.step === 'how' || q.step === 'done' ? T.close : T.quizMeEnd, endQuiz, 'quiz-end'));
+    box.append(bar);
+    return box;
+  }
+
+  function quizBox(q) {
+    const input = el('textarea', 'qbox');
+    input.dataset.field = 'quiz-answer';
+    input.rows = 4;
+    input.maxLength = Quiz.ANSWER_MAX;
+    input.value = q.typed;
+    input.placeholder = T.quizMeBox;
+    input.setAttribute('aria-label', T.quizMeBox);
+    input.addEventListener('input', () => {
+      quiz = Quiz.type(quiz, input.value);
+      quizDrawn.of = quiz; // the box shows it already
+    });
+    const send = () => {
+      const next = Quiz.send(quiz);
+      if (next === quiz) input.focus(); else setQuiz(next);
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+      e.preventDefault();
+      if (!e.repeat) send();
+    });
+    return { input, send };
   }
 
   // The Preset menu (in the root's panel): the kinds and statuses the map uses. Shown when the

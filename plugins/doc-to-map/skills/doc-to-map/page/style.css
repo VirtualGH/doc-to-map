@@ -561,6 +561,29 @@ button.o-sel:hover { border-color: var(--line); }
 .quiz summary:hover { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); }
 .quiz summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .quiz details p { margin: 0; padding: 0 12px 10px; }
+/* Quiz me: the quiz in place of the item's text (.quiz without a step is an item's "Check yourself"). */
+.quiz[data-step] { gap: 12px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.quiz[data-step]:focus { outline: none; }
+.quiz[data-step] h3 { margin: 0; }
+.qhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; color: var(--muted); font-size: 13px; }
+.qcount { font: 400 13px var(--font-mono); }
+.qquestion { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); font-size: 18px; font-weight: 600; line-height: 1.4; }
+.qquestion figure { font-weight: 400; }
+.qbox {
+  width: 100%; min-width: 0; min-height: 110px; padding: 8px 11px; resize: vertical; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: var(--r-sm); font: 400 16px/1.5 var(--font-body);
+}
+.qkeys { color: var(--muted); font-size: 12.5px; }
+.qpart, .qhint { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+.qhint, .qpart.remember { padding: 10px 14px; background: var(--surface); border-left: 3px solid var(--accent); border-radius: var(--r-sm); }
+.qyours { color: var(--muted); white-space: pre-wrap; }
+.qverdict { padding: 10px 14px; background: var(--surface); border-left: 4px solid var(--closed); border-radius: var(--r-sm); }
+.qmark { font-weight: 700; }
+.qverdict[data-result="knew"] { border-left-color: var(--done); }
+.qverdict[data-result="partly"] { border-left-color: var(--parked); }
+.qverdict[data-result="review"] { border-left-color: var(--open); }
+.panel .qresults { list-style: none; padding: 0; gap: 10px; }
+.qresults li { display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
 /* The answers typed on an item in study mode, with Claude's grades. */
 .answers { display: grid; gap: 4px; }
 .answers h3 { margin: 0 0 2px; }
