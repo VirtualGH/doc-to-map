@@ -167,10 +167,11 @@ async function until(cdp, expression, what) {
   throw new Error('waited 10 s for ' + what + '; step ' + (await step(cdp)) + ', panel: ' + (await panelText(cdp)).slice(0, 300));
 }
 
+const count = (cdp) => cdp.eval('document.querySelector("#panel .qcount")?.textContent ?? null');
 const waitStep = (cdp, name) => until(cdp, `${QUIZ}?.dataset.step === ${JSON.stringify(name)}`, 'step ' + name);
 
 async function press(cdp, name) {
-  const ok = await cdp.eval(`(() => { const b = document.querySelector('#panel [data-field="${name}"]'); if (!b || b.disabled) return false; b.click(); return true; })()`);
+  const ok = await cdp.eval(`(() => { const b = document.querySelector('#panel [data-field="${name}"]'); if (!b || b.disabled) return false; b.focus(); b.click(); return true; })()`);
   if (!ok) throw new Error('no button ' + name + ' to press; step ' + (await step(cdp)));
   await wait(60);
 }
@@ -186,10 +187,18 @@ async function send(cdp, text) {
   await press(cdp, 'quiz-send');
 }
 
-// A served map opened on "Light reactions", at the first question.
-async function start(cdp, address) {
+// A served map opened on "Light reactions" (7 items: 3, 4 or 6 questions), at the first question.
+async function start(cdp, address, level = 'low') {
   await open(cdp, address + '#light');
-  await press(cdp, 'quiz-me');
+  await begin(cdp, level);
+}
+
+// From Quiz me, or Quiz me again, to the first question.
+async function begin(cdp, level = 'low', button = 'quiz-me') {
+  await press(cdp, button);
+  await waitStep(cdp, 'choose');
+  await press(cdp, 'quiz-' + level);
+  await press(cdp, 'quiz-start');
   await waitStep(cdp, 'answer');
 }
 
@@ -211,8 +220,8 @@ async function part(name, run) {
 const helpers = [];
 
 // Starts quiz.py on a map and returns the address it prints.
-function serve(exe, map, env, at) {
-  const proc = spawn(exe, [path.join(SCRIPTS, 'quiz.py'), map, '--no-open', ...(at ? ['--at', at] : [])], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+function serve(exe, map, env, at, level) {
+  const proc = spawn(exe, [path.join(SCRIPTS, 'quiz.py'), map, '--no-open', ...(at ? ['--at', at, '--level', level] : [])], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   helpers.push(proc);
   let out = '', err = '';
   proc.stderr.on('data', (d) => { err += d; });
@@ -281,6 +290,22 @@ async function main() {
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
 
+    // The results go next to the map: each part starts without any.
+    const kept = path.join(tmp, 'photo.quiz.json');
+    const record = () => (fs.existsSync(kept) ? JSON.parse(fs.readFileSync(kept, 'utf8')).questions : []);
+    const forget = () => fs.rmSync(kept, { force: true });
+    // Sends the same answer to every question from here to the end screen; the kinds of label seen.
+    const through = async (text) => {
+      for (let k = 0; k < 50; k++) {
+        await send(cdp, text);
+        await waitStep(cdp, 'verdict');
+        await press(cdp, 'quiz-next');
+        await until(cdp, `['answer', 'done'].includes(${QUIZ}?.dataset.step)`, 'the next question or the end');
+        if ((await step(cdp)) === 'done') return;
+      }
+      throw new Error('the quiz has no end');
+    };
+
     await part('the quiz', async () => {
       await open(cdp, address);
       const data = () => cdp.eval('JSON.stringify(docToMap.data())');
@@ -288,11 +313,24 @@ async function main() {
       await click(cdp, 'Light reactions');
       check('a branch has Quiz me', await has(cdp, 'quiz-me'));
       await press(cdp, 'quiz-me');
-      await waitStep(cdp, 'answer');
+      await waitStep(cdp, 'choose');
       let text = await panelText(cdp);
-      check('the first question, with 1 / 3 and its buttons', text.includes('Question 1?') && /1\s*\/\s*3/.test(text) &&
-        await has(cdp, 'quiz-answer') && await has(cdp, 'quiz-send') && await has(cdp, 'quiz-skip') && await has(cdp, 'quiz-end'), text);
+      const levels = await cdp.eval('["low", "medium", "high"].map((k) => { const r = document.querySelector(`#panel [data-field=quiz-${k}]`); return [r.type, r.checked, (r.labels[0] || {}).textContent]; })');
+      check('three levels with their number of questions, Medium chosen', levels.every((l) => l[0] === 'radio') &&
+        levels.map((l) => l[1]).join() === 'false,true,false' && ['3', '4', '6'].every((n, i) => levels[i][2].includes(n)), JSON.stringify(levels));
+      check('the focus is on Start', (await cdp.eval('document.activeElement.dataset.field')) === 'quiz-start');
+      await until(cdp, 'document.getElementById("panel").textContent.includes("photo.quiz.json")', 'where the results are');
+      check('it says where the results are, with nothing to forget yet', await has(cdp, 'quiz-place') && !(await has(cdp, 'quiz-forget')));
       let leaked = await shown(cdp);
+      check('the node’s text isn’t in the panel at the choice', !leaked.length, leaked.join(' | '));
+      await shot(cdp, 'choose');
+      await press(cdp, 'quiz-low');
+      await press(cdp, 'quiz-start');
+      await waitStep(cdp, 'answer');
+      text = await panelText(cdp);
+      check('the first question, with 1 / 3 and its buttons', text.includes('Question 1?') && /1\s*\/\s*3/.test(await count(cdp)) &&
+        await has(cdp, 'quiz-answer') && await has(cdp, 'quiz-send') && await has(cdp, 'quiz-skip') && await has(cdp, 'quiz-end'), text);
+      leaked = await shown(cdp);
       check('the node’s text isn’t in the panel at the question', !leaked.length, leaked.join(' | '));
       await shot(cdp, 'question');
 
@@ -309,7 +347,7 @@ async function main() {
       check('the node’s text isn’t in the panel at the verdict', !leaked.length, leaked.join(' | '));
       await shot(cdp, 'verdict-knew');
 
-      // Half right, then right.
+      // Half right twice: the part that was wrong comes back.
       await press(cdp, 'quiz-next');
       await waitStep(cdp, 'answer');
       check('Next goes to the second question, with an empty box', (await panelText(cdp)).includes('Question 2?') && (await boxValue(cdp)) === '');
@@ -318,9 +356,11 @@ async function main() {
       check('half right gives a hint and keeps the first answer', !!(await hint(cdp)) && (await boxValue(cdp)) === 'half' &&
         (await panelText(cdp)).includes('Question 2?'), JSON.stringify([await hint(cdp), await boxValue(cdp)]));
       await shot(cdp, 'hint');
-      await send(cdp, 'right');
+      await send(cdp, 'half');
       await waitStep(cdp, 'verdict');
-      check('right on the second try is “knew”', (await result(cdp)) === 'knew', await result(cdp));
+      check('still half right: “part of it”, and it says the missing part will come back', (await result(cdp)) === 'partly' &&
+        (await panelText(cdp)).includes('We’ll come back to the part you missed') && /2\s*\/\s*4/.test(await count(cdp)), await panelText(cdp));
+      await shot(cdp, 'verdict-partly');
 
       // Wrong.
       await press(cdp, 'quiz-next');
@@ -330,24 +370,65 @@ async function main() {
       check('a wrong answer is “to review”', (await result(cdp)) === 'review' && (await panelText(cdp)).includes('✗'), await result(cdp));
       await shot(cdp, 'verdict-review');
 
+      // The part missed in the second question.
+      await press(cdp, 'quiz-next');
+      await waitStep(cdp, 'answer');
+      text = await panelText(cdp);
+      check('the missing part comes back, and says so', text.includes('Missing part of question 2?') && text.includes('Back to the part you missed'), text);
+      await shot(cdp, 'again');
+      await send(cdp, 'right');
+      await waitStep(cdp, 'verdict');
+      check('answered right, it says it’s learned', /✓ Learned/.test(await panelText(cdp)), await panelText(cdp));
+      await shot(cdp, 'verdict-learned');
+
       // The end screen.
       await press(cdp, 'quiz-next');
       await waitStep(cdp, 'done');
       text = await panelText(cdp);
-      check('the end screen lists the three questions with their marks',
-        [1, 2, 3].every((k) => text.includes('Question ' + k + '?')) && (text.match(/✓/g) || []).length >= 2 && text.includes('✗'), text);
-      check('it has Quiz me again and Close', await has(cdp, 'quiz-again') && await has(cdp, 'quiz-end'));
+      check('the end screen lists the three questions with their marks, the second one learned',
+        [1, 2, 3].every((k) => text.includes('Question ' + k + '?')) && /✓ Learned/.test(text) && text.includes('✗') && !text.includes('Missing part'), text);
+      check('it says how much was covered', text.includes('3 of 7 items'), text);
+      check('it has Go deeper, Quiz me again and Close', await has(cdp, 'quiz-deeper') && await has(cdp, 'quiz-again') && await has(cdp, 'quiz-end'));
       await shot(cdp, 'done');
+      const saved = record();
+      check('the results are next to the map, without the answers', saved.map((q) => q.result).join() === 'knew,learned,review' &&
+        !/and more|half|wrong/.test(fs.readFileSync(kept, 'utf8')), JSON.stringify(saved));
 
-      // Again, and this time "I don't know".
-      await press(cdp, 'quiz-again');
+      // Deeper: only items not asked about yet.
+      await press(cdp, 'quiz-deeper');
       await waitStep(cdp, 'answer');
+      const asked = new Set(saved.map((q) => q.node));
+      check('Go deeper starts at once with new questions', /1\s*\/\s*3/.test(await count(cdp)) && !/last time|One you knew/.test(await panelText(cdp)), await panelText(cdp));
+      await through('right');
+      text = await panelText(cdp);
+      check('and covers other items', text.includes('6 of 7 items') && record().slice(3).every((q) => !asked.has(q.node)), text + JSON.stringify(record()));
+      await press(cdp, 'quiz-end');
+      check('Close takes the panel back to the item', (await step(cdp)) === null && await has(cdp, 'quiz-me'));
+
+      // The next quiz starts from the mistake.
+      await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'choose');
+      await until(cdp, 'document.getElementById("panel").textContent.includes("Last time")', 'the last results');
+      check('the choice says how it went last time', /1 to review, 5 known/.test(await panelText(cdp)) && await has(cdp, 'quiz-forget'), await panelText(cdp));
+      await shot(cdp, 'choose-again');
+      await press(cdp, 'quiz-low');
+      await press(cdp, 'quiz-start');
+      await waitStep(cdp, 'answer');
+      text = await panelText(cdp);
+      check('the missed question comes first, and says so', text.includes('Question 3?') && text.includes('You missed this one last time'), text);
+      await shot(cdp, 'missed');
       await press(cdp, 'quiz-skip');
       await waitStep(cdp, 'verdict');
       check('I don’t know is “skipped”', (await result(cdp)) === 'skipped', await result(cdp));
       await shot(cdp, 'verdict-skipped');
       await press(cdp, 'quiz-end');
-      check('End quiz takes the panel back to the item', (await step(cdp)) === null && await has(cdp, 'quiz-me'));
+      await waitStep(cdp, 'done');
+      text = await panelText(cdp);
+      check('ending early shows the results so far', text.includes('Question 3?') && (await cdp.eval('document.querySelectorAll("#panel .qresults li").length')) === 1, text);
+      check('its new result is kept', record().find((q) => q.question === 'Question 3?').result === 'skipped' &&
+        record().find((q) => q.question === 'Question 3?').times === 2, JSON.stringify(record()));
+      await shot(cdp, 'done-early');
+      await press(cdp, 'quiz-end');
 
       check('nothing went into the map: no unsaved change, no undo step',
         !(await cdp.eval('docToMap.dirty()')) && (await data()) === atStart &&
@@ -355,6 +436,62 @@ async function main() {
       check('a saved page doesn’t carry the quiz’s address',
         !(await cdp.eval('(docToMap.pageText() || "").includes(\'<meta name="doc-to-map-quiz"\')')));
     });
+    forget();
+
+    await part('a quiz with no answers', async () => {
+      await start(cdp, address, 'high');
+      check('High has 6 questions', /1\s*\/\s*6/.test(await count(cdp)), await count(cdp));
+      await press(cdp, 'quiz-end');
+      check('ended before any answer, it just closes', (await step(cdp)) === null && await has(cdp, 'quiz-me') && !record().length);
+      await begin(cdp, 'high');
+      await through('right');
+      check('six questions on six items, written in two groups', new Set(record().map((q) => q.node)).size === 6 &&
+        (await panelText(cdp)).includes('6 of 7 items'), JSON.stringify(record()));
+      await open(cdp, address + '#thylakoids');
+      const small = await cdp.eval('docToMap.data().nodes.find((n) => n.label === "Where it happens").id');
+      await open(cdp, address + '#' + small);
+      await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'answer');
+      check('a small item starts without asking for the level', /1\s*\/\s*3/.test(await count(cdp)), await count(cdp));
+    });
+    forget();
+
+    await part('where the results are', async () => {
+      const other = path.join(tmp, 'other place'), moved = path.join(other, 'photo.quiz.json');
+      fs.mkdirSync(other, { recursive: true });
+      await start(cdp, address);
+      await through('wrong');
+      const choose = async () => {
+        await press(cdp, 'quiz-again');
+        await waitStep(cdp, 'choose');
+        await until(cdp, '!!document.querySelector("#panel [data-field=quiz-forget]")', 'Forget my results');
+      };
+      const place = async (folder) => {
+        if (!(await has(cdp, 'quiz-place-folder'))) await press(cdp, 'quiz-place');
+        await cdp.eval('(() => { const b = document.querySelector("#panel [data-field=quiz-place-folder]"); b.focus(); b.select(); })()');
+        await key(cdp, 'Delete', 'Delete', 46);
+        if (folder) await type(cdp, folder);
+        await press(cdp, 'quiz-place-save');
+        await wait(400);
+      };
+      await choose();
+      await place(path.join(tmp, 'not there'));
+      check('a folder that isn’t there: it says so, and nothing moves', await has(cdp, 'quiz-place-folder') && fs.existsSync(kept) && record().length === 3, await panelText(cdp));
+      await shot(cdp, 'place-error');
+      await place(other);
+      check('another folder: the results move there', fs.existsSync(moved) && JSON.parse(fs.readFileSync(moved, 'utf8')).questions.length === 3 &&
+        (await panelText(cdp)).includes('other place'), await panelText(cdp));
+      await shot(cdp, 'place');
+      await place('');
+      check('no folder: back next to the map', !fs.existsSync(moved) && record().length === 3, await panelText(cdp));
+      await press(cdp, 'quiz-forget');
+      check('Forget my results asks first', await has(cdp, 'quiz-forget-yes') && await has(cdp, 'quiz-forget-no') && record().length === 3);
+      await shot(cdp, 'forget');
+      await press(cdp, 'quiz-forget-yes');
+      await until(cdp, '!document.querySelector("#panel [data-field=quiz-forget], #panel [data-field=quiz-forget-yes]")', 'the results to go');
+      check('and then they are gone', !record().length && !/Last time/.test(await panelText(cdp)), await panelText(cdp));
+    });
+    forget();
 
     await part('the quiz stays', async () => {
       await start(cdp, address);
@@ -419,10 +556,13 @@ async function main() {
       await shot(cdp, 'typed-dont-know');
     });
 
+    forget();
     await part('errors', async () => {
       await open(cdp, address + '#light');
       fs.writeFileSync(failFlag, '');
       await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'choose');
+      await press(cdp, 'quiz-start');
       await waitStep(cdp, 'error');
       check('a failing Claude gives an error with Try again', await has(cdp, 'quiz-retry'), await panelText(cdp));
       await shot(cdp, 'error');
@@ -441,19 +581,21 @@ async function main() {
       check('Try again sends the answer again, as a first try', (await boxValue(cdp)) === 'half', JSON.stringify(await boxValue(cdp)));
     });
     fs.rmSync(failFlag, { force: true });
+    forget();
 
     await part('ending during a wait', async () => {
       await open(cdp, address + '#light');
       fs.writeFileSync(slowFlag, '');
       await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'choose');
+      await press(cdp, 'quiz-start');
       check('a wait says what Claude is doing', (await step(cdp)) === 'asking' && /Claude/.test(await panelText(cdp)), await panelText(cdp));
       await shot(cdp, 'asking');
       await press(cdp, 'quiz-end');
       await wait(3500);
       check('a quiz ended while asking stays ended', (await step(cdp)) === null && await has(cdp, 'quiz-me'), await step(cdp));
       fs.rmSync(slowFlag);
-      await press(cdp, 'quiz-me');
-      await waitStep(cdp, 'answer');
+      await begin(cdp);
       fs.writeFileSync(slowFlag, '');
       await send(cdp, 'right');
       check('judging shows while the verdict is on its way', (await step(cdp)) === 'judging', await step(cdp));
@@ -462,6 +604,8 @@ async function main() {
       check('a quiz ended while judging stays ended', (await step(cdp)) === null && await has(cdp, 'quiz-me'), await step(cdp));
     });
     fs.rmSync(slowFlag, { force: true });
+    await wait(2500); // the last slow call may still save its verdict
+    forget();
 
     await part('the plain file', async () => {
       const offered = () => cdp.eval('!!document.querySelector("dialog.offer[open]")');
@@ -472,8 +616,11 @@ async function main() {
       check('a map opened as a file offers to open Claude Code', await offered() && /Open Claude Code/.test(offerText), offerText);
       check('the focus is on Open Claude Code', (await cdp.eval('document.activeElement.dataset.field')) === 'quiz-open');
       const to = new URL(await link()), asks = to.searchParams.get('q');
-      check('its link has the folder and the request with the file and the item', to.protocol === 'claude-cli:' &&
-        to.searchParams.get('cwd') === path.dirname(page) && asks === 'Quiz me with the doc-to-map skill: quiz "' + page + '" #light', to.href);
+      const request = 'Quiz me with the doc-to-map skill: quiz "' + page + '" #light ';
+      check('its link has the folder and the request with the file, the item and the level', to.protocol === 'claude-cli:' &&
+        to.searchParams.get('cwd') === path.dirname(page) && asks === request + 'medium', to.href);
+      await cdp.eval('document.querySelector(".offer [data-field=quiz-high]").click()');
+      check('the link follows the level', new URL(await link()).searchParams.get('q') === request + 'high', await link());
       await shot(cdp, 'offer');
       // The page's keys rest under the box: Shift+? would open Help.
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '?', code: 'Slash', text: '?', modifiers: 8, windowsVirtualKeyCode: 191 });
@@ -483,7 +630,7 @@ async function main() {
       await cdp.eval('document.querySelector(".offer [data-field=quiz-copy]").click()');
       await wait(100);
       const copied = await cdp.eval('window.__copied || ""');
-      check('Copy for another AI copies the instructions and the branch', copied.startsWith('Quiz me on the text below') &&
+      check('Copy for another AI copies the instructions and the branch', copied.startsWith('Quiz me on the text below') && /\b6\b/.test(copied) &&
         copied.includes('\n# Light reactions\n') && copied.includes('Water is split') && !copied.includes('Calvin cycle'), copied);
       check('and says so', /Copied/.test(await cdp.eval('document.querySelector(".offer [role=status]").textContent')));
       await key(cdp, 'Escape', 'Escape', 27);
@@ -520,14 +667,14 @@ async function main() {
     });
 
     await part('starting on an item', async () => {
-      const asked = await serve(exe, page, env, 'light');
-      check('--at gives an address that starts the quiz', asked.endsWith('/photo.map.html?quiz#light'), asked);
+      const asked = await serve(exe, page, env, 'light', 'high');
+      check('--at gives an address that starts the quiz', asked.endsWith('/photo.map.html?quiz=high#light'), asked);
       await open(cdp, asked);
       await waitStep(cdp, 'answer');
       check('the quiz starts by itself on that item', (await panelText(cdp)).includes('Question 1?') &&
-        (await panelText(cdp)).includes('Light reactions'), await panelText(cdp));
+        (await panelText(cdp)).includes('Light reactions') && /1\s*\/\s*6/.test(await count(cdp)), await panelText(cdp));
       const now = await cdp.eval('location.href');
-      check('and only once: the address no longer asks for it', now === asked.replace('?quiz', ''), now);
+      check('and only once: the address no longer asks for it', now === asked.replace('?quiz=high', ''), now);
       await open(cdp, now);
       check('loading the page again doesn’t start another', (await step(cdp)) === null && await has(cdp, 'quiz-me'));
     });
@@ -538,6 +685,11 @@ async function main() {
       const label = () => cdp.eval('document.querySelector("#panel [data-field=quiz-me]")?.textContent');
       check('Italian: the button is Interrogami', (await label()) === 'Interrogami', await label());
       await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'choose');
+      const choice = await panelText(cdp);
+      check('Italian: the choice isn’t in English', !/Low|High|Start|question|results/i.test(choice), choice);
+      await shot(cdp, 'choose-italian');
+      await press(cdp, 'quiz-start');
       await waitStep(cdp, 'answer');
       const buttons = await cdp.eval('["quiz-send", "quiz-skip", "quiz-end"].map((f) => document.querySelector(`#panel [data-field=${f}]`)?.textContent)');
       check('Italian: the quiz’s buttons aren’t in English', buttons.every((b) => b && !/Send|know|End quiz/.test(b)), JSON.stringify(buttons));
@@ -564,6 +716,11 @@ async function main() {
       const fits = await cdp.eval('(() => { const r = document.querySelector(".offer").getBoundingClientRect(); return [r.left, innerWidth - r.right, r.top, innerHeight - r.bottom]; })()');
       check('390px, the box fits', fits.every((x) => x >= 0), JSON.stringify(fits));
       await shot(cdp, 'phone-offer');
+      await open(cdp, address + '#light');
+      await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'choose');
+      await wait(400);
+      await narrow('choose');
       await start(cdp, address);
       await narrow('question');
       for (let k = 0; k < 3; k++) {
