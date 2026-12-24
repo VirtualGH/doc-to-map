@@ -1,0 +1,527 @@
+// Browser test for the quiz on the map: builds the example map, serves it with quiz.py and a fake
+// Claude, and goes through quizzes in headless Chrome (or Edge/Brave) with the DevTools protocol.
+// No dependencies: Node 22+ (built-in WebSocket and fetch) and a Chromium browser.
+//
+//   node tests/quiz_smoke.mjs [--shots <folder>]
+//
+// CHROME=<path> picks the browser; PYTHON=<command> picks Python (default python3, or python on Windows).
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPTS = path.join(ROOT, 'plugins', 'doc-to-map', 'skills', 'doc-to-map', 'scripts');
+const FAKE = path.join(ROOT, 'tests', 'fixtures', 'fake_claude.py');
+const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const shotsAt = process.argv.indexOf('--shots');
+const SHOTS = shotsAt > 0 ? path.resolve(process.argv[shotsAt + 1]) : null;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Text of the "Light reactions" branch: the panel must not show it during a quiz.
+const HIDDEN = ['Light energy becomes chemical energy', 'Water is split', 'Two complexes that absorb light',
+  'Absorbs light and splits water', 'Absorbs light and makes NADPH', 'electron flow drives ATP production',
+  '680 nm', 'chemiosmosis'];
+
+function findChrome() {
+  const env = process.env.CHROME;
+  const list = env ? [env] : process.platform === 'win32' ? [
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe'
+  ] : process.platform === 'darwin' ? [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
+  ] : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+  return list.find((p) => fs.existsSync(p));
+}
+
+function python(...args) {
+  const r = spawnSync(PY, args, { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(PY + ' ' + args.join(' ') + ' failed:\n' + r.stderr);
+  return r.stdout;
+}
+
+class Cdp {
+  constructor(ws) {
+    this.ws = ws;
+    this.id = 0;
+    this.pending = new Map();
+    this.errors = [];
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(m.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const p = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(msg.error.message)); else p.resolve(msg.result);
+      } else if (msg.method === 'Page.javascriptDialogOpening') {
+        this.send('Page.handleJavaScriptDialog', { accept: true });
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        this.errors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text);
+      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+        this.errors.push(msg.params.args.map((a) => a.value ?? a.description).join(' '));
+      }
+    };
+  }
+  send(method, params = {}) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+  }
+  async eval(expression) {
+    const r = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  }
+}
+
+// Enter carries its character, so Shift+Enter makes a new line in a text box.
+async function enter(cdp, shift = false) {
+  const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: shift ? 8 : 0 };
+  await cdp.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyDown', text: '\r' }, key));
+  await cdp.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, key));
+  await wait(60);
+}
+
+async function type(cdp, text) {
+  await cdp.send('Input.insertText', { text });
+  await wait(40);
+}
+
+// A key that types nothing, pressed on whatever has the focus.
+async function key(cdp, name, code, vk) {
+  for (const t of ['rawKeyDown', 'keyUp']) {
+    await cdp.send('Input.dispatchKeyEvent', { type: t, key: name, code, windowsVirtualKeyCode: vk });
+  }
+  await wait(200);
+}
+
+// A real click in the middle of a node's button, by its label.
+async function click(cdp, label) {
+  const p = await cdp.eval(`(() => {
+    const w = [...document.querySelectorAll('.node')].find((x) => x.node && x.node.raw.label === ${JSON.stringify(label)} && !x.hidden);
+    if (!w) return null;
+    const b = w.querySelector('.sel').getBoundingClientRect();
+    return [b.left + b.width / 2, b.top + b.height / 2];
+  })()`);
+  if (!p) throw new Error('no visible node labelled ' + label);
+  for (const t of ['mousePressed', 'mouseReleased']) {
+    await cdp.send('Input.dispatchMouseEvent', { type: t, x: p[0], y: p[1], button: 'left', buttons: t === 'mousePressed' ? 1 : 0, clickCount: 1 });
+  }
+  await wait(300);
+}
+
+// Page.navigate sometimes got no reply when it came right after another one (seen in Chrome, cause
+// not found): each has a time limit and one more try.
+async function navigate(cdp, url) {
+  for (let i = 0; i < 2; i++) {
+    let timer;
+    const late = new Promise((r) => { timer = setTimeout(r, 5000, null); });
+    const reply = await Promise.race([cdp.send('Page.navigate', { url }), late]);
+    clearTimeout(timer);
+    if (reply) return;
+  }
+  throw new Error('the browser did not answer Page.navigate to ' + url);
+}
+
+async function open(cdp, url) {
+  try { await cdp.eval('window.__leaving = true'); } catch (e) { /* no page yet */ }
+  // A change of the #id alone wouldn't load the page again.
+  await navigate(cdp, 'about:blank');
+  await navigate(cdp, url);
+  for (let i = 0; i < 100; i++) {
+    await wait(100);
+    try { if (await cdp.eval('!window.__leaving && document.readyState === "complete" && !!window.docToMap')) break; } catch (e) { /* still loading */ }
+  }
+  await wait(300);
+}
+
+async function shot(cdp, name) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const r = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(SHOTS, 'quiz-' + name + '.png'), Buffer.from(r.data, 'base64'));
+}
+
+// ---------------------------------------------------------------- the quiz in the panel
+
+// An item's "Check yourself" box has the class quiz too: the quiz on the map is the one with a step.
+const QUIZ = 'document.querySelector("#panel .quiz[data-step]")';
+const step = (cdp) => cdp.eval(`${QUIZ} ? ${QUIZ}.dataset.step : null`);
+const panelText = (cdp) => cdp.eval('document.getElementById("panel").textContent');
+const has = (cdp, name) => cdp.eval(`!!document.querySelector('#panel [data-field="${name}"]')`);
+const boxValue = (cdp) => cdp.eval('document.querySelector("#panel [data-field=quiz-answer]")?.value ?? null');
+const hint = (cdp) => cdp.eval('document.querySelector("#panel .qhint")?.textContent ?? null');
+const result = (cdp) => cdp.eval('document.querySelector("#panel .qverdict")?.dataset.result ?? null');
+const shown = async (cdp) => { const text = await panelText(cdp); return HIDDEN.filter((s) => text.includes(s)); };
+
+async function until(cdp, expression, what) {
+  for (let i = 0; i < 100; i++) {
+    if (await cdp.eval(expression)) return;
+    await wait(100);
+  }
+  throw new Error('waited 10 s for ' + what + '; step ' + (await step(cdp)) + ', panel: ' + (await panelText(cdp)).slice(0, 300));
+}
+
+const waitStep = (cdp, name) => until(cdp, `${QUIZ}?.dataset.step === ${JSON.stringify(name)}`, 'step ' + name);
+
+async function press(cdp, name) {
+  const ok = await cdp.eval(`(() => { const b = document.querySelector('#panel [data-field="${name}"]'); if (!b || b.disabled) return false; b.click(); return true; })()`);
+  if (!ok) throw new Error('no button ' + name + ' to press; step ' + (await step(cdp)));
+  await wait(60);
+}
+
+// Replaces what's in the answer box.
+async function answer(cdp, text) {
+  await cdp.eval('(() => { const b = document.querySelector("#panel [data-field=quiz-answer]"); b.focus(); b.select(); })()');
+  await type(cdp, text);
+}
+
+async function send(cdp, text) {
+  await answer(cdp, text);
+  await press(cdp, 'quiz-send');
+}
+
+// A served map opened on "Light reactions", at the first question.
+async function start(cdp, address) {
+  await open(cdp, address + '#light');
+  await press(cdp, 'quiz-me');
+  await waitStep(cdp, 'answer');
+}
+
+// ---------------------------------------------------------------- checks
+
+const results = [];
+function check(name, ok, detail) {
+  results.push(ok);
+  console.log((ok ? '✔ ' : '✘ ') + name + (ok || detail === undefined ? '' : '\n    ' + detail));
+}
+
+// A part that stops half way counts as one failed check, and the next part still runs.
+async function part(name, run) {
+  try { await run(); } catch (e) { check(name + ': ran to the end', false, e.message); }
+}
+
+// ---------------------------------------------------------------- the helper
+
+const helpers = [];
+
+// Starts quiz.py on a map and returns the address it prints.
+function serve(exe, map, env) {
+  const proc = spawn(exe, [path.join(SCRIPTS, 'quiz.py'), map, '--no-open'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  helpers.push(proc);
+  let out = '', err = '';
+  proc.stderr.on('data', (d) => { err += d; });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('quiz.py printed no address:\n' + out + err)), 15000);
+    proc.stdout.on('data', (d) => {
+      out += d;
+      const m = /^Quiz: (\S+)\r?\n/.exec(out);
+      if (m) { clearTimeout(timer); resolve(m[1]); }
+    });
+    proc.on('exit', (code) => { clearTimeout(timer); reject(new Error('quiz.py stopped with code ' + code + ':\n' + out + err)); });
+  });
+}
+
+async function main() {
+  const chrome = findChrome();
+  if (!chrome) { console.log('skipped: no Chrome, Edge or Brave found (set CHROME)'); return 0; }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dtm-quiz-smoke-'));
+  const outline = path.join(ROOT, 'examples', 'photosynthesis.outline.txt');
+  const page = path.join(tmp, 'photo.map.html');
+  python(path.join(SCRIPTS, 'build.py'), outline, '-o', page, '--keep-outline');
+  const italianOutline = path.join(tmp, 'foto.outline.txt'), italian = path.join(tmp, 'foto.map.html');
+  fs.writeFileSync(italianOutline, fs.readFileSync(outline, 'utf8').replace(/^lang: en$/m, 'lang: it'));
+  python(path.join(SCRIPTS, 'build.py'), italianOutline, '-o', italian);
+
+  // The fake Claude behind a wrapper: a file in the temp folder makes it fail or take its time.
+  const failFlag = path.join(tmp, 'fail'), slowFlag = path.join(tmp, 'slow'), wrapper = path.join(tmp, 'claude.py');
+  fs.writeFileSync(wrapper, [
+    'import io, os, re, runpy, sys, time',
+    // A typed "I don't know" reaches Claude as an answer, and Claude calls it skipped: the fake
+    // does that for a question with no answer in it.
+    'said = sys.stdin.buffer.read().decode("utf-8")',
+    'said = re.sub(r"The person\'s answer:\\nI don\'t know\\n", "", said)',
+    'sys.stdin = io.TextIOWrapper(io.BytesIO(said.encode("utf-8")), encoding="utf-8")',
+    `if os.path.exists(${JSON.stringify(slowFlag)}):`,
+    '    time.sleep(2)',
+    `if os.path.exists(${JSON.stringify(failFlag)}):`,
+    '    os.environ["FAKE_CLAUDE"] = "fail"',
+    `runpy.run_path(${JSON.stringify(FAKE)}, run_name="__main__")`,
+    ''
+  ].join('\n'));
+  const exe = python('-c', 'import sys; print(sys.executable)').trim();
+  const env = Object.assign({}, process.env, { DOC_TO_MAP_CLAUDE: JSON.stringify([exe, wrapper]) });
+  delete env.FAKE_CLAUDE;
+
+  let proc = null, ws = null, howText = '';
+  try {
+    const before = fs.readFileSync(page);
+    const address = await serve(exe, page, env);
+    check('quiz.py prints an address on this computer, ending with the file name',
+      /^http:\/\/127\.0\.0\.1:\d+\/[^/]+\/photo\.map\.html$/.test(address), address);
+
+    const profile = path.join(tmp, 'profile');
+    proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile,
+      '--no-first-run', '--no-default-browser-check', '--window-size=1400,900', 'about:blank'], { stdio: 'ignore' });
+    let port = null;
+    for (let i = 0; i < 100 && !port; i++) {
+      await wait(100);
+      try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch (e) { /* not yet */ }
+    }
+    if (!port) throw new Error('the browser did not start');
+    const targets = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
+    ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
+    await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+    const cdp = new Cdp(ws);
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.enable');
+
+    await part('the quiz', async () => {
+      await open(cdp, address);
+      const data = () => cdp.eval('JSON.stringify(docToMap.data())');
+      const atStart = await data();
+      await click(cdp, 'Light reactions');
+      check('a branch has Quiz me', await has(cdp, 'quiz-me'));
+      await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'answer');
+      let text = await panelText(cdp);
+      check('the first question, with 1 / 3 and its buttons', text.includes('Question 1?') && /1\s*\/\s*3/.test(text) &&
+        await has(cdp, 'quiz-answer') && await has(cdp, 'quiz-send') && await has(cdp, 'quiz-skip') && await has(cdp, 'quiz-end'), text);
+      let leaked = await shown(cdp);
+      check('the node’s text isn’t in the panel at the question', !leaked.length, leaked.join(' | '));
+      await shot(cdp, 'question');
+
+      // Right at once. Enter sends, Shift+Enter is a new line.
+      await answer(cdp, 'right');
+      await enter(cdp, true);
+      await type(cdp, 'and more');
+      check('Shift+Enter is a new line', (await boxValue(cdp)) === 'right\nand more' && (await step(cdp)) === 'answer', JSON.stringify(await boxValue(cdp)));
+      await enter(cdp);
+      await waitStep(cdp, 'verdict');
+      check('Enter sends; a right answer is “knew”', (await result(cdp)) === 'knew' && (await panelText(cdp)).includes('✓'), await result(cdp));
+      check('the focus goes to Next', (await cdp.eval('document.activeElement.dataset.field')) === 'quiz-next');
+      leaked = await shown(cdp);
+      check('the node’s text isn’t in the panel at the verdict', !leaked.length, leaked.join(' | '));
+      await shot(cdp, 'verdict-knew');
+
+      // Half right, then right.
+      await press(cdp, 'quiz-next');
+      await waitStep(cdp, 'answer');
+      check('Next goes to the second question, with an empty box', (await panelText(cdp)).includes('Question 2?') && (await boxValue(cdp)) === '');
+      await send(cdp, 'half');
+      await until(cdp, `${QUIZ}?.dataset.step === 'answer' && !!document.querySelector('#panel .qhint')`, 'the hint');
+      check('half right gives a hint and keeps the first answer', !!(await hint(cdp)) && (await boxValue(cdp)) === 'half' &&
+        (await panelText(cdp)).includes('Question 2?'), JSON.stringify([await hint(cdp), await boxValue(cdp)]));
+      await shot(cdp, 'hint');
+      await send(cdp, 'right');
+      await waitStep(cdp, 'verdict');
+      check('right on the second try is “knew”', (await result(cdp)) === 'knew', await result(cdp));
+
+      // Wrong.
+      await press(cdp, 'quiz-next');
+      await waitStep(cdp, 'answer');
+      await send(cdp, 'wrong');
+      await waitStep(cdp, 'verdict');
+      check('a wrong answer is “to review”', (await result(cdp)) === 'review' && (await panelText(cdp)).includes('✗'), await result(cdp));
+      await shot(cdp, 'verdict-review');
+
+      // The end screen.
+      await press(cdp, 'quiz-next');
+      await waitStep(cdp, 'done');
+      text = await panelText(cdp);
+      check('the end screen lists the three questions with their marks',
+        [1, 2, 3].every((k) => text.includes('Question ' + k + '?')) && (text.match(/✓/g) || []).length >= 2 && text.includes('✗'), text);
+      check('it has Quiz me again and Close', await has(cdp, 'quiz-again') && await has(cdp, 'quiz-end'));
+      await shot(cdp, 'done');
+
+      // Again, and this time "I don't know".
+      await press(cdp, 'quiz-again');
+      await waitStep(cdp, 'answer');
+      await press(cdp, 'quiz-skip');
+      await waitStep(cdp, 'verdict');
+      check('I don’t know is “skipped”', (await result(cdp)) === 'skipped', await result(cdp));
+      await shot(cdp, 'verdict-skipped');
+      await press(cdp, 'quiz-end');
+      check('End quiz takes the panel back to the item', (await step(cdp)) === null && await has(cdp, 'quiz-me'));
+
+      check('nothing went into the map: no unsaved change, no undo step',
+        !(await cdp.eval('docToMap.dirty()')) && (await data()) === atStart &&
+        await cdp.eval('document.getElementById("undo").disabled && !document.title.startsWith("•")'));
+      check('a saved page doesn’t carry the quiz’s address',
+        !(await cdp.eval('(docToMap.pageText() || "").includes(\'<meta name="doc-to-map-quiz"\')')));
+    });
+
+    await part('the quiz stays', async () => {
+      await start(cdp, address);
+      await answer(cdp, 'typed and not sent');
+      await click(cdp, 'Calvin cycle');
+      check('selecting another node keeps the quiz and the typed text', (await step(cdp)) === 'answer' &&
+        (await boxValue(cdp)) === 'typed and not sent', JSON.stringify([await step(cdp), await boxValue(cdp)]));
+      await cdp.eval('document.getElementById("help").click()');
+      await wait(200);
+      check('Help comes first', (await cdp.eval('document.querySelector("#panel h2")?.textContent')) === 'Keys and mouse');
+      await cdp.eval('document.getElementById("help").click()');
+      await wait(200);
+      check('after Help the quiz is back with the typed text', (await step(cdp)) === 'answer' &&
+        (await boxValue(cdp)) === 'typed and not sent', JSON.stringify([await step(cdp), await boxValue(cdp)]));
+    });
+
+    await part('the delete question and the link form', async () => {
+      await start(cdp, address);
+      await answer(cdp, 'typed before them');
+      const quizOn = () => cdp.eval(`!!${QUIZ}`);
+      const back = async (after) => check('after ' + after + ' the quiz is back with the typed text', (await step(cdp)) === 'answer' &&
+        (await boxValue(cdp)) === 'typed before them', JSON.stringify([await step(cdp), await boxValue(cdp)]));
+
+      await click(cdp, 'Calvin cycle');
+      await key(cdp, 'Delete', 'Delete', 46);
+      check('the delete question comes first', !(await quizOn()) && await has(cdp, 'cancel-delete') && await has(cdp, 'delete-all'),
+        await panelText(cdp));
+      await shot(cdp, 'delete-question');
+      await press(cdp, 'cancel-delete');
+      await wait(300);
+      await back('the delete question');
+
+      await click(cdp, 'Calvin cycle');
+      await key(cdp, 'l', 'KeyL', 76);
+      check('the link form comes first', !(await quizOn()) && await has(cdp, 'link-to') && await has(cdp, 'link-cancel'),
+        await panelText(cdp));
+      await shot(cdp, 'link-form');
+      await press(cdp, 'link-cancel');
+      await wait(300);
+      await back('the link form');
+      check('neither left an unsaved change', !(await cdp.eval('docToMap.dirty()')));
+    });
+
+    await part('I don’t know', async () => {
+      // The verdict's line says only the mark: nothing about what was right or what to fix.
+      const unjudged = async (how) => {
+        await waitStep(cdp, 'verdict');
+        const line = await cdp.eval('document.querySelector("#panel .qverdict")?.textContent');
+        const text = await panelText(cdp);
+        check('I don’t know, ' + how + ': a result, with the answer and no judgement', (await result(cdp)) === 'skipped' &&
+          text.includes('A model answer.') && text.includes('A sentence to remember.') &&
+          !/The verdict\.|What was right\.|What to fix\./.test(text) && !/[✓✗~]/.test(line) && !(await hint(cdp)),
+        JSON.stringify([await result(cdp), line, text]));
+      };
+      await start(cdp, address);
+      await press(cdp, 'quiz-skip');
+      await unjudged('pressed');
+      await press(cdp, 'quiz-next');
+      await waitStep(cdp, 'answer');
+      await send(cdp, 'I don\'t know');
+      await unjudged('typed');
+      await shot(cdp, 'typed-dont-know');
+    });
+
+    await part('errors', async () => {
+      await open(cdp, address + '#light');
+      fs.writeFileSync(failFlag, '');
+      await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'error');
+      check('a failing Claude gives an error with Try again', await has(cdp, 'quiz-retry'), await panelText(cdp));
+      await shot(cdp, 'error');
+      fs.rmSync(failFlag);
+      await press(cdp, 'quiz-retry');
+      await waitStep(cdp, 'answer');
+      check('Try again gets the questions', (await panelText(cdp)).includes('Question 1?'));
+      fs.writeFileSync(failFlag, '');
+      await send(cdp, 'half');
+      await waitStep(cdp, 'error');
+      check('an error on an answer has Try again', await has(cdp, 'quiz-retry'), await panelText(cdp));
+      fs.rmSync(failFlag);
+      await press(cdp, 'quiz-retry');
+      // The failed try didn't count, so half right still gives the hint.
+      await until(cdp, `${QUIZ}?.dataset.step === 'answer' && !!document.querySelector('#panel .qhint')`, 'the hint');
+      check('Try again sends the answer again, as a first try', (await boxValue(cdp)) === 'half', JSON.stringify(await boxValue(cdp)));
+    });
+    fs.rmSync(failFlag, { force: true });
+
+    await part('ending during a wait', async () => {
+      await open(cdp, address + '#light');
+      fs.writeFileSync(slowFlag, '');
+      await press(cdp, 'quiz-me');
+      check('a wait says what Claude is doing', (await step(cdp)) === 'asking' && /Claude/.test(await panelText(cdp)), await panelText(cdp));
+      await shot(cdp, 'asking');
+      await press(cdp, 'quiz-end');
+      await wait(3500);
+      check('a quiz ended while asking stays ended', (await step(cdp)) === null && await has(cdp, 'quiz-me'), await step(cdp));
+      fs.rmSync(slowFlag);
+      await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'answer');
+      fs.writeFileSync(slowFlag, '');
+      await send(cdp, 'right');
+      check('judging shows while the verdict is on its way', (await step(cdp)) === 'judging', await step(cdp));
+      await press(cdp, 'quiz-end');
+      await wait(3500);
+      check('a quiz ended while judging stays ended', (await step(cdp)) === null && await has(cdp, 'quiz-me'), await step(cdp));
+    });
+    fs.rmSync(slowFlag, { force: true });
+
+    await part('the plain file', async () => {
+      await open(cdp, pathToFileURL(page).href + '#light');
+      await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'how');
+      howText = await cdp.eval(`${QUIZ}.textContent`);
+      check('a plain file says how to start the quiz', /quiz\.py/.test(howText), howText);
+      await shot(cdp, 'how');
+    });
+
+    await part('Italian', async () => {
+      const itAddress = await serve(exe, italian, env);
+      await open(cdp, itAddress + '#light');
+      const label = () => cdp.eval('document.querySelector("#panel [data-field=quiz-me]")?.textContent');
+      check('Italian: the button is Interrogami', (await label()) === 'Interrogami', await label());
+      await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'answer');
+      const buttons = await cdp.eval('["quiz-send", "quiz-skip", "quiz-end"].map((f) => document.querySelector(`#panel [data-field=${f}]`)?.textContent)');
+      check('Italian: the quiz’s buttons aren’t in English', buttons.every((b) => b && !/Send|know|End quiz/.test(b)), JSON.stringify(buttons));
+      await shot(cdp, 'italian');
+      await open(cdp, pathToFileURL(italian).href + '#light');
+      await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'how');
+      const how = await cdp.eval(`${QUIZ}.textContent`);
+      check('Italian: how to start it, not in English', /quiz\.py/.test(how) && how !== howText, how);
+    });
+
+    await part('phone width', async () => {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      const narrow = async (name) => {
+        const over = await cdp.eval('document.documentElement.scrollWidth - window.innerWidth');
+        const inside = await cdp.eval(`[...document.querySelectorAll('#panel .quiz[data-step] button, #panel .quiz[data-step] textarea')]
+          .every((b) => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })`);
+        check('390px, ' + name + ': no sideways scroll', over <= 0 && inside, 'overflow ' + over + 'px, inside ' + inside);
+        await cdp.eval(`${QUIZ}?.scrollIntoView()`);
+        await shot(cdp, 'phone-' + name);
+      };
+      await start(cdp, address);
+      await narrow('question');
+      for (let k = 0; k < 3; k++) {
+        await send(cdp, 'wrong');
+        await waitStep(cdp, 'verdict');
+        if (!k) await narrow('verdict');
+        await press(cdp, 'quiz-next');
+        await waitStep(cdp, k < 2 ? 'answer' : 'done');
+      }
+      await narrow('done');
+    });
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+
+    check('the map file is unchanged', before.equals(fs.readFileSync(page)));
+    check('no errors in the console', cdp.errors.length === 0, cdp.errors.join('\n'));
+  } finally {
+    if (ws) ws.close();
+    if (proc) proc.kill();
+    helpers.forEach((h) => h.kill());
+    await wait(300);
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* the browser may still hold the profile */ }
+  }
+  const failed = results.filter((ok) => !ok).length;
+  console.log(failed ? failed + ' of ' + results.length + ' checks failed' : 'all ' + results.length + ' checks passed');
+  return failed ? 1 : 0;
+}
+
+main().then((code) => process.exit(code), (e) => { console.error(e); process.exit(1); });
