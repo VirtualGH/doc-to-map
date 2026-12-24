@@ -219,9 +219,10 @@ async function part(name, run) {
 
 const helpers = [];
 
-// Starts quiz.py on a map and returns the address it prints.
-function serve(exe, map, env, at, level) {
-  const proc = spawn(exe, [path.join(SCRIPTS, 'quiz.py'), map, '--no-open', ...(at ? ['--at', at, '--level', level] : [])], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+// Starts quiz.py on a map and returns the address it prints, or where else it says the quiz is.
+function serve(exe, map, env, at, level, tab) {
+  const proc = spawn(exe, [path.join(SCRIPTS, 'quiz.py'), map, '--no-open', ...(at ? ['--at', at, '--level', level] : []),
+    ...(tab ? ['--tab', tab] : [])], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   helpers.push(proc);
   let out = '', err = '';
   proc.stderr.on('data', (d) => { err += d; });
@@ -229,7 +230,7 @@ function serve(exe, map, env, at, level) {
     const timer = setTimeout(() => reject(new Error('quiz.py printed no address:\n' + out + err)), 15000);
     proc.stdout.on('data', (d) => {
       out += d;
-      const m = /^Quiz: (\S+)\r?\n/.exec(out);
+      const m = /^Quiz: (.+?)\r?\n/.exec(out);
       if (m) { clearTimeout(timer); resolve(m[1]); }
     });
     proc.on('exit', (code) => { clearTimeout(timer); reject(new Error('quiz.py stopped with code ' + code + ':\n' + out + err)); });
@@ -612,15 +613,16 @@ async function main() {
       const link = () => cdp.eval('document.querySelector(".offer [data-field=quiz-open]")?.href ?? null');
       await open(cdp, pathToFileURL(page).href + '#light');
       await press(cdp, 'quiz-me');
+      await until(cdp, '!!document.querySelector("dialog.offer[open]")', 'the box');
       offerText = await cdp.eval('document.querySelector(".offer")?.textContent ?? ""');
       check('a map opened as a file offers to open Claude Code', await offered() && /Open Claude Code/.test(offerText), offerText);
       check('the focus is on Open Claude Code', (await cdp.eval('document.activeElement.dataset.field')) === 'quiz-open');
       const to = new URL(await link()), asks = to.searchParams.get('q');
       const request = 'Quiz me with the doc-to-map skill: quiz "' + page + '" #light ';
       check('its link has the folder and the request with the file, the item and the level', to.protocol === 'claude-cli:' &&
-        to.searchParams.get('cwd') === path.dirname(page) && asks === request + 'medium', to.href);
+        to.searchParams.get('cwd') === path.dirname(page) && asks.replace(/ tab=[23]\d{4}-[a-z2-9]{26}$/, '') === request + 'medium', to.href);
       await cdp.eval('document.querySelector(".offer [data-field=quiz-high]").click()');
-      check('the link follows the level', new URL(await link()).searchParams.get('q') === request + 'high', await link());
+      check('the link follows the level', new URL(await link()).searchParams.get('q') === asks.replace(' medium ', ' high '), await link());
       await shot(cdp, 'offer');
       // The page's keys rest under the box: Shift+? would open Help.
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '?', code: 'Slash', text: '?', modifiers: 8, windowsVirtualKeyCode: 191 });
@@ -632,7 +634,7 @@ async function main() {
       const copied = await cdp.eval('window.__copied || ""');
       check('Copy for another AI copies the instructions and the branch', copied.startsWith('Quiz me on the text below') && /\b6\b/.test(copied) &&
         copied.includes('\n# Light reactions\n') && copied.includes('Water is split') && !copied.includes('Calvin cycle'), copied);
-      check('and says so', /Copied/.test(await cdp.eval('document.querySelector(".offer [role=status]").textContent')));
+      check('and says so', /Copied/.test(await cdp.eval('[...document.querySelectorAll(".offer [role=status]")].pop().textContent')));
       await key(cdp, 'Escape', 'Escape', 27);
       check('Esc closes the box and the item is still there', !(await cdp.eval('!!document.querySelector(".offer")')) && await has(cdp, 'quiz-me'));
 
@@ -665,6 +667,84 @@ async function main() {
       await wait(500);
       check('any other way out still asks', cdp.dialogs.join() === 'beforeunload', cdp.dialogs.join());
     });
+
+    await part('the same tab', async () => {
+      const offered = () => cdp.eval('!!document.querySelector("dialog.offer[open]")');
+      const said = () => cdp.eval('document.querySelector(".offer .way [role=status]")?.textContent ?? ""');
+      // Quiz me, a level, and the tab's port and key from the link. Pressing it opens nothing here.
+      const offer = async (level) => {
+        await press(cdp, 'quiz-me');
+        await until(cdp, '!!document.querySelector("dialog.offer[open]")', 'the box');
+        await cdp.eval(`document.querySelector(".offer [data-field=quiz-${level}]").click()`);
+        const link = await cdp.eval('document.querySelector(".offer [data-field=quiz-open]").href');
+        return new URL(link).searchParams.get('q').split(' tab=')[1];
+      };
+      const pressOpen = () => cdp.eval('(() => { const a = document.querySelector(".offer [data-field=quiz-open]"); a.href = "nobody-has-this:x"; a.click(); })()');
+      const file = pathToFileURL(page).href + '#light';
+      await open(cdp, file);
+      await press(cdp, 'add-child');
+      await wait(300);
+      await type(cdp, 'Not saved yet');
+      await enter(cdp);
+      await click(cdp, 'Light reactions');
+      await cdp.eval('window.__same = true; document.hasFocus = () => false');
+      const tab = await offer('low');
+      await pressOpen();
+      await wait(1500);
+      check('while Claude Code starts, the box says what to do', await offered() && /Waiting for Claude Code/.test(await said()), await said());
+      await shot(cdp, 'waiting');
+      const where = await serve(exe, page, env, 'light', 'low', tab);
+      check('quiz.py finds the open tab', where === 'in the tab where the map is open', where);
+      await waitStep(cdp, 'answer');
+      check('the quiz starts there, at the chosen level', !(await offered()) && /1\s*\/\s*3/.test(await count(cdp)) &&
+        (await panelText(cdp)).includes('Question 1?'), await panelText(cdp));
+      check('the page is the same one, with its unsaved change', await cdp.eval('window.__same === true && location.protocol === "file:" && docToMap.dirty()') &&
+        (await cdp.eval('docToMap.data().nodes.some((n) => n.label === "Not saved yet")')), await cdp.eval('location.href'));
+      check('the tab’s title calls the user', (await cdp.eval('document.title')).startsWith('Quiz ready · '), await cdp.eval('document.title'));
+      await shot(cdp, 'same-tab');
+      await cdp.eval('window.dispatchEvent(new Event("focus"))');
+      check('until they come back', !(await cdp.eval('document.title')).includes('Quiz ready'), await cdp.eval('document.title'));
+      await through('right');
+      check('it goes to the end, and the results are kept', record().length === 3, JSON.stringify(record()));
+      await press(cdp, 'quiz-end');
+      await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'choose');
+      check('another quiz starts without Claude Code', !(await offered()) && (await panelText(cdp)).includes('3 known'), await panelText(cdp));
+
+      await open(cdp, file);
+      await press(cdp, 'quiz-me');
+      await waitStep(cdp, 'choose');
+      check('also after a reload', !(await offered()) && await cdp.eval('location.protocol === "file:" && !window.__same'));
+      await press(cdp, 'quiz-start');
+      await waitStep(cdp, 'answer');
+      const helper = helpers[helpers.length - 1], gone = new Promise((r) => helper.once('exit', r));
+      helper.kill();
+      await gone;
+      await send(cdp, 'right');
+      await waitStep(cdp, 'error');
+      check('with Claude Code closed it says how to go on', /End the quiz, then press Quiz me/.test(await panelText(cdp)), await panelText(cdp));
+      await press(cdp, 'quiz-end');
+      const other = await offer('low');
+      check('and Quiz me offers Claude Code again, with another key', await offered() && other !== tab, other);
+
+      // Nobody waits in this tab: quiz.py gives an address for a new one, and a late page is told.
+      const late = await serve(exe, page, env, 'light', 'low', other);
+      check('with no tab that answers, there is an address for a new one', late.endsWith('/photo.map.html?quiz=low#light'), late);
+      await pressOpen();
+      await until(cdp, '/another tab/.test(document.querySelector(".offer .way [role=status]")?.textContent)', 'the other tab');
+      check('and this tab says that the quiz is in another one', await offered() && (await step(cdp)) === null, await said());
+      await shot(cdp, 'elsewhere');
+
+      // Closing the box while waiting: nothing starts here any more.
+      await open(cdp, file);
+      const left = await offer('low');
+      await pressOpen();
+      await wait(300);
+      await key(cdp, 'Escape', 'Escape', 27);
+      const alone = await serve(exe, page, env, 'light', 'low', left);
+      check('closed while waiting, the quiz doesn’t start here', alone.startsWith('http://') && (await step(cdp)) === null && !(await offered()), alone);
+    });
+    forget();
 
     await part('starting on an item', async () => {
       const asked = await serve(exe, page, env, 'light', 'high');

@@ -170,7 +170,10 @@ const I18N = (() => {
       quizMeComesBack: 'We’ll come back to the part you missed.',
       quizMeLearned: 'you got the part you missed before.',
       quizMeOpen: 'Open Claude Code',
-      quizMeOpenHow: 'Allow it in the browser, then press Enter in Claude Code: the quiz opens in a new tab. It needs Claude Code and doc-to-map on this computer.',
+      quizMeOpenHow: 'Allow it in the browser, then press Enter in Claude Code: the quiz starts here by itself. It needs Claude Code and doc-to-map on this computer.',
+      quizMeWaiting: 'Waiting for Claude Code. Press Enter there, then come back to this tab: the quiz starts here by itself.',
+      quizMeElsewhere: 'Claude Code opened the quiz in another tab.',
+      quizMeReady: 'Quiz ready',
       quizMeUnsaved: 'This map has unsaved changes. The quiz reads the file: save the map first to have them in it.',
       quizMeNoFile: 'To take the quiz on the map, download the map and open it from your computer.',
       quizMeCopy: 'Copy for another AI',
@@ -214,7 +217,8 @@ const I18N = (() => {
         noMore: 'There’s nothing left to go deeper on: you’ve been asked about every item here.',
         bad: 'The quiz didn’t accept the request.',
         folder: 'The results can’t go there. Write the full path of a folder that exists and can be written to, without the results of another map with the same name.',
-        offline: 'The quiz has stopped: Claude Code was closed, or it wasn’t used for two hours. Open the map’s file and press Quiz me there to start it again.'
+        offline: 'The quiz has stopped: Claude Code was closed, or it wasn’t used for two hours. Open the map’s file and press Quiz me there to start it again.',
+        offlineHere: 'The quiz has stopped: Claude Code was closed, or it wasn’t used for two hours. End the quiz, then press Quiz me to start it again.'
       },
       present: 'Present',
       presentTip: 'Show the map full screen, one item at a time (P)',
@@ -567,7 +571,10 @@ const I18N = (() => {
       quizMeComesBack: 'Torneremo sulla parte che ti è mancata.',
       quizMeLearned: 'ora sai la parte che prima ti mancava.',
       quizMeOpen: 'Apri Claude Code',
-      quizMeOpenHow: 'Consentilo nel browser, poi premi Invio in Claude Code: le domande si aprono in una nuova scheda. Servono Claude Code e doc-to-map su questo computer.',
+      quizMeOpenHow: 'Consentilo nel browser, poi premi Invio in Claude Code: le domande iniziano qui da sole. Servono Claude Code e doc-to-map su questo computer.',
+      quizMeWaiting: 'In attesa di Claude Code. Premi Invio lì, poi torna in questa scheda: le domande iniziano qui da sole.',
+      quizMeElsewhere: 'Claude Code ha aperto le domande in un’altra scheda.',
+      quizMeReady: 'Domande pronte',
       quizMeUnsaved: 'Questa mappa ha modifiche non salvate. Le domande si basano sul file: prima salva la mappa, se vuoi che ci siano.',
       quizMeNoFile: 'Per rispondere alle domande sulla mappa, scaricala e aprila dal tuo computer.',
       quizMeCopy: 'Copia per un’altra AI',
@@ -611,7 +618,8 @@ const I18N = (() => {
         noMore: 'Non c’è altro da approfondire: ti è già stato chiesto di ogni elemento qui.',
         bad: 'La richiesta non è stata accettata.',
         folder: 'I risultati non possono andare lì. Scrivi il percorso completo di una cartella che esiste e in cui si può scrivere, senza i risultati di un’altra mappa con lo stesso nome.',
-        offline: 'Il programma delle domande si è fermato: Claude Code è stato chiuso, o non è stato usato per due ore. Apri il file della mappa e premi Interrogami lì per riavviarlo.'
+        offline: 'Il programma delle domande si è fermato: Claude Code è stato chiuso, o non è stato usato per due ore. Apri il file della mappa e premi Interrogami lì per riavviarlo.',
+        offlineHere: 'Il programma delle domande si è fermato: Claude Code è stato chiuso, o non è stato usato per due ore. Premi Termina, poi Interrogami per riavviarlo.'
       },
       present: 'Presenta',
       presentTip: 'Mostra la mappa a schermo intero, un elemento alla volta (P)',

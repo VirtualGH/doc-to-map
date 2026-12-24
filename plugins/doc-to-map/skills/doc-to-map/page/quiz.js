@@ -196,6 +196,20 @@ const Quiz = (() => {
 
   // A page opened as a file can't run anything: it asks Claude Code to, with a link. Claude Code
   // opens with the request written in it, and the user sends it. That runs quiz.py on the file.
+  // The request also has a tab=<port>-<key> made by the page: quiz.py answers there, and only to who
+  // has the key, so the quiz goes on in this same tab.
+
+  const VERSION = 1; // of the requests to quiz.py: with another one it opens its own page in a new tab
+  const LETTERS = 'abcdefghijkmnpqrstuvwxyz23456789'; // 32, none that looks like another
+  const TAB_BYTES = 28;
+  // A new port and key, from random bytes: two for the port, one for each letter of the key.
+  const newTab = (bytes) => (20000 + (bytes[0] * 256 + bytes[1]) % 12000) + '-' +
+    Array.from(bytes.slice(2, TAB_BYTES), (b) => LETTERS[b % LETTERS.length]).join('');
+  // Where quiz.py answers for it, or '' when the text isn't one.
+  function tabApi(tab) {
+    const m = /^([23]\d{4})-([a-z2-9]{26})$/.exec(tab || '');
+    return m ? 'http://127.0.0.1:' + m[1] + '/' + m[2] + '/api' : '';
+  }
 
   // The path of the map's file from the page's address, or null when it isn't a file here.
   function filePath(loc) {
@@ -207,17 +221,18 @@ const Quiz = (() => {
     return !p || /["\u0000-\u001f\u007f]/.test(p) ? null : p; // it goes between quotes in the request
   }
 
-  const claudeRequest = (path, node, level) => 'Quiz me with the doc-to-map skill: quiz "' + path + '" #' + node + ' ' + level;
+  const claudeRequest = (path, node, level, tab) => 'Quiz me with the doc-to-map skill: quiz "' + path + '" #' + node + ' ' + level +
+    (tab ? ' tab=' + tab : '');
 
   // The link that opens Claude Code in the map's folder (a network folder can't be one).
-  function claudeLink(path, node, level) {
+  function claudeLink(path, node, level, tab) {
     const cwd = path.startsWith('\\\\') ? '' : 'cwd=' + encodeURIComponent(folderOf(path)) + '&';
-    return 'claude-cli://open?' + cwd + 'q=' + encodeURIComponent(claudeRequest(path, node, level));
+    return 'claude-cli://open?' + cwd + 'q=' + encodeURIComponent(claudeRequest(path, node, level, tab));
   }
 
   return { counts, differ, covers, choose, start, open, pick, begin, again, deeperCount, deeper, waiting, question, kind, result,
     request, type, send, skip, reply, errorCode, fail, retry, last, next, end, early, summary, tally, toRemember, about, folderOf,
-    parts, filePath, claudeRequest, claudeLink, LEVELS, RESULTS, MARKS, ERRORS, KINDS, ANSWER_MAX };
+    parts, newTab, tabApi, filePath, claudeRequest, claudeLink, VERSION, TAB_BYTES, LEVELS, RESULTS, MARKS, ERRORS, KINDS, ANSWER_MAX };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = Quiz;

@@ -2,14 +2,16 @@
 the answers between its page and Claude.
 
 On the page it opens, Quiz me on an item starts a quiz; with --at the quiz on that item starts by
-itself. Claude gets only the picked item and what's below it, never the user's notes, and is run as
-a program (claude -p) with no tools. The map is shown as saved in the file, which is never written:
+itself. With --tab the quiz goes on in the tab where the map is open as a file: that page made the
+port and the key, and asks for this program there; a new tab opens only when it doesn't.
+Claude gets only the picked item and what's below it, never the user's notes, and is run as a
+program (claude -p) with no tools. The map is shown as saved in the file, which is never written:
 the questions and their results, never the answers, go to <map name>.quiz.json next to it, or in
 the folder given with --results or chosen on the page.
 It stops by itself when nothing has asked it anything for two hours.
 
 Usage: quiz.py <map.html> [--at <item id>] [--level low|medium|high] [--results <folder>]
-               [--model sonnet] [--effort low] [--port 0] [--no-open]
+               [--tab <port>-<key>] [--model sonnet] [--effort low] [--port 0] [--no-open]
 """
 import argparse
 import copy
@@ -37,6 +39,9 @@ MODEL = "sonnet"
 EFFORT = "low"
 TIMEOUT = 120  # seconds for one call to Claude
 IDLE = 2 * 60 * 60  # seconds without a request before it stops
+TAB_WAIT = 5  # seconds for the open tab to answer before a new one opens
+TAB_RE = re.compile(r"([1-9]\d{3,4})-([A-Za-z0-9]{20,64})")
+TAB_VERSION = 1  # of the requests, as the page knows them: a file keeps the page it was built with
 MAX_BODY = 16 * 1024
 MAX_ANSWER = 2000
 LEVELS = ("low", "medium", "high")
@@ -867,6 +872,12 @@ class Quiz:
         return {"file": self.results.place(folder)}
 
 
+def tab_of(text):
+    """--tab's port and key, or None when the text isn't one."""
+    m = TAB_RE.fullmatch(text or "")
+    return (int(m[1]), m[2]) if m and 1024 <= int(m[1]) <= 65535 else None
+
+
 def map_id_of(data):
     return str(data["meta"].get("id") or "")
 
@@ -882,10 +893,13 @@ class Server(ThreadingHTTPServer):
     # On Windows, reusing an address lets a second program listen on the same port.
     allow_reuse_address = os.name != "nt"
 
-    def __init__(self, path, model, port=0):
-        super().__init__(("127.0.0.1", port), Handler)
+    def __init__(self, path, model, port=0, tab=None):
+        """tab: the port and the key of the page that is open as a file, which may ask too."""
+        super().__init__(("127.0.0.1", tab[0] if tab else port), Handler)
         self.path, self.name = path, os.path.basename(path)
-        self.token = secrets.token_urlsafe(18)
+        self.token = tab[1] if tab else secrets.token_urlsafe(18)
+        self.tab, self.arrived, self.elsewhere = bool(tab), threading.Event(), False
+        self.tab_lock = threading.Lock()
         self.host = f"127.0.0.1:{self.server_address[1]}"
         self.page_data = load_map(path)
         self.quiz = Quiz(path, model, map_id_of(self.page_data))
@@ -894,6 +908,20 @@ class Server(ThreadingHTTPServer):
     def service_actions(self):  # called about twice a second while serving
         if time.monotonic() - self.used > IDLE:
             raise Idle
+
+    def hello(self):
+        """The open tab is here: whether the quiz goes on there."""
+        with self.tab_lock:
+            if not self.elsewhere:
+                self.arrived.set()
+            return {"here": not self.elsewhere}
+
+    def wait_for_tab(self):
+        """Whether the open tab answered in time. If not, the quiz is in a new one, and stays there."""
+        if not self.arrived.wait(TAB_WAIT):
+            with self.tab_lock:
+                self.elsewhere = not self.arrived.is_set()
+        return not self.elsewhere
 
     def address(self, at=None, level="medium"):
         """The map's address; with an item's id, the page starts the quiz on it."""
@@ -912,6 +940,7 @@ class Server(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     server_version, sys_version = "doc-to-map", ""
     timeout = 30  # for a request that doesn't arrive
+    to_tab = False  # whether the reply is for the page opened as a file, which may then read it
 
     def log_message(self, *args):
         pass  # the address holds the token
@@ -922,6 +951,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        if self.to_tab:
+            self.send_header("Access-Control-Allow-Origin", "null")
         super().end_headers()
 
     def reply(self, status, body, kind="application/json"):
@@ -948,6 +979,22 @@ class Handler(BaseHTTPRequestHandler):
                 parts[1].encode("utf-8"), self.server.token.encode("ascii")):
             return None
         return unquote(parts[2])
+
+    def from_tab(self):
+        """Whether this comes from a page opened as a file ('null' is all it says of itself) that has
+        the key. Any site can send 'null' too, but not the key."""
+        self.to_tab = (self.server.tab and self.headers.get_all("Host") == [self.server.host]
+                       and self.headers.get_all("Origin") == ["null"] and self.route() is not None)
+        return self.to_tab
+
+    def do_OPTIONS(self):  # the browser asks before a file's page may send JSON here
+        if not self.from_tab():
+            return self.error("bad")
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Methods", "POST")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self):
         if self.headers.get_all("Host") != [self.server.host]:
@@ -985,11 +1032,11 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return None
         if (self.headers.get_all("Host") != [self.server.host]
-                or self.headers.get("Origin") != f"http://{self.server.host}"
+                or not (self.headers.get("Origin") == f"http://{self.server.host}" or self.from_tab())
                 or self.headers.get_content_type() != "application/json" or raw is None):
             return self.error("bad")
         route = self.route()
-        if route not in ("api/about", "api/quiz", "api/next", "api/answer", "api/forget", "api/place"):
+        if route not in ("api/hello", "api/about", "api/quiz", "api/next", "api/answer", "api/forget", "api/place"):
             return self.error("gone")
         try:
             ask = json.loads(raw.decode("utf-8"))
@@ -997,6 +1044,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.error("bad")
         if not isinstance(ask, dict):
             return self.error("bad")
+        if route == "api/hello":
+            # A page that is older or newer than this program doesn't count: a new tab has the right one.
+            if not self.to_tab or ask.get("version") != TAB_VERSION:
+                return self.error("bad")
+            return self.reply(200, self.server.hello())
         try:
             out = self.ask(self.server.quiz, route[len("api/"):], ask)
         except QuizError as e:
@@ -1046,6 +1098,8 @@ def main(argv=None):
     ap.add_argument("--level", default="medium", help="how much that quiz covers: low, medium (default) or high")
     ap.add_argument("--results", metavar="FOLDER",
                     help="move the saved questions and results to this folder ('' for back next to the map)")
+    ap.add_argument("--tab", metavar="PORT-KEY",
+                    help="go on in the tab where the map is open: its page makes this and puts it in the request")
     ap.add_argument("--model", default=MODEL, help=f"Claude's model (default: {MODEL})")
     ap.add_argument("--effort", default=EFFORT, help=f"Claude's effort (default: {EFFORT})")
     ap.add_argument("--port", type=int, default=0, help="the port (default: a free one)")
@@ -1057,9 +1111,14 @@ def main(argv=None):
     if a.level not in LEVELS:
         print(f"--level must be low, medium or high, not {a.level}.", file=sys.stderr)
         return 1
-    model = Claude(a.model, a.effort)
+    model, tab = Claude(a.model, a.effort), tab_of(a.tab)
     try:
-        server = Server(a.map, model, a.port)
+        try:
+            server = Server(a.map, model, a.port, tab)
+        except OSError:
+            if not tab:
+                raise
+            server = Server(a.map, model, a.port)  # the port is taken: a new tab, on a free one
     except dtm.MapError as e:
         print("\n".join(e.problems), file=sys.stderr)
         return 1
@@ -1080,11 +1139,23 @@ def main(argv=None):
                   "there and can be written, without another map's results under the same name."
                   + (f"\n{e.detail}" if e.detail else ""), file=sys.stderr)
             return 1
-    print(f"Quiz: {server.address(at, a.level)}", flush=True)
-    print("It shows the map as saved in the file: unsaved changes in another tab aren't in it. "
-          "Ctrl+C stops it.", flush=True)
-    if not a.no_open:
-        webbrowser.open(server.address(at, a.level))
+
+    def show():
+        if server.tab and server.wait_for_tab():
+            print("Quiz: in the tab where the map is open", flush=True)
+            print("The questions follow the map as saved in the file: unsaved changes aren't in them. "
+                  "Ctrl+C stops it.", flush=True)
+            return
+        print(f"Quiz: {server.address(at, a.level)}", flush=True)
+        print("It shows the map as saved in the file: unsaved changes in another tab aren't in it. "
+              "Ctrl+C stops it.", flush=True)
+        if not a.no_open:
+            webbrowser.open(server.address(at, a.level))
+
+    if server.tab:
+        threading.Thread(target=show, daemon=True).start()  # the tab is answered meanwhile
+    else:
+        show()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

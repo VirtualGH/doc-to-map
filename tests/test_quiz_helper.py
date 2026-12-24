@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,12 @@ source: secret-source.md
 """
 EMPTY = dict.fromkeys(("hint", "verdict", "right", "fix", "answer", "remember"), "")
 STAMP = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 def make_map(path, outline=OUTLINE):
@@ -134,8 +141,8 @@ class QuizCase(unittest.TestCase):
             self.addCleanup(redirect.__exit__, None, None, None)
         self.serve(self.map)
 
-    def serve(self, path, model=None):
-        self.server = quiz.Server(path, model or quiz.Claude())
+    def serve(self, path, model=None, tab=None):
+        self.server = quiz.Server(path, model or quiz.Claude(), tab=tab)
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -463,6 +470,101 @@ class QuizHelperTest(QuizCase):
         # The address of a quiz to start gives the same page.
         path = f"/{self.server.token}/plants%20%C3%A0.map.html"
         self.assertEqual(self.http("GET", path + "?quiz=low")[::2], self.http("GET", path)[::2])
+
+    def test_the_tab_text(self):
+        key = "a" * 26
+        self.assertEqual(quiz.tab_of("20001-" + key), (20001, key))
+        for text in (None, "", key, "20001", "20001-short", f"80-{key}", f"70000-{key}", f"20001-{key}\n",
+                     f"20001-{key}/", f" 20001-{key}"):
+            with self.subTest(text):
+                self.assertIsNone(quiz.tab_of(text))
+
+    def with_tab(self):
+        """A server that waits for the page open as a file -> the headers that page sends."""
+        self.serve(self.map, tab=(free_port(), "k" * 26))
+        self.assertEqual(self.api, "/" + "k" * 26 + "/api")
+        return {"Origin": "null"}
+
+    def test_the_open_tab_can_ask(self):
+        head = self.with_tab()
+        ask = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"}
+        status, headers, _ = self.http("OPTIONS", f"{self.api}/hello", headers=dict(head, **ask))
+        self.assertEqual((status, headers["Access-Control-Allow-Origin"], headers["Access-Control-Allow-Methods"],
+                          headers["Access-Control-Allow-Headers"]), (204, "null", "POST", "Content-Type"))
+        self.assertFalse(self.server.arrived.is_set(), "asking whether it may isn't being there")
+        self.assertEqual(self.post("hello", {"version": 1}, headers=head), (200, {"here": True}))
+        self.assertTrue(self.server.wait_for_tab())
+        status, got = self.post("quiz", {"node": "light", "level": "low", "count": 3}, headers=head)
+        self.assertEqual((status, got["total"]), (200, 3))
+        # It can read the errors too.
+        status, headers, text = self.http("POST", f"{self.api}/about", '{"node": "nothing"}',
+                                          dict(head, **{"Content-Type": "application/json"}))
+        self.assertEqual((status, text, headers["Access-Control-Allow-Origin"]), (404, '{"error": "gone"}', "null"))
+        # The page served here still works.
+        self.assertEqual(self.post("about", {"node": "light"})[0], 200)
+
+    def test_only_the_open_tab_can_ask(self):
+        ask, good = {"version": 1}, "k" * 26
+        self.assertEqual(self.post("hello", ask, headers={"Origin": "null"}), (400, {"error": "bad"}), "without --tab")
+        self.assertEqual(self.post("hello", ask), (400, {"error": "bad"}))
+        self.assertEqual(self.http("OPTIONS", f"{self.api}/hello", headers={"Origin": "null"})[0], 400)
+        self.with_tab()
+        for name, origin, path, host in (
+                ("a wrong key", "null", f"/{'x' * 26}/api/hello", None),
+                ("another site", "http://evil.example", f"/{good}/api/hello", None),
+                ("another host", "null", f"/{good}/api/hello", "evil.example")):
+            for method in ("OPTIONS", "POST"):
+                with self.subTest(name, method=method):
+                    head = {"Origin": origin, "Content-Type": "application/json"}
+                    if host:
+                        head["Host"] = host
+                    status, headers, _ = self.http(method, path, json.dumps(ask) if method == "POST" else None, head)
+                    self.assertEqual(status, 400)
+                    self.assertNotIn("Access-Control-Allow-Origin", headers)
+        for body in ({}, {"version": 2}):  # a page from another version of the skill
+            self.assertEqual(self.post("hello", body, headers={"Origin": "null"}), (400, {"error": "bad"}))
+        self.assertFalse(self.server.arrived.is_set())
+
+    def test_a_tab_that_comes_too_late(self):
+        head = self.with_tab()
+        with mock.patch.object(quiz, "TAB_WAIT", 0.01):
+            self.assertFalse(self.server.wait_for_tab())
+        self.assertEqual(self.post("hello", {"version": 1}, headers=head), (200, {"here": False}))
+        self.assertFalse(self.server.arrived.is_set())
+
+    def test_the_command_line_with_a_tab(self):
+        def run(tab, arrives):
+            """-> what it printed, and the address it opened (None: none)."""
+            self.out.seek(0)
+            self.out.truncate()
+
+            def serving(server):
+                if arrives:
+                    server.hello()
+                self.until(lambda: self.out.getvalue().count("\n") == 2)
+                self.until(lambda: arrives or opened.called)
+
+            with mock.patch.object(quiz.webbrowser, "open") as opened, mock.patch.object(quiz, "TAB_WAIT", 0.1), \
+                    mock.patch.object(quiz.Server, "serve_forever", serving):
+                self.assertEqual(quiz.main([self.map, "--at", "light", "--level", "low", "--tab", tab]), 0)
+            return self.out.getvalue(), opened.call_args and opened.call_args.args[0]
+
+        port, key = free_port(), "k" * 26
+        out, opened = run(f"{port}-{key}", True)
+        self.assertTrue(out.startswith("Quiz: in the tab where the map is open\n"), out)
+        self.assertIsNone(opened)
+        out, opened = run(f"{port}-{key}", False)
+        self.assertEqual(opened, f"http://127.0.0.1:{port}/{key}/plants%20%C3%A0.map.html?quiz=low#light")
+        self.assertIn(f"Quiz: {opened}\n", out)
+        # Not a port and a key, or a port in use: a new tab, on another address.
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen()
+            for tab in ("nonsense", f"{taken.getsockname()[1]}-{key}"):
+                with self.subTest(tab):
+                    out, opened = run(tab, False)
+                    self.assertNotIn(key, opened)
+                    self.assertTrue(opened.endswith("?quiz=low#light"), opened)
 
     def test_it_stops_when_nobody_uses_it(self):
         server = quiz.Server(self.map, quiz.Claude())

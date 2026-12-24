@@ -1648,7 +1648,7 @@
     if (STUDY_ON && Study.items(data, n.id).length) bar.append(button('btn small', T.studyThis, () => startStudy(n.id), 'study'));
     const askBtn = button('btn small', T.askClaude, () => openAsk(asking === n.id ? null : n.id), 'ask');
     askBtn.setAttribute('aria-pressed', String(asking === n.id));
-    bar.append(askBtn, button('btn small', T.quizMe, () => startQuiz(n.id), 'quiz-me'));
+    bar.append(askBtn, button('btn small', T.quizMe, () => quizMe(n.id), 'quiz-me'));
     if (n.depth > 0) bar.append(button('btn small danger', T.remove, () => removeNode(byId(n.id)), 'remove'));
     return bar;
   }
@@ -1735,8 +1735,10 @@
   // quiz.js; here they are drawn and sent to quiz.py, which serves the page and says so in a meta
   // tag. The quiz stays in the panel, in place of any item's text, until the user ends it.
   // Nothing of it goes into the map: quiz.py saves the results in a file of their own. A page opened
-  // as a file offers to start it (offerQuiz).
-  const QUIZ_API = (document.querySelector('meta[name="doc-to-map-quiz"]') || { content: '' }).content;
+  // as a file offers to start it (offerQuiz), and then talks to quiz.py from where it is.
+  const QUIZ_SERVED = !!document.querySelector('meta[name="doc-to-map-quiz"]');
+  let quizApi = QUIZ_SERVED ? document.querySelector('meta[name="doc-to-map-quiz"]').content : '';
+  const QUIZ_TAB_KEY = 'doc-to-map:quiz:' + HERE; // this tab's port and key, also after a reload
 
   // Whether the quiz is what the panel shows: nothing that comes before it (renderPanel) is open.
   function quizFirst() {
@@ -1745,6 +1747,46 @@
 
   // The picked item and everything below it: what the number of questions follows.
   const quizItems = (n) => n.kids.reduce((sum, k) => sum + quizItems(k), 1);
+
+  // Asks quiz.py whether it's there for this tab: true, false when the quiz is in another tab (this
+  // one came late, or its page is from another version), null when nothing answers.
+  async function quizHello(tab) {
+    const stop = new AbortController(), late = setTimeout(() => stop.abort(), 3000);
+    try {
+      const res = await fetch(Quiz.tabApi(tab) + '/hello', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: Quiz.VERSION }), signal: stop.signal });
+      return res.ok && (await res.json()).here === true;
+    } catch (e) {
+      return null;
+    } finally {
+      clearTimeout(late);
+    }
+  }
+  function joinQuiz(tab) {
+    quizApi = Quiz.tabApi(tab);
+    try { sessionStorage.setItem(QUIZ_TAB_KEY, tab); } catch (e) { /* until the page is loaded again */ }
+  }
+  // Whether the quiz.py that this tab used before is still there.
+  async function rejoinQuiz() {
+    let tab = null;
+    try { tab = sessionStorage.getItem(QUIZ_TAB_KEY); } catch (e) { /* never joined */ }
+    quizApi = '';
+    if (!Quiz.tabApi(tab)) return;
+    if (await quizHello(tab)) joinQuiz(tab);
+    else sessionStorage.removeItem(QUIZ_TAB_KEY);
+  }
+
+  let quizLooking = false; // a click on Quiz me is being looked into
+  async function quizMe(id) {
+    if (quizLooking) return;
+    if (!QUIZ_SERVED) {
+      quizLooking = true;
+      await rejoinQuiz();
+      quizLooking = false;
+      if (quiz) return;
+    }
+    startQuiz(id);
+  }
 
   // With a level the quiz starts by itself; without, the panel asks for it first.
   function startQuiz(id, level) {
@@ -1755,7 +1797,7 @@
       message(T.quizMeErrors.empty, { error: true });
       return;
     }
-    if (!QUIZ_API) { offerQuiz(n); return; }
+    if (!quizApi) { offerQuiz(n); return; }
     editing = false;
     asking = null;
     const items = quizItems(n);
@@ -1787,13 +1829,14 @@
   }
 
   // A box with two ways to take the quiz. Claude Code opens from a link, runs quiz.py on this file,
-  // and the quiz goes on in a new tab; or the item's text and the instructions are copied for any
-  // AI chat, and the quiz happens there.
+  // and the quiz starts here as soon as that answers; or the item's text and the instructions are
+  // copied for any AI chat, and the quiz happens there.
   let openingApp = false; // the link to Claude Code was just clicked: the page stays (beforeunload)
   function offerQuiz(n) {
     const box = el('dialog', 'offer'), inside = el('div'), title = el('h2', '', T.quizMeOn(n.raw.label));
     const path = Quiz.filePath(location), items = quizItems(n);
-    let level = 'medium';
+    const tab = Quiz.newTab(crypto.getRandomValues(new Uint8Array(Quiz.TAB_BYTES)));
+    let level = 'medium', look = null; // look: asks quiz.py again, while it's waited for
     const way = (control, how) => {
       const row = el('div', 'way'), said = el('p', 'qkeys', how);
       row.append(control, said);
@@ -1808,20 +1851,52 @@
       inside.append(levelPick(items, level, (l) => {
         level = l;
         about.textContent = T.quizMeHow(Quiz.counts(items)[l]);
-        if (path) open.href = Quiz.claudeLink(path, n.id, l);
+        if (path) open.href = Quiz.claudeLink(path, n.id, l, tab);
         said.textContent = T.quizMeCopyHow; // what was copied asks for another level
       }));
     }
     const open = el('a', 'btn primary', T.quizMeOpen);
     if (path) {
       if (isDirty()) inside.append(el('p', 'qhint', T.quizMeUnsaved));
-      open.href = Quiz.claudeLink(path, n.id, level);
+      open.href = Quiz.claudeLink(path, n.id, level, tab);
       open.dataset.field = 'quiz-open';
       open.addEventListener('click', () => {
         openingApp = true;
         setTimeout(() => { openingApp = false; }, 1000);
+        if (!look) waitForQuiz();
       });
-      way(open, T.quizMeOpenHow);
+      const how = way(open, T.quizMeOpenHow);
+      how.setAttribute('role', 'status');
+      // Looks for quiz.py about once a second, and at once when the user comes back to this tab
+      // (a browser slows down the timers of a hidden one). Closing the box stops it.
+      const waitForQuiz = () => {
+        let busy = false;
+        const every = setInterval(() => look(), 1000), back = () => { if (!document.hidden) look(); };
+        const stop = () => {
+          clearInterval(every);
+          document.removeEventListener('visibilitychange', back);
+          look = null;
+        };
+        look = async () => {
+          if (busy) return;
+          busy = true;
+          const here = await quizHello(tab);
+          busy = false;
+          if (!look || here === null) return;
+          stop();
+          if (!here) { how.textContent = T.quizMeElsewhere; return; }
+          joinQuiz(tab);
+          box.close();
+          quizCall = !document.hasFocus();
+          startQuiz(n.id, level);
+          updateSaveState(); // the tab's title
+        };
+        document.addEventListener('visibilitychange', back);
+        box.addEventListener('close', stop);
+        how.textContent = T.quizMeWaiting;
+        how.classList.add('waiting');
+        end.textContent = T.cancel;
+      };
     } else inside.append(el('p', 'qhint', T.quizMeNoFile));
     const copy = button(path ? 'btn' : 'btn primary', T.quizMeCopy, async () => {
       const text = T.quizMeForAI(Quiz.counts(items)[level], T.quizMeCopyCovers[Quiz.covers(items, level)]) + '\n\n' + Export.markdown(Export.branch(data, n.id));
@@ -1836,7 +1911,8 @@
     }, 'quiz-copy');
     const said = way(copy, T.quizMeCopyHow);
     said.setAttribute('role', 'status');
-    inside.append(button('btn small', T.close, () => box.close(), 'offer-close'));
+    const end = button('btn small', T.close, () => box.close(), 'offer-close');
+    inside.append(end);
     box.append(inside);
     box.addEventListener('click', (e) => { if (e.target === box) box.close(); }); // outside the box
     box.addEventListener('keydown', (e) => e.stopPropagation()); // the page's keys rest
@@ -1867,7 +1943,7 @@
   // One request to quiz.py: { r: its reply }, or { error: its code }.
   async function quizPost(path, body) {
     try {
-      const res = await fetch(QUIZ_API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const res = await fetch(quizApi + path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body) });
       const r = await res.json().catch(() => null);
       return res.ok ? { r } : { error: Quiz.errorCode(r && r.error) };
@@ -2009,7 +2085,8 @@
         : main(T.quizMeAgain, Quiz.again, 'quiz-again'));
     } else {
       const noMore = q.error === 'empty' && q.deeper;
-      box.append(el('p', '', T.quizMeErrors[noMore ? 'noMore' : q.error === 'gone' && q.wait === 'quiz' ? 'goneItem' : q.error]));
+      box.append(el('p', '', T.quizMeErrors[noMore ? 'noMore' : q.error === 'gone' && q.wait === 'quiz' ? 'goneItem'
+        : q.error === 'offline' && !QUIZ_SERVED ? 'offlineHere' : q.error]));
       bar.append(noMore ? main(T.quizMeAgain, Quiz.again, 'quiz-again') : main(T.quizMeRetry, Quiz.retry, 'quiz-retry'));
     }
     bar.append(button('btn small', q.step === 'done' ? T.close : q.step === 'choose' ? T.cancel : T.quizMeEnd, endQuiz, 'quiz-end'));
@@ -3465,13 +3542,21 @@
 
   const isDirty = () => history.now().text !== savedText;
 
+  // The quiz started here while the user was in Claude Code: the tab's title says so until they come.
+  let quizCall = false;
+  window.addEventListener('focus', () => {
+    if (!quizCall) return;
+    quizCall = false;
+    updateSaveState();
+  });
+
   function updateSaveState() {
     const dirty = isDirty();
     const down = dirty && history.now().text === downloadedText;
     const state = $('saveState');
     state.textContent = !dirty ? '' : down ? T.downloadedState : T.unsaved;
     state.classList.toggle('dirty', dirty && !down);
-    document.title = (dirty && !down ? '• ' : '') + title;
+    document.title = (quizCall ? T.quizMeReady + ' · ' : '') + (dirty && !down ? '• ' : '') + title;
     $('undo').disabled = !history.canUndo();
     $('redo').disabled = !history.canRedo();
   }
@@ -3871,7 +3956,7 @@
   // quiz.py --at <id> opens the map at ?quiz=<level>#<id>: the quiz on that item starts by itself,
   // once (loading the page again doesn't start another).
   const quizLevel = new URLSearchParams(location.search).get('quiz');
-  if (QUIZ_API && quizLevel !== null) {
+  if (QUIZ_SERVED && quizLevel !== null) {
     window.history.replaceState(null, '', location.pathname + location.hash);
     changesOpen = false;
     startQuiz(selectedId || root.id, Quiz.LEVELS.includes(quizLevel) ? quizLevel : 'medium');

@@ -616,6 +616,7 @@ button.o-sel:hover { border-color: var(--line); }
 .offer h2, .offer p { margin: 0; }
 .offer .way { display: grid; gap: 6px; justify-items: start; }
 .offer a.btn { text-decoration: none; }
+.offer .waiting { color: var(--ink); font-size: 14px; font-weight: 600; }
 .panel .qresults { list-style: none; padding: 0; gap: 10px; }
 .qresults li { display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
 /* The answers typed on an item in study mode, with Claude's grades. */

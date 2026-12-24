@@ -183,6 +183,20 @@ test('the map’s file and the link that opens Claude Code', () => {
   assert.strictEqual(link('\\\\server\\maps\\a.map.html')[2], null, 'Claude Code refuses a network folder');
 });
 
+test('the port and the key that keep the quiz in the same tab', () => {
+  const bytes = (n) => new Uint8Array(Quiz.TAB_BYTES).fill(n);
+  assert.strictEqual(Quiz.newTab(bytes(0)), '20000-' + 'a'.repeat(26));
+  for (let n = 0; n < 256; n++) {
+    const tab = Quiz.newTab(bytes(n)), [port, key] = tab.split('-');
+    assert.ok(port >= 20000 && port < 32000 && /^[a-z2-9]{26}$/.test(key), tab); // tab_of in quiz.py takes these
+    assert.strictEqual(Quiz.tabApi(tab), 'http://127.0.0.1:' + port + '/' + key + '/api');
+  }
+  [null, '', '20000', '20000-abc', 'evil.example/20000-' + 'a'.repeat(26), '20000-' + 'a'.repeat(26) + '/x'].forEach((t) =>
+    assert.strictEqual(Quiz.tabApi(t), '', String(t)));
+  const link = new URL(Quiz.claudeLink('/m/a.map.html', 'n1', 'low', '20000-abc'));
+  assert.strictEqual(link.searchParams.get('q'), 'Quiz me with the doc-to-map skill: quiz "/m/a.map.html" #n1 low tab=20000-abc');
+});
+
 test('after an error the same request goes again', () => {
   let q = Quiz.fail(started(), 'login');
   assert.deepStrictEqual([q.step, q.error], ['error', 'login']);
@@ -227,7 +241,7 @@ test('every level, result, kind and error has its words in each language', () =>
   I18N.languages.forEach((lang) => {
     const T = I18N.strings(lang);
     assert.deepStrictEqual(Object.keys(T.quizMeResults).sort(), Quiz.MARKS.slice().sort(), lang);
-    assert.deepStrictEqual(Object.keys(T.quizMeErrors).sort(), Quiz.ERRORS.concat('goneItem', 'noMore').sort(), lang);
+    assert.deepStrictEqual(Object.keys(T.quizMeErrors).sort(), Quiz.ERRORS.concat('goneItem', 'noMore', 'offlineHere').sort(), lang);
     assert.deepStrictEqual(Object.keys(T.quizMeLevels), Quiz.LEVELS, lang);
     assert.deepStrictEqual(Object.keys(T.quizMeCovers), Quiz.LEVELS.concat('highMost'), lang);
     assert.deepStrictEqual(Object.keys(T.quizMeCopyCovers), Quiz.LEVELS.concat('highMost'), lang);
