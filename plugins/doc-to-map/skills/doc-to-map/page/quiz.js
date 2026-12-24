@@ -12,11 +12,10 @@ const Quiz = (() => {
   const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
   // The quiz isn't kept in the map: { step, node, label, quiz, questions, at, typed, hint, results,
-  // error, wait }. step: 'how' (the page is a plain file), 'asking', 'answer', 'judging',
-  // 'verdict', 'done' or 'error'. wait: what was last asked of quiz.py: 'quiz', 'answer' or 'skip'.
+  // error, wait }. step: 'asking', 'answer', 'judging', 'verdict', 'done' or 'error'. wait: what was
+  // last asked of quiz.py: 'quiz', 'answer' or 'skip'.
   const fresh = (step, node, label) => ({ step, node, label, quiz: null, questions: [], at: 0, typed: '', hint: '',
     results: [], error: null, wait: null });
-  const how = (node, label) => fresh('how', node, label);
   const start = (node, label) => set(fresh('asking', node, label), { wait: 'quiz' });
 
   const waiting = (q) => q.step === 'asking' || q.step === 'judging';
@@ -93,8 +92,33 @@ const Quiz = (() => {
     return out;
   }
 
-  return { how, start, waiting, question, result, request, type, send, skip, reply, fail, retry, next, summary, toRemember,
-    parts, RESULTS, ERRORS, ANSWER_MAX };
+  // ---------------------------------------------------------------- starting it from the map's file
+
+  // A page opened as a file can't run anything: it asks Claude Code to, with a link. Claude Code
+  // opens with the request written in it, and the user sends it. That runs quiz.py on the file.
+
+  // The path of the map's file from the page's address, or null when it isn't a file here.
+  function filePath(loc) {
+    if (loc.protocol !== 'file:') return null;
+    let p = '';
+    try { p = decodeURIComponent(loc.pathname); } catch (e) { return null; }
+    if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1).replace(/\//g, '\\');
+    else if (loc.hostname) p = ('//' + loc.hostname + p).replace(/\//g, '\\');
+    return !p || /["\u0000-\u001f\u007f]/.test(p) ? null : p; // it goes between quotes in the request
+  }
+
+  const claudeRequest = (path, node) => 'Quiz me with the doc-to-map skill: quiz "' + path + '" #' + node;
+
+  // The link that opens Claude Code in the map's folder (a network folder can't be one).
+  function claudeLink(path, node) {
+    let folder = path.replace(/[\\/][^\\/]*$/, '');
+    if (!folder || /^[A-Za-z]:$/.test(folder)) folder += path.charAt(folder.length);
+    const cwd = path.startsWith('\\\\') ? '' : 'cwd=' + encodeURIComponent(folder) + '&';
+    return 'claude-cli://open?' + cwd + 'q=' + encodeURIComponent(claudeRequest(path, node));
+  }
+
+  return { start, waiting, question, result, request, type, send, skip, reply, fail, retry, next, summary, toRemember,
+    parts, filePath, claudeRequest, claudeLink, RESULTS, ERRORS, ANSWER_MAX };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = Quiz;

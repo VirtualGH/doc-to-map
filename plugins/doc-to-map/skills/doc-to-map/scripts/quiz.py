@@ -1,11 +1,12 @@
 """Quiz the user on a branch of a map: serve the map on this computer and pass the questions and
 the answers between its page and Claude.
 
-The page opened from the address shows a Quiz me button on each item. Claude gets only the picked
-item and what's below it, never the user's notes, and is run as a program (claude -p) with no
-tools. The map is shown as saved in the file, which is never written.
+On the page it opens, Quiz me on an item starts a quiz; with --at the quiz on that item starts by
+itself. Claude gets only the picked item and what's below it, never the user's notes, and is run as
+a program (claude -p) with no tools. The map is shown as saved in the file, which is never written.
+It stops by itself when nothing has asked it anything for two hours.
 
-Usage: quiz.py <map.html> [--model sonnet] [--effort low] [--port 0] [--no-open]
+Usage: quiz.py <map.html> [--at <item id>] [--model sonnet] [--effort low] [--port 0] [--no-open]
 """
 import argparse
 import copy
@@ -31,6 +32,7 @@ import dtm  # noqa: E402
 MODEL = "sonnet"
 EFFORT = "low"
 TIMEOUT = 120  # seconds for one call to Claude
+IDLE = 2 * 60 * 60  # seconds without a request before it stops
 MAX_BODY = 16 * 1024
 MAX_ANSWER = 2000
 SENT_KEYS = ("id", "label", "text", "code", "list", "facts", "quiz")  # of an item; never the notes
@@ -283,6 +285,10 @@ class Quiz:
 
 # ---------------------------------------------------------------- the server
 
+class Idle(Exception):
+    """Nobody has used the page for a while."""
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     # On Windows, reusing an address lets a second program listen on the same port.
@@ -295,9 +301,15 @@ class Server(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(18)
         self.host = f"127.0.0.1:{self.server_address[1]}"
         self.page_data = load_map(path)
+        self.used = time.monotonic()  # the last request
 
-    def address(self):
-        return f"http://{self.host}/{self.token}/{quote(self.name)}"
+    def service_actions(self):  # called about twice a second while serving
+        if time.monotonic() - self.used > IDLE:
+            raise Idle
+
+    def address(self, at=None):
+        """The map's address; with an item's id, the page starts the quiz on it."""
+        return f"http://{self.host}/{self.token}/{quote(self.name)}" + (f"?quiz#{at}" if at else "")
 
     def page(self):
         try:
@@ -342,6 +354,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self):
         """The path after the token ('api/quiz', the file name), or None for any other path."""
+        self.server.used = time.monotonic()
         parts = urlsplit(self.path).path.split("/", 2)
         if len(parts) != 3 or parts[0] or not hmac.compare_digest(
                 parts[1].encode("utf-8"), self.server.token.encode("ascii")):
@@ -422,6 +435,7 @@ class Handler(BaseHTTPRequestHandler):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Serve a doc-to-map page on this computer, with Claude's quiz on it.")
     ap.add_argument("map", help="the .map.html to show")
+    ap.add_argument("--at", metavar="ID", help="start the quiz on this item, by its id")
     ap.add_argument("--model", default=MODEL, help=f"Claude's model (default: {MODEL})")
     ap.add_argument("--effort", default=EFFORT, help=f"Claude's effort (default: {EFFORT})")
     ap.add_argument("--port", type=int, default=0, help="the port (default: a free one)")
@@ -439,15 +453,22 @@ def main(argv=None):
     except (OSError, OverflowError) as e:
         print(f"Can't start on {a.map}: {getattr(e, 'strerror', None) or e}.", file=sys.stderr)
         return 1
-    print(f"Quiz: {server.address()}", flush=True)
+    at = (a.at or "").lstrip("#")
+    if at and not any(n["id"] == at for n in server.page_data["nodes"]):
+        server.server_close()
+        print(f"The map in the file has no item #{at}. If it was just added, save the map first.", file=sys.stderr)
+        return 1
+    print(f"Quiz: {server.address(at)}", flush=True)
     print("It shows the map as saved in the file: unsaved changes in another tab aren't in it. "
           "Ctrl+C stops it.", flush=True)
     if not a.no_open:
-        webbrowser.open(server.address())
+        webbrowser.open(server.address(at))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    except Idle:
+        print("Stopped: not used for two hours.", flush=True)
     finally:
         model.stop()
         server.server_close()

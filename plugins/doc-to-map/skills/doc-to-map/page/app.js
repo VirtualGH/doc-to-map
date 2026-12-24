@@ -1561,7 +1561,6 @@
     if (old) old.el.classList.remove('selected');
     if (n.id !== selectedId) {
       helpOpen = false; copyText = null; changesOpen = false; askDelete = null; asking = null;
-      if (quiz && quiz.step === 'how') quiz = null; // only a quiz that has started stays
     }
     selectedId = n.id;
     n.el.classList.add('selected');
@@ -1657,7 +1656,6 @@
   const asksOn = (id) => (data.inbox || []).filter((x) => x.node === id);
 
   function openAsk(id) {
-    if (quiz && quiz.step === 'how') quiz = null;
     if (quiz) { if (quizFirst()) focusQuiz(); return; } // the quiz keeps the panel until it ends
     finishTyping();
     editing = false;
@@ -1734,7 +1732,7 @@
   // Claude asks about the item and what's inside it, and judges the answers. The steps are in
   // quiz.js; here they are drawn and sent to quiz.py, which serves the page and says so in a meta
   // tag. The quiz stays in the panel, in place of any item's text, until the user ends it.
-  // Nothing of it goes into the map.
+  // Nothing of it goes into the map. A page opened as a file offers to start it (offerQuiz).
   const QUIZ_API = (document.querySelector('meta[name="doc-to-map-quiz"]') || { content: '' }).content;
 
   // Whether the quiz is what the panel shows: nothing that comes before it (renderPanel) is open.
@@ -1746,9 +1744,63 @@
     finishTyping();
     const n = byId(id);
     if (!n) return;
+    if (!n.kids.length && !['text', 'code', 'list', 'facts', 'quiz'].some((k) => (n.raw[k] || '').length)) {
+      message(T.quizMeErrors.empty, { error: true });
+      return;
+    }
+    if (!QUIZ_API) { offerQuiz(n); return; }
     editing = false;
     asking = null;
-    setQuiz((QUIZ_API ? Quiz.start : Quiz.how)(n.id, n.raw.label));
+    setQuiz(Quiz.start(n.id, n.raw.label));
+  }
+
+  // A box with two ways to take the quiz. Claude Code opens from a link, runs quiz.py on this file,
+  // and the quiz goes on in a new tab; or the item's text and the instructions are copied for any
+  // AI chat, and the quiz happens there.
+  let openingApp = false; // the link to Claude Code was just clicked: the page stays (beforeunload)
+  function offerQuiz(n) {
+    const box = el('dialog', 'offer'), inside = el('div'), title = el('h2', '', T.quizMeOn(n.raw.label));
+    const path = Quiz.filePath(location);
+    const way = (control, how) => {
+      const row = el('div', 'way'), said = el('p', 'qkeys', how);
+      row.append(control, said);
+      inside.append(row);
+      return said;
+    };
+    title.id = 'offerTitle';
+    box.setAttribute('aria-labelledby', title.id);
+    inside.append(title, el('p', '', T.quizMeHow));
+    if (path) {
+      if (isDirty()) inside.append(el('p', 'qhint', T.quizMeUnsaved));
+      const open = el('a', 'btn primary', T.quizMeOpen);
+      open.href = Quiz.claudeLink(path, n.id);
+      open.dataset.field = 'quiz-open';
+      open.addEventListener('click', () => {
+        openingApp = true;
+        setTimeout(() => { openingApp = false; }, 1000);
+      });
+      way(open, T.quizMeOpenHow);
+    } else inside.append(el('p', 'qhint', T.quizMeNoFile));
+    const copy = button(path ? 'btn' : 'btn primary', T.quizMeCopy, async () => {
+      const text = T.quizMeForAI + '\n\n' + Export.markdown(Export.branch(data, n.id));
+      try {
+        await box.ownerDocument.defaultView.navigator.clipboard.writeText(text);
+        said.textContent = T.quizMeCopied;
+      } catch (e) {
+        box.close();
+        copyText = text;
+        renderPanel();
+      }
+    }, 'quiz-copy');
+    const said = way(copy, T.quizMeCopyHow);
+    said.setAttribute('role', 'status');
+    inside.append(button('btn small', T.close, () => box.close(), 'offer-close'));
+    box.append(inside);
+    box.addEventListener('click', (e) => { if (e.target === box) box.close(); }); // outside the box
+    box.addEventListener('keydown', (e) => e.stopPropagation()); // the page's keys rest
+    box.addEventListener('close', () => box.remove());
+    panel.ownerDocument.body.append(box);
+    box.showModal();
   }
 
   // Shows the quiz's new step, and sends what it asks for.
@@ -1839,9 +1891,7 @@
       box.append(mine);
     }
     const main = (text, step, field) => button('btn small primary', text, () => setQuiz(step(quiz)), field);
-    if (q.step === 'how') {
-      box.append(el('p', '', T.quizMeHow), ...codeBlocks({ code: [{ lang: 'sh', text: 'python scripts/quiz.py "' + fileName() + '"' }] }));
-    } else if (q.step === 'asking' || q.step === 'judging') {
+    if (q.step === 'asking' || q.step === 'judging') {
       box.append(el('p', 'origin', q.wait === 'quiz' ? T.quizMeAsking : q.wait === 'skip' ? T.quizMeExplaining : T.quizMeJudging));
     } else if (q.step === 'answer') {
       if (q.hint) box.append(quizPart(T.quizMeHint, q.hint, 'qhint'), el('p', 'qkeys', T.quizMeAgainTry));
@@ -1878,7 +1928,7 @@
       box.append(el('p', '', T.quizMeErrors[q.error === 'gone' && q.wait === 'quiz' ? 'goneItem' : q.error]));
       bar.append(main(T.quizMeRetry, Quiz.retry, 'quiz-retry'));
     }
-    bar.append(button('btn small', q.step === 'how' || q.step === 'done' ? T.close : T.quizMeEnd, endQuiz, 'quiz-end'));
+    bar.append(button('btn small', q.step === 'done' ? T.close : T.quizMeEnd, endQuiz, 'quiz-end'));
     box.append(bar);
     return box;
   }
@@ -3533,7 +3583,7 @@
 
   window.addEventListener('beforeunload', (e) => {
     writeDraft();
-    if (isDirty() && history.now().text !== downloadedText) {
+    if (!openingApp && isDirty() && history.now().text !== downloadedText) {
       e.preventDefault();
       e.returnValue = '';
     }
@@ -3620,6 +3670,13 @@
   }
   openFromHash();
   window.addEventListener('hashchange', openFromHash);
+  // quiz.py --at <id> opens the map at ?quiz#<id>: the quiz on that item starts by itself, once
+  // (loading the page again doesn't start another).
+  if (QUIZ_API && /[?&]quiz(?:[=&]|$)/.test(location.search)) {
+    window.history.replaceState(null, '', location.pathname + location.hash);
+    changesOpen = false;
+    startQuiz(selectedId || root.id);
+  }
   updateSaveState();
 
   if (document.fonts && document.fonts.ready) {

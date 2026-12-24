@@ -54,7 +54,26 @@ test('an empty answer isn’t sent, and steps out of turn change nothing', () =>
   const judging = Quiz.send(Quiz.type(q, 'right'));
   assert.strictEqual(Quiz.send(judging), judging, 'sent once');
   assert.strictEqual(Quiz.type(judging, 'other'), judging);
-  assert.strictEqual(Quiz.how('a', 'Light').step, 'how');
+});
+
+test('the map’s file and the link that opens Claude Code', () => {
+  const file = (pathname, hostname) => Quiz.filePath({ protocol: 'file:', hostname: hostname || '', pathname });
+  assert.strictEqual(file('/C:/My%20maps/100%25%20caff%C3%A8.map.html'), 'C:\\My maps\\100% caffè.map.html');
+  assert.strictEqual(file('/home/me/a.map.html'), '/home/me/a.map.html');
+  assert.strictEqual(file('/maps/a.map.html', 'server'), '\\\\server\\maps\\a.map.html');
+  assert.strictEqual(file('/home/me/a%22%20b.map.html'), null, 'a quote would end the path in the request');
+  assert.strictEqual(file('/home/me/a%0Ab.map.html'), null);
+  assert.strictEqual(file('/home/me/%E0.map.html'), null, 'not UTF-8');
+  assert.strictEqual(Quiz.filePath({ protocol: 'https:', hostname: 'x.org', pathname: '/a.map.html' }), null);
+
+  const link = (path) => { const u = new URL(Quiz.claudeLink(path, 'n1')); return [u.protocol, u.host, u.searchParams.get('cwd'), u.searchParams.get('q')]; };
+  const asks = (path) => 'Quiz me with the doc-to-map skill: quiz "' + path + '" #n1';
+  const win = 'C:\\R&D maps\\100% #1.map.html';
+  assert.deepStrictEqual(link(win), ['claude-cli:', 'open', 'C:\\R&D maps', asks(win)]);
+  assert.strictEqual(link('C:\\a.map.html')[2], 'C:\\');
+  assert.strictEqual(link('/home/me/a.map.html')[2], '/home/me');
+  assert.strictEqual(link('/a.map.html')[2], '/');
+  assert.strictEqual(link('\\\\server\\maps\\a.map.html')[2], null, 'Claude Code refuses a network folder');
 });
 
 test('after an error the same request goes again', () => {

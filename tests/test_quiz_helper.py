@@ -263,6 +263,40 @@ class QuizHelperTest(unittest.TestCase):
             p.kill()
             p.communicate()
 
+    def test_starting_on_an_item(self):
+        def run(at):
+            self.out.seek(0)
+            self.out.truncate()
+            err = io.StringIO()
+            with mock.patch.object(quiz.webbrowser, "open") as opened, contextlib.redirect_stderr(err), \
+                    mock.patch.object(quiz.Server, "serve_forever", side_effect=KeyboardInterrupt):
+                code = quiz.main([self.map, "--at", at])
+            return code, opened, err.getvalue()
+
+        for at in ("water", "#water"):
+            code, opened, _ = run(at)
+            self.assertEqual(code, 0)
+            address = opened.call_args.args[0]
+            self.assertTrue(address.endswith(".map.html?quiz#water"), address)
+            self.assertIn(f"Quiz: {address}\n", self.out.getvalue())
+        code, opened, err = run("nothere")
+        self.assertEqual(code, 1)
+        opened.assert_not_called()
+        self.assertIn("no item #nothere", err)
+        # The address of a quiz to start gives the same page.
+        path = f"/{self.server.token}/plants%20%C3%A0.map.html"
+        self.assertEqual(self.http("GET", path + "?quiz")[::2], self.http("GET", path)[::2])
+
+    def test_it_stops_when_nobody_uses_it(self):
+        server = quiz.Server(self.map, quiz.Claude())
+        self.addCleanup(server.server_close)
+        server.used -= quiz.IDLE + 1
+        with self.assertRaises(quiz.Idle):
+            server.serve_forever(0.01)
+        self.server.used -= quiz.IDLE - 60
+        self.http("GET", f"/{self.server.token}/x")
+        self.assertLess(time.monotonic() - self.server.used, 60)  # a request counts as use
+
 
 if __name__ == "__main__":
     unittest.main()

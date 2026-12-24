@@ -146,3 +146,17 @@ test('code: fenced in Markdown and Canvas, as it is in OPML, <pre> in Anki; `inl
   assert.ok(anki.includes('Starts at <code>main</code>.<br><pre><code>fn main() {<br>&#9;println!(&quot;&lt;hi&gt; ```&quot;);<br>}</code></pre>'), anki);
   assert.strictEqual(anki.trim().split('\n').length, 7, 'one line per card, after the 6 header lines');
 });
+
+test('a branch on its own: its items and the links inside it, never the notes', () => {
+  const d = map(), before = JSON.stringify(d);
+  d.links.push({ id: 'l3', from: 'b', to: 'b1x', type: 'supports' });
+  const b = Export.branch(d, 'b');
+  assert.deepStrictEqual(b.nodes.map((n) => [n.id, n.parent]), [['b', null], ['b1', 'b'], ['b1x', 'b1']]);
+  assert.deepStrictEqual(b.links.map((l) => l.id), ['l3']);
+  const md = Export.markdown(Export.branch(d, 'a'));
+  assert.match(md, /^# A & <b>\n\nFirst line\./);
+  assert.match(md, /\n## A1\n/);
+  assert.doesNotMatch(md, /Mine|Notes|Root|B1/);
+  d.links.pop();
+  assert.strictEqual(JSON.stringify(d), before, 'the map is unchanged');
+});

@@ -50,6 +50,7 @@ class Cdp {
     this.id = 0;
     this.pending = new Map();
     this.errors = [];
+    this.dialogs = [];
     ws.onmessage = (m) => {
       const msg = JSON.parse(m.data);
       if (msg.id && this.pending.has(msg.id)) {
@@ -57,6 +58,7 @@ class Cdp {
         this.pending.delete(msg.id);
         if (msg.error) p.reject(new Error(msg.error.message)); else p.resolve(msg.result);
       } else if (msg.method === 'Page.javascriptDialogOpening') {
+        this.dialogs.push(msg.params.type);
         this.send('Page.handleJavaScriptDialog', { accept: true });
       } else if (msg.method === 'Runtime.exceptionThrown') {
         this.errors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text);
@@ -209,8 +211,8 @@ async function part(name, run) {
 const helpers = [];
 
 // Starts quiz.py on a map and returns the address it prints.
-function serve(exe, map, env) {
-  const proc = spawn(exe, [path.join(SCRIPTS, 'quiz.py'), map, '--no-open'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+function serve(exe, map, env, at) {
+  const proc = spawn(exe, [path.join(SCRIPTS, 'quiz.py'), map, '--no-open', ...(at ? ['--at', at] : [])], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   helpers.push(proc);
   let out = '', err = '';
   proc.stderr.on('data', (d) => { err += d; });
@@ -256,7 +258,7 @@ async function main() {
   const env = Object.assign({}, process.env, { DOC_TO_MAP_CLAUDE: JSON.stringify([exe, wrapper]) });
   delete env.FAKE_CLAUDE;
 
-  let proc = null, ws = null, howText = '';
+  let proc = null, ws = null, offerText = '';
   try {
     const before = fs.readFileSync(page);
     const address = await serve(exe, page, env);
@@ -462,12 +464,72 @@ async function main() {
     fs.rmSync(slowFlag, { force: true });
 
     await part('the plain file', async () => {
+      const offered = () => cdp.eval('!!document.querySelector("dialog.offer[open]")');
+      const link = () => cdp.eval('document.querySelector(".offer [data-field=quiz-open]")?.href ?? null');
       await open(cdp, pathToFileURL(page).href + '#light');
       await press(cdp, 'quiz-me');
-      await waitStep(cdp, 'how');
-      howText = await cdp.eval(`${QUIZ}.textContent`);
-      check('a plain file says how to start the quiz', /quiz\.py/.test(howText), howText);
-      await shot(cdp, 'how');
+      offerText = await cdp.eval('document.querySelector(".offer")?.textContent ?? ""');
+      check('a map opened as a file offers to open Claude Code', await offered() && /Open Claude Code/.test(offerText), offerText);
+      check('the focus is on Open Claude Code', (await cdp.eval('document.activeElement.dataset.field')) === 'quiz-open');
+      const to = new URL(await link()), asks = to.searchParams.get('q');
+      check('its link has the folder and the request with the file and the item', to.protocol === 'claude-cli:' &&
+        to.searchParams.get('cwd') === path.dirname(page) && asks === 'Quiz me with the doc-to-map skill: quiz "' + page + '" #light', to.href);
+      await shot(cdp, 'offer');
+      // The page's keys rest under the box: Shift+? would open Help.
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '?', code: 'Slash', text: '?', modifiers: 8, windowsVirtualKeyCode: 191 });
+      check('the page’s keys do nothing under it', !/Keys and mouse/.test(await panelText(cdp)));
+
+      await cdp.eval('navigator.clipboard.writeText = (t) => { window.__copied = t; return Promise.resolve(); }');
+      await cdp.eval('document.querySelector(".offer [data-field=quiz-copy]").click()');
+      await wait(100);
+      const copied = await cdp.eval('window.__copied || ""');
+      check('Copy for another AI copies the instructions and the branch', copied.startsWith('Quiz me on the text below') &&
+        copied.includes('\n# Light reactions\n') && copied.includes('Water is split') && !copied.includes('Calvin cycle'), copied);
+      check('and says so', /Copied/.test(await cdp.eval('document.querySelector(".offer [role=status]").textContent')));
+      await key(cdp, 'Escape', 'Escape', 27);
+      check('Esc closes the box and the item is still there', !(await cdp.eval('!!document.querySelector(".offer")')) && await has(cdp, 'quiz-me'));
+
+      await cdp.eval('navigator.clipboard.writeText = () => Promise.reject(new Error("no"))');
+      await press(cdp, 'quiz-me');
+      await cdp.eval('document.querySelector(".offer [data-field=quiz-copy]").click()');
+      await wait(200);
+      check('without a clipboard the text is in the panel to copy by hand', !(await offered()) &&
+        (await cdp.eval('document.querySelector("#panel .copybox")?.value ?? ""')).startsWith('Quiz me on the text below'));
+      check('the saved page doesn’t carry the box', !(await cdp.eval('docToMap.pageText().includes("<dialog")')));
+
+      await press(cdp, 'close-copy');
+      await press(cdp, 'add-child');
+      await wait(300);
+      await type(cdp, 'A new item');
+      await enter(cdp);
+      await click(cdp, 'Light reactions');
+      await press(cdp, 'quiz-me');
+      check('with unsaved changes it says to save first', await cdp.eval('docToMap.dirty()') &&
+        /unsaved changes/.test(await cdp.eval('document.querySelector(".offer").textContent')));
+      await shot(cdp, 'offer-unsaved');
+      // A scheme nobody has, so that nothing opens here.
+      cdp.dialogs = [];
+      await cdp.eval('(() => { const a = document.querySelector(".offer [data-field=quiz-open]"); a.href = "nobody-has-this:x"; a.click(); })()');
+      await wait(500);
+      check('opening Claude Code doesn’t ask to leave the page', !cdp.dialogs.length && await offered(), cdp.dialogs.join());
+      await cdp.eval('document.querySelector(".offer").close()');
+      await wait(1000);
+      await cdp.eval('(() => { const a = document.createElement("a"); a.href = "nobody-has-this:x"; document.body.append(a); a.click(); a.remove(); })()');
+      await wait(500);
+      check('any other way out still asks', cdp.dialogs.join() === 'beforeunload', cdp.dialogs.join());
+    });
+
+    await part('starting on an item', async () => {
+      const asked = await serve(exe, page, env, 'light');
+      check('--at gives an address that starts the quiz', asked.endsWith('/photo.map.html?quiz#light'), asked);
+      await open(cdp, asked);
+      await waitStep(cdp, 'answer');
+      check('the quiz starts by itself on that item', (await panelText(cdp)).includes('Question 1?') &&
+        (await panelText(cdp)).includes('Light reactions'), await panelText(cdp));
+      const now = await cdp.eval('location.href');
+      check('and only once: the address no longer asks for it', now === asked.replace('?quiz', ''), now);
+      await open(cdp, now);
+      check('loading the page again doesn’t start another', (await step(cdp)) === null && await has(cdp, 'quiz-me'));
     });
 
     await part('Italian', async () => {
@@ -482,9 +544,9 @@ async function main() {
       await shot(cdp, 'italian');
       await open(cdp, pathToFileURL(italian).href + '#light');
       await press(cdp, 'quiz-me');
-      await waitStep(cdp, 'how');
-      const how = await cdp.eval(`${QUIZ}.textContent`);
-      check('Italian: how to start it, not in English', /quiz\.py/.test(how) && how !== howText, how);
+      const offer = await cdp.eval('document.querySelector(".offer")?.textContent ?? ""');
+      check('Italian: the box is not in English', /Apri Claude Code/.test(offer) && !/Open|Copy|Close/.test(offer), offer);
+      await shot(cdp, 'offer-italian');
     });
 
     await part('phone width', async () => {
@@ -497,6 +559,11 @@ async function main() {
         await cdp.eval(`${QUIZ}?.scrollIntoView()`);
         await shot(cdp, 'phone-' + name);
       };
+      await open(cdp, pathToFileURL(page).href + '#light');
+      await press(cdp, 'quiz-me');
+      const fits = await cdp.eval('(() => { const r = document.querySelector(".offer").getBoundingClientRect(); return [r.left, innerWidth - r.right, r.top, innerHeight - r.bottom]; })()');
+      check('390px, the box fits', fits.every((x) => x >= 0), JSON.stringify(fits));
+      await shot(cdp, 'phone-offer');
       await start(cdp, address);
       await narrow('question');
       for (let k = 0; k < 3; k++) {

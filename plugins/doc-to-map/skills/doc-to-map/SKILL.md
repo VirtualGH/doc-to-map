@@ -1,7 +1,7 @@
 ---
 name: doc-to-map
 description: Turn a document (md, txt, csv, pdf, docx, xlsx, pptx, image, web page, online docs or transcript) or a topic into an interactive mind map saved as one offline HTML file, or a Mermaid mind map for Obsidian. Use when the user asks to map, mind-map, diagram, visualize or outline a document, notes or a topic.
-argument-hint: "<file, web address or topic> [site] [preset] [\"focus\"] [out <folder>] [around|tree|org|timeline|fishbone] [quiz] [mermaid] | import <file> | refresh <map.html> | ask <map.html> | library <folder> | join <maps…> | checklist <map.html>"
+argument-hint: "<file, web address or topic> [site] [preset] [\"focus\"] [out <folder>] [around|tree|org|timeline|fishbone] [quiz] [mermaid] | import <file> | refresh <map.html> | ask <map.html> | quiz <map.html> [#item] | library <folder> | join <maps…> | checklist <map.html>"
 license: MIT
 ---
 
@@ -14,11 +14,12 @@ You write a short outline. The scripts turn it into the page. Never write or edi
 ## Input
 - A file path → map that file; a web address (http or https) → map that page; with `site`, or when the user asks for all of it, the whole doc site or online book (see **Read the source**). Text in quotes → the focus: what to keep and what to leave out. `out <folder>` → where to write (default: the file's folder). A shape (all around, a tree on the right, an org chart, a timeline, a fishbone) → `layout:` in the header (see **Write the outline**); otherwise the map opens with branches left and right, and the user can switch in the page. `mermaid` → a Mermaid note instead of the page.
 - A preset named by the user: study, paper, meeting, project, requirements, contract or process → `preset: <name>` in the header. Read `<skill>/presets/<name>.json` first: follow its `guide`, and use only its kinds and statuses. Never pick one yourself; without a name the map is generic. The user can also switch the preset in the page.
-- `quiz` → also write questions to check yourself with: `?` lines (see **Content rules**). The panel and the Anki export use them; without them the page makes its cards from the map's text.
+- `quiz` with a document or a topic → also write questions to check yourself with: `?` lines (see **Content rules**). The panel and the Anki export use them; without them the page makes its cards from the map's text.
 - A subject but no file ("map the French Revolution") → a **topic map** from your own knowledge: leave out `source:`, and the page says it isn't from a document.
 - An `.opml` file, or `import <file.md>` (a Markdown outline to take as it is) → **Import**, below; nothing to read or write yourself.
 - `refresh <map.html>`, or the user says a map's source changed → see **Refresh a map from its source**.
 - `ask <map.html>`, or the user wants you to answer the requests they left in a map (Ask Claude) → Read `<skill>/guides/ask.md` and follow it.
+- `quiz <map.html> [#id]`, or the user wants to be quizzed on a map → run `python3 "<skill>/scripts/quiz.py" "<map.html>" --at <id>` in the background with no time limit (without an id leave out `--at`: they pick an item and press Quiz me). It opens the map in the browser, where the quiz asks, judges and explains by itself: don't read the map and don't ask anything here. Once its output shows the `Quiz:` address, reply in one or two lines: the quiz is in the new browser tab (give the address), and it works as long as this session stays open. Exit 1: say why.
 - `library <folder>`, or the user wants one page for their maps → run `python3 "<skill>/scripts/library.py" "<folder>"` (add `--recursive` for subfolders, `--title "…"` if they name it). It writes `library.html` in the folder: a card per map, one search across them all (a result opens its map at the item; any map opens at an item with `map.html#<id>`), and the items with the same name in more than one map. Run it again after adding maps. Give the user the file's path.
 - `join <map.html> <map.html> … ["Title"] [by topic]`, or the user wants one map from several → Read `<skill>/guides/join.md` and follow it.
 - Nothing → ask for a file or a topic.

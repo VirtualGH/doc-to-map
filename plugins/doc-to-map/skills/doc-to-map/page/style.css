@@ -582,6 +582,16 @@ button.o-sel:hover { border-color: var(--line); }
 .qverdict[data-result="knew"] { border-left-color: var(--done); }
 .qverdict[data-result="partly"] { border-left-color: var(--parked); }
 .qverdict[data-result="review"] { border-left-color: var(--open); }
+/* Quiz me on a map opened as a file: the box with the ways to take the quiz. */
+.offer {
+  width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; overflow-wrap: anywhere;
+  background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-2);
+}
+.offer::backdrop { background: rgb(0 0 0 / .45); }
+.offer > div { display: grid; gap: 14px; justify-items: start; padding: 20px 22px; }
+.offer h2, .offer p { margin: 0; }
+.offer .way { display: grid; gap: 6px; justify-items: start; }
+.offer a.btn { text-decoration: none; }
 .panel .qresults { list-style: none; padding: 0; gap: 10px; }
 .qresults li { display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
 /* The answers typed on an item in study mode, with Claude's grades. */
