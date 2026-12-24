@@ -41,11 +41,12 @@ It's for seeing a document, or any body of information, more clearly: as a map. 
 | **Code** | From a programming book, docs or a tutorial, each concept gets a short, complete example from the source, coloured (Rust, Python, JavaScript, Go, C, Java, shell, TOML, JSON, SQL and the basics of any other language), with a Copy button. Items with code carry a `</>` mark. |
 | **Formulas** | Math written in TeX (`$\pi r^2$`) shows as math, in items, the panel, Present and print. KaTeX is built into a map only when it has a formula, and a price like `$20` stays text. |
 
-### 🎓 Learn and present
+### 🎓 Study and present
 | | |
 |---|---|
 | **Present** | Full screen, one item at a time in outline order, zoomed in, with its text and code in a caption (<kbd>P</kbd>, then the arrow keys). Fold branches or pick Levels first to choose how much it shows. |
-| **Quiz me** | Pick an item, press **Quiz me** and choose how deep to go: Claude asks you questions on it and what's inside it, one at a time. You answer in your own words; a half-right answer gets a hint and a second try, then you see what was right and what to fix. The next quiz starts from what you missed. See [Quiz yourself on a map](#quiz-yourself-on-a-map). |
+| **Study with Quiz me** | Read the map, then test yourself on it. Pick an item, press **Quiz me** and choose how deep to go: Claude asks you questions on it and what's inside it, one at a time. You answer in your own words; a half-right answer gets a hint and a second try, then you see what was right and what to fix. The next quiz starts from what you missed. See [Study a map with Quiz me](#study-a-map-with-quiz-me). |
+| **Exercises** (in development) | Tasks to solve on your own, such as a piece of code to write, with Claude checking your solution. Not in this version yet. |
 | **Quiz questions** | Add `quiz` when you ask and Claude writes a question or two for the items worth testing; the panel shows them under "Check yourself", and the Anki export uses them. |
 | **Print** | The map on one landscape page, then the whole outline with all the text. Or a worksheet: the map with its last items blank and numbered, and the answers on the next page. |
 | **Presets** | Name one when you ask (`study`, `paper`, `meeting`, `project`, `requirements`, `contract` or `process`) and the map uses its kinds of item and statuses: action items with an owner and a due date, requirements covered or missing, terms to review. |
@@ -109,8 +110,10 @@ Without them, Claude reads PDFs and images as before, and says once that they'd 
 /doc-to-map join week1.map.html week2.map.html "Biology" by topic
 ```
 
-## Quiz yourself on a map
-1. Open the map's file in your browser, pick an item and press **Quiz me**.
+## Study a map with Quiz me
+Reading a map isn't yet knowing it. Quiz me has Claude question you on the part you're studying and tells you what you got, what you missed and what to go over again.
+
+1. Open the map's file in your browser (download it first if it's online), pick an item and press **Quiz me**.
 2. Choose **Low** (only the main ideas), **Medium** (the details that matter too) or **High** (almost every item), then press **Open Claude Code** and allow it in the browser.
 3. Claude Code opens in a terminal with the request already written. Press Enter there and go back to your tab: the quiz starts in it by itself. Other quizzes in that tab start at once, while that Claude Code session stays open.
 
@@ -118,6 +121,7 @@ Without them, Claude reads PDFs and images as before, and says once that they'd 
 - Claude gets only the item you picked and what's inside it, never your notes. Questions and results, not your answers, are saved next to the map in `<name>.quiz.json`; you can move or delete them from the page.
 - It uses your Claude plan or API credit, like any other request.
 - A map made before this version has no Quiz me button. Rebuild it once, and your changes stay: `python <skill folder>/scripts/build.py old.map.html -o old.map.html --force`.
+- **Still in development: exercises.** Next to the questions there will be tasks to solve on your own, for example in your code editor, with Claude checking what you did.
 
 ## How it works
 Claude reads the document and writes a short outline:
