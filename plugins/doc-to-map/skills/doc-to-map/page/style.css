@@ -579,9 +579,33 @@ button.o-sel:hover { border-color: var(--line); }
 .qyours { color: var(--muted); white-space: pre-wrap; }
 .qverdict { padding: 10px 14px; background: var(--surface); border-left: 4px solid var(--closed); border-radius: var(--r-sm); }
 .qmark { font-weight: 700; }
-.qverdict[data-result="knew"] { border-left-color: var(--done); }
+.qverdict[data-result="knew"], .qverdict[data-result="learned"] { border-left-color: var(--done); }
 .qverdict[data-result="partly"] { border-left-color: var(--parked); }
 .qverdict[data-result="review"] { border-left-color: var(--open); }
+/* The levels: three radio buttons in one row, in the panel and in the box below. */
+.qlevels { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; margin: 0; padding: 0; border: 0; }
+.qlevels legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.qrow { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 6px; }
+.qlevel {
+  display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px 0 8px; font-size: 14px; cursor: pointer;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm);
+}
+.qlevel:hover { background: var(--surface); }
+.qlevel:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.qlevel input { flex: none; margin: 0; accent-color: var(--accent); }
+.qsaved, .qask { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.qsaved:empty { display: none; }
+.qask { justify-items: start; padding: 10px 14px; background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--r-md); }
+.qask .field { width: 100%; }
+.qpath { font: 400 .95em var(--font-mono); overflow-wrap: anywhere; }
+.qkind { color: var(--muted); font-size: 13px; font-weight: 600; }
+.qback { font-weight: 600; }
+.panel .qerror { padding-left: 10px; border-left: 3px solid var(--open); font-size: 13.5px; }
+.qerror:empty { display: none; }
+.qtally { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+/* The next question is usually there already: its wait shows only when it lasts. */
+.qsoon { animation: qsoon .01s .25s both; }
+@keyframes qsoon { from { opacity: 0; } }
 /* Quiz me on a map opened as a file: the box with the ways to take the quiz. */
 .offer {
   width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; overflow-wrap: anywhere;
@@ -684,7 +708,7 @@ button.o-sel:hover { border-color: var(--line); }
 @media (pointer: coarse) {
   .btn, .btn.small, .seg .btn, .field input, .field select, .linkrow input, .linkedit select, .searchbox input { height: 44px; }
   .linkedit .btn, .moverow .btn { width: 44px; height: 44px; }
-  .navlink, .o-sel, .o-tog { min-height: 44px; }
+  .navlink, .o-sel, .o-tog, .qlevel { min-height: 44px; }
 }
 /* Windows' forced colours: keep the selection and focus visible in the system's colours. */
 @media (forced-colors: active) {
