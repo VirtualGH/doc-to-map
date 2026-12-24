@@ -7,7 +7,7 @@
       "name": "doc-to-map",
       "source": "./plugins/doc-to-map",
       "description": "Turn a document or a topic into an editable mind map in one offline HTML file.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "category": "productivity",
       "tags": ["mind-map", "documents", "study", "notes"]
     }

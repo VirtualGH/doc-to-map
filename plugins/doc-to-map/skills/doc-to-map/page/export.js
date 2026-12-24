@@ -98,6 +98,20 @@ const Export = (() => {
     return out.join('\n') + '\n';
   }
 
+  // An item and what's below it as a map of its own, with the links inside it and without the
+  // user's notes: what a quiz may see.
+  function branch(data, id) {
+    const t = index(data), nodes = [], ids = new Set();
+    const walk = (n, parent) => {
+      const { notes, ...rest } = n;
+      nodes.push(Object.assign(rest, { parent }));
+      ids.add(n.id);
+      t.kids.get(n.id).forEach((c) => walk(c, n.id));
+    };
+    walk(t.byId.get(id), null);
+    return { meta: {}, nodes, links: (data.links || []).filter((l) => ids.has(l.from) && ids.has(l.to)) };
+  }
+
   // ---------------------------------------------------------------- OPML
 
   const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -294,7 +308,7 @@ const Export = (() => {
     ['json', '.json', 'application/json', json]
   ];
 
-  return { markdown, opml, mermaid, canvas, anki, json, FORMATS, own };
+  return { markdown, branch, opml, mermaid, canvas, anki, json, FORMATS, own };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = Export;

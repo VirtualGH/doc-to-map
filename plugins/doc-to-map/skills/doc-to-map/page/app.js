@@ -246,6 +246,10 @@
   const openState = new Map(); // node id -> open; the fold state isn't saved
   let selectedId = null, editing = false, copyText = null, helpOpen = false, changesOpen = false, askDelete = null;
   let asking = null;             // the id of the item whose Ask Claude form is open
+  let quiz = null;               // the quiz in the panel (quiz.js), null when there is none
+  let quizDrawn = null;          // what the panel shows of it: { of: the quiz, el }
+  let quizSaved = null;          // the results saved for its item: { node, missed, known, all, file }
+  let quizAsks = null;           // open under them: 'place' (the folder box), 'forget' (are you sure) or null
   let linking = null;            // the "+ Link" form: { from, to, type, label }
   let focusId = null, focusSet = null; // focus mode: the item in focus, and the nodes it keeps lit
   const byId = (id) => (tree && tree.byId.get(id)) || null;
@@ -1557,7 +1561,9 @@
   function select(n, scroll, panelToo) {
     const old = byId(selectedId);
     if (old) old.el.classList.remove('selected');
-    if (n.id !== selectedId) { helpOpen = false; copyText = null; changesOpen = false; askDelete = null; asking = null; }
+    if (n.id !== selectedId) {
+      helpOpen = false; copyText = null; changesOpen = false; askDelete = null; asking = null;
+    }
     selectedId = n.id;
     n.el.classList.add('selected');
     recs.forEach((rec, id) => { rec.sel.tabIndex = id === n.id ? 0 : -1; });
@@ -1590,14 +1596,17 @@
     const n = byId(selectedId) || root;
     const a = panel.ownerDocument.activeElement;
     const refocus = a && panel.contains(a) && a.dataset ? a.dataset.field : null;
-    panel.replaceChildren();
     if (askDelete !== null && askDelete !== n.id) askDelete = null;
     if (linking && !byId(linking.from)) stopLink(false);
+    // A quiz already on screen isn't drawn again: its box keeps the focus, the cursor and the scroll.
+    if (quizFirst() && quizDrawn && quizDrawn.of === quiz && panel.contains(quizDrawn.el)) return;
+    panel.replaceChildren();
     if (copyText !== null) renderCopyBox();
     else if (helpOpen) renderHelp();
     else if (changesOpen) renderChanges();
     else if (askDelete !== null) renderAskDelete(n);
     else if (linking) renderLinkForm();
+    else if (quiz) renderQuiz();
     else if (asking === n.id && !editing) renderAskForm(n);
     else if (editing) renderForm(n);
     else renderRead(n);
@@ -1605,7 +1614,10 @@
     $('changes').setAttribute('aria-pressed', String(changesOpen));
     const again = refocus ? panel.querySelector('[data-field="' + refocus + '"]') : null;
     if (again && !again.disabled) again.focus({ preventScroll: true });
-    else panel.scrollTop = 0;
+    else {
+      panel.scrollTop = 0;
+      if (refocus && quizFirst()) focusQuiz(); // back from Help and the others
+    }
   }
 
   function heading(n) {
@@ -1636,7 +1648,7 @@
     if (STUDY_ON && Study.items(data, n.id).length) bar.append(button('btn small', T.studyThis, () => startStudy(n.id), 'study'));
     const askBtn = button('btn small', T.askClaude, () => openAsk(asking === n.id ? null : n.id), 'ask');
     askBtn.setAttribute('aria-pressed', String(asking === n.id));
-    bar.append(askBtn);
+    bar.append(askBtn, button('btn small', T.quizMe, () => quizMe(n.id), 'quiz-me'));
     if (n.depth > 0) bar.append(button('btn small danger', T.remove, () => removeNode(byId(n.id)), 'remove'));
     return bar;
   }
@@ -1646,6 +1658,7 @@
   const asksOn = (id) => (data.inbox || []).filter((x) => x.node === id);
 
   function openAsk(id) {
+    if (quiz) { if (quizFirst()) focusQuiz(); return; } // the quiz keeps the panel until it ends
     finishTyping();
     editing = false;
     helpOpen = false;
@@ -1714,6 +1727,509 @@
   function removeAsk(askId) {
     const next = attempt(() => Edit.unask(data, askId));
     if (next && commit(next, { panel: true })) message(T.askRemoved, { actions: [[T.undo, undo]], tag: 'undo' });
+  }
+
+  // ---------------------------------------------------------------- Quiz me
+
+  // Claude asks about the item and what's inside it, and judges the answers. The steps are in
+  // quiz.js; here they are drawn and sent to quiz.py, which serves the page and says so in a meta
+  // tag. The quiz stays in the panel, in place of any item's text, until the user ends it.
+  // Nothing of it goes into the map: quiz.py saves the results in a file of their own. A page opened
+  // as a file offers to start it (offerQuiz), and then talks to quiz.py from where it is.
+  const QUIZ_SERVED = !!document.querySelector('meta[name="doc-to-map-quiz"]');
+  let quizApi = QUIZ_SERVED ? document.querySelector('meta[name="doc-to-map-quiz"]').content : '';
+  const QUIZ_TAB_KEY = 'doc-to-map:quiz:' + HERE; // this tab's port and key, also after a reload
+
+  // Whether the quiz is what the panel shows: nothing that comes before it (renderPanel) is open.
+  function quizFirst() {
+    return !!quiz && copyText === null && !helpOpen && !changesOpen && askDelete === null && !linking;
+  }
+
+  // The picked item and everything below it: what the number of questions follows.
+  const quizItems = (n) => n.kids.reduce((sum, k) => sum + quizItems(k), 1);
+
+  // Asks quiz.py whether it's there for this tab: true, false when the quiz is in another tab (this
+  // one came late, or its page is from another version), null when nothing answers.
+  async function quizHello(tab) {
+    const stop = new AbortController(), late = setTimeout(() => stop.abort(), 3000);
+    try {
+      const res = await fetch(Quiz.tabApi(tab) + '/hello', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: Quiz.VERSION }), signal: stop.signal });
+      return res.ok && (await res.json()).here === true;
+    } catch (e) {
+      return null;
+    } finally {
+      clearTimeout(late);
+    }
+  }
+  function joinQuiz(tab) {
+    quizApi = Quiz.tabApi(tab);
+    try { sessionStorage.setItem(QUIZ_TAB_KEY, tab); } catch (e) { /* until the page is loaded again */ }
+  }
+  // Whether the quiz.py that this tab used before is still there.
+  async function rejoinQuiz() {
+    let tab = null;
+    try { tab = sessionStorage.getItem(QUIZ_TAB_KEY); } catch (e) { /* never joined */ }
+    quizApi = '';
+    if (!Quiz.tabApi(tab)) return;
+    if (await quizHello(tab)) joinQuiz(tab);
+    else sessionStorage.removeItem(QUIZ_TAB_KEY);
+  }
+
+  let quizLooking = false; // a click on Quiz me is being looked into
+  async function quizMe(id) {
+    if (quizLooking) return;
+    if (!QUIZ_SERVED) {
+      quizLooking = true;
+      await rejoinQuiz();
+      quizLooking = false;
+      if (quiz) return;
+    }
+    startQuiz(id);
+  }
+
+  // With a level the quiz starts by itself; without, the panel asks for it first.
+  function startQuiz(id, level) {
+    finishTyping();
+    const n = byId(id);
+    if (!n) return;
+    if (!n.kids.length && !['text', 'code', 'list', 'facts', 'quiz'].some((k) => (n.raw[k] || '').length)) {
+      message(T.quizMeErrors.empty, { error: true });
+      return;
+    }
+    if (!quizApi) { offerQuiz(n); return; }
+    editing = false;
+    asking = null;
+    const items = quizItems(n);
+    setQuiz(level ? Quiz.start(n.id, n.raw.label, items, level) : Quiz.open(n.id, n.raw.label, items));
+  }
+
+  // The three levels, each with its number of questions, and a line on what the chosen one covers.
+  function levelPick(items, level, onPick) {
+    const set = el('fieldset', 'qlevels'), row = el('div', 'qrow'), n = Quiz.counts(items);
+    const covers = el('p', 'qkeys', T.quizMeCovers[Quiz.covers(items, level)]);
+    covers.id = 'quizCovers';
+    set.setAttribute('aria-describedby', covers.id);
+    Quiz.LEVELS.forEach((l) => {
+      const label = el('label', 'qlevel'), input = el('input');
+      input.type = 'radio';
+      input.name = 'quiz-level';
+      input.value = l;
+      input.checked = l === level;
+      input.dataset.field = 'quiz-' + l;
+      input.addEventListener('change', () => {
+        covers.textContent = T.quizMeCovers[Quiz.covers(items, l)];
+        onPick(l);
+      });
+      label.append(input, el('span', '', T.quizMeLevels[l] + ' · ' + n[l]));
+      row.append(label);
+    });
+    set.append(el('legend', '', T.quizMeLevel), row, covers);
+    return set;
+  }
+
+  // A box with two ways to take the quiz. Claude Code opens from a link, runs quiz.py on this file,
+  // and the quiz starts here as soon as that answers; or the item's text and the instructions are
+  // copied for any AI chat, and the quiz happens there.
+  let openingApp = false; // the link to Claude Code was just clicked: the page stays (beforeunload)
+  function offerQuiz(n) {
+    const box = el('dialog', 'offer'), inside = el('div'), title = el('h2', '', T.quizMeOn(n.raw.label));
+    const path = Quiz.filePath(location), items = quizItems(n);
+    const tab = Quiz.newTab(crypto.getRandomValues(new Uint8Array(Quiz.TAB_BYTES)));
+    let level = 'medium', look = null; // look: asks quiz.py again, while it's waited for
+    const way = (control, how) => {
+      const row = el('div', 'way'), said = el('p', 'qkeys', how);
+      row.append(control, said);
+      inside.append(row);
+      return said;
+    };
+    title.id = 'offerTitle';
+    box.setAttribute('aria-labelledby', title.id);
+    const about = el('p', '', T.quizMeHow(Quiz.counts(items)[level]));
+    inside.append(title, about);
+    if (Quiz.differ(items)) {
+      inside.append(levelPick(items, level, (l) => {
+        level = l;
+        about.textContent = T.quizMeHow(Quiz.counts(items)[l]);
+        if (path) open.href = Quiz.claudeLink(path, n.id, l, tab);
+        said.textContent = T.quizMeCopyHow; // what was copied asks for another level
+      }));
+    }
+    const open = el('a', 'btn primary', T.quizMeOpen);
+    if (path) {
+      if (isDirty()) inside.append(el('p', 'qhint', T.quizMeUnsaved));
+      open.href = Quiz.claudeLink(path, n.id, level, tab);
+      open.dataset.field = 'quiz-open';
+      open.addEventListener('click', () => {
+        openingApp = true;
+        setTimeout(() => { openingApp = false; }, 1000);
+        if (!look) waitForQuiz();
+      });
+      const how = way(open, T.quizMeOpenHow);
+      how.setAttribute('role', 'status');
+      // Looks for quiz.py about once a second, and at once when the user comes back to this tab
+      // (a browser slows down the timers of a hidden one). Closing the box stops it.
+      const waitForQuiz = () => {
+        let busy = false;
+        const every = setInterval(() => look(), 1000), back = () => { if (!document.hidden) look(); };
+        const stop = () => {
+          clearInterval(every);
+          document.removeEventListener('visibilitychange', back);
+          look = null;
+        };
+        look = async () => {
+          if (busy) return;
+          busy = true;
+          const here = await quizHello(tab);
+          busy = false;
+          if (!look || here === null) return;
+          stop();
+          if (!here) { how.textContent = T.quizMeElsewhere; return; }
+          joinQuiz(tab);
+          box.close();
+          quizCall = !document.hasFocus();
+          startQuiz(n.id, level);
+          updateSaveState(); // the tab's title
+        };
+        document.addEventListener('visibilitychange', back);
+        box.addEventListener('close', stop);
+        how.textContent = T.quizMeWaiting;
+        how.classList.add('waiting');
+        end.textContent = T.cancel;
+      };
+    } else inside.append(el('p', 'qhint', T.quizMeNoFile));
+    const copy = button(path ? 'btn' : 'btn primary', T.quizMeCopy, async () => {
+      const text = T.quizMeForAI(Quiz.counts(items)[level], T.quizMeCopyCovers[Quiz.covers(items, level)]) + '\n\n' + Export.markdown(Export.branch(data, n.id));
+      try {
+        await box.ownerDocument.defaultView.navigator.clipboard.writeText(text);
+        said.textContent = T.quizMeCopied;
+      } catch (e) {
+        box.close();
+        copyText = text;
+        renderPanel();
+      }
+    }, 'quiz-copy');
+    const said = way(copy, T.quizMeCopyHow);
+    said.setAttribute('role', 'status');
+    const end = button('btn small', T.close, () => box.close(), 'offer-close');
+    inside.append(end);
+    box.append(inside);
+    box.addEventListener('click', (e) => { if (e.target === box) box.close(); }); // outside the box
+    box.addEventListener('keydown', (e) => e.stopPropagation()); // the page's keys rest
+    box.addEventListener('close', () => box.remove());
+    panel.ownerDocument.body.append(box);
+    box.showModal();
+    (path ? open : copy).focus(); // not the levels, which come first
+  }
+
+  // Shows the quiz's new step, and sends what it asks for.
+  function setQuiz(next) {
+    if (next === quiz) return;
+    quiz = next;
+    quizAsks = null;
+    // The focus follows the quiz, unless the user is somewhere else on the page.
+    const d = panel.ownerDocument, a = d.activeElement;
+    const here = !a || a === d.body || panel.contains(a);
+    renderPanel();
+    if (quizFirst()) {
+      panel.scrollTop = 0;
+      if (here) { focusQuiz(); scrollToPanel(); }
+    }
+    // The saved results: shown while choosing, and where they are is said if saving fails.
+    if (quiz.step === 'choose' || (quiz.wait === 'quiz' && quiz.step === 'asking' && !(quizSaved && quizSaved.node === quiz.node))) askSaved();
+    if (Quiz.waiting(quiz)) sendQuiz(quiz);
+  }
+
+  // One request to quiz.py: { r: its reply }, or { error: its code }.
+  async function quizPost(path, body) {
+    try {
+      const res = await fetch(quizApi + path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body) });
+      const r = await res.json().catch(() => null);
+      return res.ok ? { r } : { error: Quiz.errorCode(r && r.error) };
+    } catch (e) {
+      return { error: 'offline' };
+    }
+  }
+
+  // A reply counts only while the quiz still waits for it: not after End quiz, nor in a new quiz.
+  async function sendQuiz(waiting) {
+    const req = Quiz.request(waiting), got = await quizPost(req.path, req.body);
+    const next = got.error ? Quiz.fail(waiting, got.error) : Quiz.reply(waiting, got.r);
+    if (quiz === waiting) setQuiz(next);
+  }
+
+  // End quiz shows the results so far, when there are any; from there, or without any, it closes.
+  function endQuiz() {
+    const results = Quiz.end(quiz);
+    if (results) { setQuiz(results); return; }
+    quiz = null;
+    quizDrawn = null;
+    quizSaved = null;
+    quizAsks = null;
+    renderPanel();
+    const b = panel.querySelector('[data-field="quiz-me"]');
+    if (b) b.focus({ preventScroll: true });
+  }
+
+  // The step's box or main button. While Claude works it's the quiz itself, so a second Enter does
+  // nothing.
+  function focusQuiz() {
+    const field = { choose: 'quiz-start', answer: 'quiz-answer' }[quiz.step];
+    const to = quizDrawn.el.querySelector(field ? '[data-field="' + field + '"]' : '.actions .primary') || quizDrawn.el;
+    to.focus({ preventScroll: true });
+    if (to.tagName === 'TEXTAREA') to.setSelectionRange(to.value.length, to.value.length);
+  }
+
+  // The quiz is drawn once per step: after Help and the others the panel gets the same box back.
+  function renderQuiz() {
+    if (!quizDrawn || quizDrawn.of !== quiz) quizDrawn = { of: quiz, el: drawQuiz(quiz) };
+    panel.append(quizDrawn.el);
+  }
+
+  // Claude's text: paragraphs, and code blocks where it has them. Always as text, never as HTML.
+  function quizText(text) {
+    return [].concat(...Quiz.parts(text).map((p) => (p.code ? codeBlocks({ code: [p] }) : paragraphs(p.text))));
+  }
+  function quizPart(title, text, cls) {
+    const box = el('div', cls || 'qpart');
+    box.append(el('h3', '', title), ...quizText(text));
+    return box;
+  }
+  function quizMark(result) {
+    const [mark, word] = T.quizMeResults[result];
+    const s = el('span', 'qmark'), sign = el('span', '', mark);
+    sign.setAttribute('aria-hidden', 'true');
+    s.append(sign, ' ' + word);
+    return s;
+  }
+
+  function drawQuiz(q) {
+    const box = el('div', 'quiz'), bar = el('div', 'actions'), head = el('div', 'qhead');
+    box.dataset.step = q.step;
+    box.tabIndex = -1;
+    head.append(el('span', '', T.quizMeOn(q.label)));
+    box.append(head);
+    if (q.total && q.step !== 'done') head.append(el('span', 'qcount', T.quizMeOf(q.at + 1, q.total)));
+    if (q.questions[q.at] && q.step !== 'done') {
+      const why = T.quizMeKinds[Quiz.kind(q)];
+      if (why) box.append(el('p', 'qkind', why));
+      const ask = el('div', 'qquestion');
+      ask.append(...quizText(Quiz.question(q)));
+      box.append(ask);
+    }
+    if (q.wait === 'answer' && ['judging', 'verdict', 'error'].includes(q.step)) {
+      const mine = el('div', 'qpart');
+      mine.append(el('h3', '', T.quizMeBox), el('p', 'qyours', q.typed.trim()));
+      box.append(mine);
+    }
+    const main = (text, step, field) => button('btn small primary', text, () => setQuiz(step(quiz)), field);
+    if (q.step === 'choose') {
+      const pick = levelPick(q.items, q.level, (l) => {
+        quiz = Quiz.pick(quiz, l);
+        quizDrawn.of = quiz; // the buttons show it already
+      });
+      pick.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.repeat) return;
+        e.preventDefault();
+        setQuiz(Quiz.begin(quiz));
+      });
+      box.append(pick);
+      bar.append(main(T.quizMeStart, Quiz.begin, 'quiz-start'));
+    } else if (q.step === 'asking' || q.step === 'judging') {
+      const what = { quiz: T.quizMeAsking, next: T.quizMeAskingNext, skip: T.quizMeExplaining, answer: T.quizMeJudging }[q.wait];
+      box.append(el('p', 'origin' + (q.wait === 'next' ? ' qsoon' : ''), what));
+    } else if (q.step === 'answer') {
+      if (q.hint) box.append(quizPart(T.quizMeHint, q.hint, 'qhint'), el('p', 'qkeys', T.quizMeAgainTry));
+      const { input, send } = quizBox(q);
+      box.append(input, el('p', 'qkeys', T.quizMeKeys));
+      bar.append(button('btn small primary', T.quizMeSend, send, 'quiz-send'),
+        button('btn small', T.quizMeSkip, () => setQuiz(Quiz.skip(quiz)), 'quiz-skip'));
+    } else if (q.step === 'verdict') {
+      const r = Quiz.result(q), line = el('p', 'qverdict');
+      line.dataset.result = r.learned ? 'learned' : r.result;
+      if (r.learned) line.append(quizMark('learned'), ': ' + T.quizMeLearned);
+      else line.append(quizMark(r.result), r.verdict ? '. ' + r.verdict : '');
+      box.append(line);
+      if (r.learned && r.verdict) box.append(...quizText(r.verdict));
+      if (r.right) box.append(quizPart(T.quizMeRight, r.right));
+      if (r.fix) box.append(quizPart(T.quizMeFix, r.fix));
+      if (r.answer) box.append(quizPart(r.result === 'skipped' ? T.quizMeExplained : T.quizMeAnswer, r.answer));
+      if (r.remember) box.append(quizPart(T.quizMeRemember, r.remember, 'qpart remember'));
+      if (r.again) box.append(el('p', 'qback', T.quizMeComesBack));
+      if (q.unsaved === q.at) box.append(notSaved());
+      bar.append(main(Quiz.last(q) ? T.quizMeFinish : T.quizMeNext, Quiz.next, 'quiz-next'));
+    } else if (q.step === 'done') {
+      const list = el('ul', 'qresults'), keep = Quiz.toRemember(q), more = Quiz.deeperCount(q), tally = el('p', 'qtally');
+      Quiz.tally(q).forEach(([mark, n]) => {
+        const one = quizMark(mark);
+        one.append(' · ' + n);
+        tally.append(one);
+      });
+      Quiz.summary(q).forEach((x) => {
+        const li = el('li');
+        li.append(quizMark(x.result), ...quizText(x.question));
+        list.append(li);
+      });
+      box.append(el('h2', '', Quiz.early(q) ? T.quizMeSoFar : T.quizMeDone), tally, el('p', '', T.quizMeCovered(q.covered, q.items)));
+      if (q.unsaved !== null) box.append(notSaved());
+      box.append(list);
+      if (keep.length) {
+        const part = el('div', 'qpart remember'), ul = el('ul');
+        keep.forEach((s) => ul.append(el('li', '', s)));
+        part.append(el('h3', '', T.quizMeRemember), ul);
+        box.append(part);
+      }
+      if (more) bar.append(main(T.quizMeDeeper(more), Quiz.deeper, 'quiz-deeper'));
+      bar.append(more ? button('btn small', T.quizMeAgain, () => setQuiz(Quiz.again(quiz)), 'quiz-again')
+        : main(T.quizMeAgain, Quiz.again, 'quiz-again'));
+    } else {
+      const noMore = q.error === 'empty' && q.deeper;
+      box.append(el('p', '', T.quizMeErrors[noMore ? 'noMore' : q.error === 'gone' && q.wait === 'quiz' ? 'goneItem'
+        : q.error === 'offline' && !QUIZ_SERVED ? 'offlineHere' : q.error]));
+      bar.append(noMore ? main(T.quizMeAgain, Quiz.again, 'quiz-again') : main(T.quizMeRetry, Quiz.retry, 'quiz-retry'));
+    }
+    bar.append(button('btn small', q.step === 'done' ? T.close : q.step === 'choose' ? T.cancel : T.quizMeEnd, endQuiz, 'quiz-end'));
+    box.append(bar);
+    // Last, so that nothing above moves when the saved results arrive.
+    if (q.step === 'choose') box.append(el('div', 'qsaved'));
+    return box;
+  }
+
+  // A file's path is shown as code: typeset() leaves what's in it as it is.
+  function notSaved() {
+    const file = quizSaved && quizSaved.file, p = el('p', 'qerror', T.quizMeNotSaved(file));
+    if (file) p.append(' ', el('code', 'qpath', file));
+    return p;
+  }
+
+  // Asks quiz.py what is saved of the quiz's item. A reply that comes late, or fails, shows nothing.
+  let savedTurn = 0;
+  async function askSaved() {
+    const node = quiz.node, turn = ++savedTurn;
+    if (quizSaved && quizSaved.node !== node) quizSaved = null;
+    const got = Quiz.about((await quizPost('/about', { node })).r);
+    if (!got || turn !== savedTurn || !quiz || quiz.node !== node) return;
+    quizSaved = Object.assign({ node }, got);
+    if (!quizAsks) drawSaved();
+  }
+
+  // Under the levels: what is left from last time, where the results are, and the ways to move them
+  // or forget them. Only this part is drawn again, so the level and the focus stay as they are.
+  function drawSaved(focus) {
+    const box = quizDrawn && quizDrawn.el.querySelector('.qsaved');
+    if (!box) return;
+    const now = box.ownerDocument.activeElement;
+    if (!focus && now && box.contains(now)) focus = now.dataset.field;
+    if (!quizSaved) { box.replaceChildren(); return; }
+    const { missed, known, all, file } = quizSaved, bar = el('div', 'actions'), where = el('p', 'qkeys', T.quizMeSavedIn);
+    const ask = (what, then) => { quizAsks = what; drawSaved(then); };
+    where.append(' ', el('code', 'qpath', file));
+    const place = button('btn small', T.quizMePlace, () => (quizAsks === 'place' ? ask(null, 'quiz-place') : ask('place', 'quiz-place-folder')), 'quiz-place');
+    place.setAttribute('aria-expanded', String(quizAsks === 'place'));
+    bar.append(place);
+    if (all) {
+      const forget = button('btn small', T.quizMeForget, () => (quizAsks === 'forget' ? ask(null, 'quiz-forget') : ask('forget', 'quiz-forget-no')), 'quiz-forget');
+      forget.setAttribute('aria-expanded', String(quizAsks === 'forget'));
+      bar.append(forget);
+    }
+    box.replaceChildren(...(missed || known ? [el('p', '', T.quizMeLast(missed, known))] : []), where, bar);
+    if (quizAsks === 'place') box.append(placeBox(file));
+    if (quizAsks === 'forget') box.append(forgetBox());
+    const to = focus && box.querySelector('[data-field="' + focus + '"]');
+    if (to) to.focus({ preventScroll: true });
+    if (to && to.tagName === 'INPUT') to.select();
+  }
+
+  // The line for what went wrong in one of the two boxes.
+  function quizProblem() {
+    const p = el('p', 'qerror');
+    p.setAttribute('role', 'alert');
+    return p;
+  }
+
+  function placeBox(file) {
+    const box = el('div', 'qask'), label = el('label', 'field', T.quizMeFolder), input = el('input'), problem = quizProblem();
+    const how = el('p', 'qkeys', T.quizMeFolderHow), mine = quiz.node;
+    let busy = false;
+    input.type = 'text';
+    input.value = Quiz.folderOf(file);
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    input.dataset.field = 'quiz-place-folder';
+    how.id = 'quizFolderHow';
+    problem.id = 'quizFolderProblem';
+    input.setAttribute('aria-describedby', how.id + ' ' + problem.id);
+    label.append(input);
+    const save = async () => {
+      if (busy) return;
+      busy = true;
+      const got = await quizPost('/place', { folder: input.value.trim() }), moved = !got.error && got.r && got.r.file;
+      busy = false;
+      if (typeof moved === 'string' && moved && quizSaved) quizSaved = Object.assign({}, quizSaved, { file: moved });
+      if (!quiz || quiz.node !== mine || !box.isConnected) return; // the quiz went on meanwhile
+      if (!moved) {
+        input.setAttribute('aria-invalid', 'true');
+        problem.textContent = T.quizMeErrors[got.error || 'model'];
+        input.focus({ preventScroll: true });
+        return;
+      }
+      quizAsks = null;
+      drawSaved('quiz-place');
+      askSaved(); // the folder may have held results of this map: they are joined
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      if (!e.repeat) save();
+    });
+    box.append(label, how, problem, button('btn small', T.save, save, 'quiz-place-save'));
+    return box;
+  }
+
+  function forgetBox() {
+    const box = el('div', 'qask'), bar = el('div', 'actions'), problem = quizProblem();
+    let busy = false;
+    bar.append(button('btn small', T.quizMeForgetNo, () => { quizAsks = null; drawSaved('quiz-forget'); }, 'quiz-forget-no'),
+      button('btn small danger', T.quizMeForgetYes, async () => {
+        if (busy) return;
+        busy = true;
+        const got = await quizPost('/forget', {});
+        busy = false;
+        if (got.error) { problem.textContent = got.error === 'folder' ? T.quizMeForgetFailed : T.quizMeErrors[got.error]; return; }
+        savedTurn++; // a reply still on its way counts them
+        if (quizSaved) quizSaved = Object.assign({}, quizSaved, { missed: 0, known: 0, all: 0 });
+        message(T.quizMeForgot);
+        if (!box.isConnected) return;
+        quizAsks = null;
+        drawSaved('quiz-place');
+      }, 'quiz-forget-yes'));
+    box.append(el('p', '', T.quizMeForgetSure), bar, problem);
+    return box;
+  }
+
+  function quizBox(q) {
+    const input = el('textarea', 'qbox');
+    input.dataset.field = 'quiz-answer';
+    input.rows = 4;
+    input.maxLength = Quiz.ANSWER_MAX;
+    input.value = q.typed;
+    input.placeholder = T.quizMeBox;
+    input.setAttribute('aria-label', T.quizMeBox);
+    input.addEventListener('input', () => {
+      quiz = Quiz.type(quiz, input.value);
+      quizDrawn.of = quiz; // the box shows it already
+    });
+    const send = () => {
+      const next = Quiz.send(quiz);
+      if (next === quiz) input.focus(); else setQuiz(next);
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+      e.preventDefault();
+      if (!e.repeat) send();
+    });
+    return { input, send };
   }
 
   // The Preset menu (in the root's panel): the kinds and statuses the map uses. Shown when the
@@ -3026,13 +3542,21 @@
 
   const isDirty = () => history.now().text !== savedText;
 
+  // The quiz started here while the user was in Claude Code: the tab's title says so until they come.
+  let quizCall = false;
+  window.addEventListener('focus', () => {
+    if (!quizCall) return;
+    quizCall = false;
+    updateSaveState();
+  });
+
   function updateSaveState() {
     const dirty = isDirty();
     const down = dirty && history.now().text === downloadedText;
     const state = $('saveState');
     state.textContent = !dirty ? '' : down ? T.downloadedState : T.unsaved;
     state.classList.toggle('dirty', dirty && !down);
-    document.title = (dirty && !down ? '• ' : '') + title;
+    document.title = (quizCall ? T.quizMeReady + ' · ' : '') + (dirty && !down ? '• ' : '') + title;
     $('undo').disabled = !history.canUndo();
     $('redo').disabled = !history.canRedo();
   }
@@ -3342,7 +3866,7 @@
 
   window.addEventListener('beforeunload', (e) => {
     writeDraft();
-    if (isDirty() && history.now().text !== downloadedText) {
+    if (!openingApp && isDirty() && history.now().text !== downloadedText) {
       e.preventDefault();
       e.returnValue = '';
     }
@@ -3429,6 +3953,14 @@
   }
   openFromHash();
   window.addEventListener('hashchange', openFromHash);
+  // quiz.py --at <id> opens the map at ?quiz=<level>#<id>: the quiz on that item starts by itself,
+  // once (loading the page again doesn't start another).
+  const quizLevel = new URLSearchParams(location.search).get('quiz');
+  if (QUIZ_SERVED && quizLevel !== null) {
+    window.history.replaceState(null, '', location.pathname + location.hash);
+    changesOpen = false;
+    startQuiz(selectedId || root.id, Quiz.LEVELS.includes(quizLevel) ? quizLevel : 'medium');
+  }
   updateSaveState();
 
   if (document.fonts && document.fonts.ready) {

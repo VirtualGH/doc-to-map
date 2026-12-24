@@ -697,6 +697,64 @@ button.o-sel:hover { border-color: var(--line); }
 .quiz summary:hover { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); }
 .quiz summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .quiz details p { margin: 0; padding: 0 12px 10px; }
+/* Quiz me: the quiz in place of the item's text (.quiz without a step is an item's "Check yourself"). */
+.quiz[data-step] { gap: 12px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.quiz[data-step]:focus { outline: none; }
+.quiz[data-step] h3 { margin: 0; }
+.qhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; color: var(--muted); font-size: 13px; }
+.qcount { font: 400 13px var(--font-mono); }
+.qquestion { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); font-size: 18px; font-weight: 600; line-height: 1.4; }
+.qquestion figure { font-weight: 400; }
+.qbox {
+  width: 100%; min-width: 0; min-height: 110px; padding: 8px 11px; resize: vertical; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: var(--r-sm); font: 400 16px/1.5 var(--font-body);
+}
+.qkeys { color: var(--muted); font-size: 12.5px; }
+.qpart, .qhint { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+.qhint, .qpart.remember { padding: 10px 14px; background: var(--surface); border-left: 3px solid var(--accent); border-radius: var(--r-sm); }
+.qyours { color: var(--muted); white-space: pre-wrap; }
+.qverdict { padding: 10px 14px; background: var(--surface); border-left: 4px solid var(--closed); border-radius: var(--r-sm); }
+.qmark { font-weight: 700; }
+.qverdict[data-result="knew"], .qverdict[data-result="learned"] { border-left-color: var(--done); }
+.qverdict[data-result="partly"] { border-left-color: var(--parked); }
+.qverdict[data-result="review"] { border-left-color: var(--open); }
+/* The levels: three radio buttons in one row, in the panel and in the box below. */
+.qlevels { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; margin: 0; padding: 0; border: 0; }
+.qlevels legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.qrow { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 6px; }
+.qlevel {
+  display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px 0 8px; font-size: 14px; cursor: pointer;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm);
+}
+.qlevel:hover { background: var(--surface); }
+.qlevel:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.qlevel input { flex: none; margin: 0; accent-color: var(--accent); }
+.qsaved, .qask { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.qsaved:empty { display: none; }
+.qask { justify-items: start; padding: 10px 14px; background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--r-md); }
+.qask .field { width: 100%; }
+.qpath { font: 400 .95em var(--font-mono); overflow-wrap: anywhere; }
+.qkind { color: var(--muted); font-size: 13px; font-weight: 600; }
+.qback { font-weight: 600; }
+.panel .qerror { padding-left: 10px; border-left: 3px solid var(--open); font-size: 13.5px; }
+.qerror:empty { display: none; }
+.qtally { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+/* The next question is usually there already: its wait shows only when it lasts. */
+.qsoon { animation: qsoon .01s .25s both; }
+@keyframes qsoon { from { opacity: 0; } }
+/* Quiz me on a map opened as a file: the box with the ways to take the quiz. */
+.offer {
+  width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; overflow-wrap: anywhere;
+  background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-2);
+}
+.offer::backdrop { background: rgb(0 0 0 / .45); }
+.offer > div { display: grid; gap: 14px; justify-items: start; padding: 20px 22px; }
+.offer h2, .offer p { margin: 0; }
+.offer .way { display: grid; gap: 6px; justify-items: start; }
+.offer a.btn { text-decoration: none; }
+.offer .waiting { color: var(--ink); font-size: 14px; font-weight: 600; }
+.panel .qresults { list-style: none; padding: 0; gap: 10px; }
+.qresults li { display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
 /* The answers typed on an item in study mode, with Claude's grades. */
 .answers { display: grid; gap: 4px; }
 .answers h3 { margin: 0 0 2px; }
@@ -787,7 +845,7 @@ button.o-sel:hover { border-color: var(--line); }
 @media (pointer: coarse) {
   .btn, .btn.small, .seg .btn, .field input, .field select, .linkrow input, .linkedit select, .searchbox input { height: 44px; }
   .linkedit .btn, .moverow .btn { width: 44px; height: 44px; }
-  .navlink, .o-sel, .o-tog { min-height: 44px; }
+  .navlink, .o-sel, .o-tog, .qlevel { min-height: 44px; }
 }
 /* Windows' forced colours: keep the selection and focus visible in the system's colours. */
 @media (forced-colors: active) {
@@ -11596,6 +11654,81 @@ const I18N = (() => {
       gradedOn: (n, knew, partly, missed) => 'Claude graded ' + (n === 1 ? '1 of your answers' : n + ' of your answers') + ': ' + knew + ' knew it, ' + partly + ' partly, ' + missed + ' not yet. Each item’s panel has the notes.',
       studyThem: 'Study them',
       gradedSeen: 'Done',
+      // Quiz me: Claude asks about an item and judges the answers (quiz.js, quiz.py)
+      quizMe: 'Quiz me',
+      quizMeOn: (label) => 'Quiz on “' + label + '”',
+      quizMeOf: (i, n) => i + ' / ' + n,
+      quizMeHow: (n) => 'Claude asks you ' + n + ' questions on this item and what’s inside it, and judges your answers.',
+      quizMeLevel: 'Level and number of questions',
+      quizMeLevels: { low: 'Low', medium: 'Medium', high: 'High' },
+      quizMeCovers: { low: 'Only the main ideas.', medium: 'The main ideas and the details that matter.', high: 'Almost every item.', highMost: 'As many items as one quiz can hold.' },
+      quizMeStart: 'Start',
+      quizMeLast: (missed, known) => 'Last time: ' + [missed && missed + ' to review', known && known + ' known'].filter(Boolean).join(', ') + '.' + (missed ? ' The quiz starts from the ones to review.' : ''),
+      quizMeSavedIn: 'Your results are saved in:',
+      quizMePlace: 'Change',
+      quizMeFolder: 'Folder for the results',
+      quizMeFolderHow: 'The full path of a folder that exists. Leave it empty to keep the results next to the map.',
+      quizMeForget: 'Forget my results',
+      quizMeForgetSure: 'Forget the saved results of the whole map, not only of this item? This can’t be undone.',
+      quizMeForgetYes: 'Forget them',
+      quizMeForgetNo: 'Keep them',
+      quizMeForgot: 'The saved results of this map are gone.',
+      quizMeForgetFailed: 'The results can’t be deleted now: their folder isn’t there, or it can’t be written to.',
+      quizMeNotSaved: (file) => (file ? 'The results couldn’t be saved in this file:' : 'The results couldn’t be saved.'),
+      quizMeKinds: { missed: 'You missed this one last time', known: 'One you knew', again: 'Back to the part you missed' },
+      quizMeComesBack: 'We’ll come back to the part you missed.',
+      quizMeLearned: 'you got the part you missed before.',
+      quizMeOpen: 'Open Claude Code',
+      quizMeOpenHow: 'Allow it in the browser, then press Enter in Claude Code: the quiz starts here by itself. It needs Claude Code and doc-to-map on this computer.',
+      quizMeWaiting: 'Waiting for Claude Code. Press Enter there, then come back to this tab: the quiz starts here by itself.',
+      quizMeElsewhere: 'Claude Code opened the quiz in another tab.',
+      quizMeReady: 'Quiz ready',
+      quizMeUnsaved: 'This map has unsaved changes. The quiz reads the file: save the map first to have them in it.',
+      quizMeNoFile: 'To take the quiz on the map, download the map and open it from your computer.',
+      quizMeCopy: 'Copy for another AI',
+      quizMeCopyHow: 'Copies the instructions and this item’s text. Paste them in any AI chat: the quiz happens there.',
+      quizMeCopied: 'Copied. Paste it in the AI chat you use.',
+      quizMeCopyCovers: { low: 'only the main ideas', medium: 'the main ideas and the details that matter', high: 'almost everything in the text', highMost: 'as much of the text as they can' },
+      quizMeForAI: (n, covers) => 'Quiz me on the text below, to help me remember and understand it. Ask me ' + n + ' questions, one at a time, and wait for my answer each time. Together they cover ' + covers + '. Mix the kinds: why, what happens if, how two things connect; few plain definitions. Never give the answer away. If my answer is half right, give me one hint and let me try once more. Then tell me what was right, what to correct or add, a good answer, and one sentence to remember. The text is the reference: a detail it doesn’t mention is never an error by itself. Accept other words for the same idea. Write in the language of the text.',
+      quizMeAsking: 'Claude is writing the questions…',
+      quizMeAskingNext: 'Claude is writing the next questions…',
+      quizMeJudging: 'Claude is reading your answer…',
+      quizMeExplaining: 'Claude is writing a short explanation…',
+      quizMeBox: 'Your answer',
+      quizMeKeys: 'Enter sends · Shift+Enter starts a new line',
+      quizMeSend: 'Send',
+      quizMeSkip: 'I don’t know',
+      quizMeEnd: 'End quiz',
+      quizMeHint: 'Hint',
+      quizMeAgainTry: 'Half right. Complete your answer and send it again: one more try.',
+      quizMeResults: { knew: ['✓', 'Knew it'], learned: ['✓', 'Learned'], partly: ['~', 'Part of it'], review: ['✗', 'To review'], skipped: ['–', 'Didn’t know'] },
+      quizMeRight: 'What was right',
+      quizMeFix: 'To fix or add',
+      quizMeAnswer: 'A good answer',
+      quizMeExplained: 'The answer',
+      quizMeRemember: 'To remember',
+      quizMeNext: 'Next',
+      quizMeFinish: 'See the results',
+      quizMeDone: 'Quiz finished',
+      quizMeSoFar: 'Your results so far',
+      quizMeCovered: (k, n) => 'You’ve been asked about ' + k + ' of ' + n + (n === 1 ? ' item.' : ' items.'),
+      quizMeDeeper: (n) => 'Go deeper: ' + n + (n === 1 ? ' more question' : ' more questions'),
+      quizMeAgain: 'Quiz me again',
+      quizMeRetry: 'Try again',
+      quizMeErrors: {
+        noClaude: 'Claude Code wasn’t found on this computer. Install it, then try again.',
+        login: 'Claude Code isn’t logged in. Run claude in a terminal and log in, then try again.',
+        timeout: 'Claude took too long to reply.',
+        model: 'Claude’s reply didn’t arrive or couldn’t be read.',
+        gone: 'This quiz is gone: it was restarted, or another one was started. Try again starts a new one.',
+        goneItem: 'This item isn’t in the map’s file. If you just added it, save the map, then try again.',
+        empty: 'There’s nothing to ask about here: the item needs a text, or items inside it.',
+        noMore: 'There’s nothing left to go deeper on: you’ve been asked about every item here.',
+        bad: 'The quiz didn’t accept the request.',
+        folder: 'The results can’t go there. Write the full path of a folder that exists and can be written to, without the results of another map with the same name.',
+        offline: 'The quiz has stopped: Claude Code was closed, or it wasn’t used for two hours. Open the map’s file and press Quiz me there to start it again.',
+        offlineHere: 'The quiz has stopped: Claude Code was closed, or it wasn’t used for two hours. End the quiz, then press Quiz me to start it again.'
+      },
       present: 'Present',
       presentTip: 'Show the map full screen, one item at a time (P)',
       presentBack: 'Back',
@@ -11922,6 +12055,81 @@ const I18N = (() => {
       gradedOn: (n, knew, partly, missed) => 'Claude ha corretto ' + (n === 1 ? '1 tua risposta' : n + ' tue risposte') + ': ' + knew + ' le sapevi, ' + partly + ' in parte, ' + missed + ' non ancora. Il pannello di ogni elemento ha le note.',
       studyThem: 'Ripassale',
       gradedSeen: 'Fatto',
+      // Interrogami: Claude fa le domande su un elemento e giudica le risposte (quiz.js, quiz.py)
+      quizMe: 'Interrogami',
+      quizMeOn: (label) => 'Domande su “' + label + '”',
+      quizMeOf: (i, n) => i + ' / ' + n,
+      quizMeHow: (n) => 'Claude ti fa ' + n + ' domande su questo elemento e su quello che ha dentro, e giudica le tue risposte.',
+      quizMeLevel: 'Livello e numero di domande',
+      quizMeLevels: { low: 'Basso', medium: 'Medio', high: 'Alto' },
+      quizMeCovers: { low: 'Solo le idee principali.', medium: 'Le idee principali e i dettagli che contano.', high: 'Quasi tutti gli elementi.', highMost: 'Tutti gli elementi che ci stanno in una volta.' },
+      quizMeStart: 'Inizia',
+      quizMeLast: (missed, known) => 'L’ultima volta: ' + [missed && missed + ' da ripassare', known && known + ' che sai già'].filter(Boolean).join(', ') + '.' + (missed ? ' Si parte da quelle da ripassare.' : ''),
+      quizMeSavedIn: 'I tuoi risultati sono salvati in:',
+      quizMePlace: 'Cambia',
+      quizMeFolder: 'Cartella dei risultati',
+      quizMeFolderHow: 'Il percorso completo di una cartella che esiste. Lascia vuoto per tenere i risultati accanto alla mappa.',
+      quizMeForget: 'Dimentica i miei risultati',
+      quizMeForgetSure: 'Dimenticare i risultati salvati di tutta la mappa, non solo di questo elemento? Non si può annullare.',
+      quizMeForgetYes: 'Dimenticali',
+      quizMeForgetNo: 'Tienili',
+      quizMeForgot: 'I risultati salvati di questa mappa non ci sono più.',
+      quizMeForgetFailed: 'Ora i risultati non si possono cancellare: la loro cartella non c’è, o non ci si può scrivere.',
+      quizMeNotSaved: (file) => (file ? 'Non è stato possibile salvare i risultati in questo file:' : 'Non è stato possibile salvare i risultati.'),
+      quizMeKinds: { missed: 'L’ultima volta l’hai sbagliata', known: 'Una che sapevi', again: 'Torniamo alla parte che ti mancava' },
+      quizMeComesBack: 'Torneremo sulla parte che ti è mancata.',
+      quizMeLearned: 'ora sai la parte che prima ti mancava.',
+      quizMeOpen: 'Apri Claude Code',
+      quizMeOpenHow: 'Consentilo nel browser, poi premi Invio in Claude Code: le domande iniziano qui da sole. Servono Claude Code e doc-to-map su questo computer.',
+      quizMeWaiting: 'In attesa di Claude Code. Premi Invio lì, poi torna in questa scheda: le domande iniziano qui da sole.',
+      quizMeElsewhere: 'Claude Code ha aperto le domande in un’altra scheda.',
+      quizMeReady: 'Domande pronte',
+      quizMeUnsaved: 'Questa mappa ha modifiche non salvate. Le domande si basano sul file: prima salva la mappa, se vuoi che ci siano.',
+      quizMeNoFile: 'Per rispondere alle domande sulla mappa, scaricala e aprila dal tuo computer.',
+      quizMeCopy: 'Copia per un’altra AI',
+      quizMeCopyHow: 'Copia le istruzioni e il testo di questo elemento. Incollali in una chat con un’AI: le domande arrivano lì.',
+      quizMeCopied: 'Copiato. Incollalo nella chat con l’AI che usi.',
+      quizMeCopyCovers: { low: 'solo le idee principali', medium: 'le idee principali e i dettagli che contano', high: 'quasi tutto il testo', highMost: 'più testo possibile' },
+      quizMeForAI: (n, covers) => 'Interrogami sul testo qui sotto, per aiutarmi a ricordarlo e a capirlo. Fammi ' + n + ' domande, una alla volta, e ogni volta aspetta la mia risposta. Nell’insieme devono coprire ' + covers + '. Varia il tipo: perché, cosa succede se, come si collegano due cose; poche definizioni semplici. Non svelare mai la risposta. Se la mia risposta è giusta a metà, dammi un suggerimento e fammi riprovare una volta. Poi dimmi cosa era giusto, cosa correggere o aggiungere, una buona risposta e una frase da ricordare. Il testo è il riferimento: un dettaglio che non c’è non è di per sé un errore. Accetta altre parole per la stessa idea. Scrivi nella lingua del testo.',
+      quizMeAsking: 'Claude sta scrivendo le domande…',
+      quizMeAskingNext: 'Claude sta scrivendo le prossime domande…',
+      quizMeJudging: 'Claude sta leggendo la tua risposta…',
+      quizMeExplaining: 'Claude sta scrivendo una breve spiegazione…',
+      quizMeBox: 'La tua risposta',
+      quizMeKeys: 'Invio manda la risposta · Maiusc+Invio va a capo',
+      quizMeSend: 'Invia',
+      quizMeSkip: 'Non lo so',
+      quizMeEnd: 'Termina',
+      quizMeHint: 'Suggerimento',
+      quizMeAgainTry: 'Giusta a metà. Completa la risposta e inviala di nuovo: hai un altro tentativo.',
+      quizMeResults: { knew: ['✓', 'La sapevi'], learned: ['✓', 'Imparata'], partly: ['~', 'In parte'], review: ['✗', 'Da ripassare'], skipped: ['–', 'Non la sapevi'] },
+      quizMeRight: 'Cosa era giusto',
+      quizMeFix: 'Da correggere o aggiungere',
+      quizMeAnswer: 'Una buona risposta',
+      quizMeExplained: 'La risposta',
+      quizMeRemember: 'Da ricordare',
+      quizMeNext: 'Avanti',
+      quizMeFinish: 'Vedi i risultati',
+      quizMeDone: 'Domande finite',
+      quizMeSoFar: 'I tuoi risultati finora',
+      quizMeCovered: (k, n) => 'Hai risposto a domande su ' + k + (k === 1 ? ' elemento su ' : ' elementi su ') + n + '.',
+      quizMeDeeper: (n) => 'Approfondisci: ' + (n === 1 ? 'un’altra domanda' : 'altre ' + n + ' domande'),
+      quizMeAgain: 'Interrogami ancora',
+      quizMeRetry: 'Riprova',
+      quizMeErrors: {
+        noClaude: 'Claude Code non è stato trovato su questo computer. Installalo, poi riprova.',
+        login: 'Claude Code non ha fatto l’accesso. Esegui claude in un terminale e accedi, poi riprova.',
+        timeout: 'Claude ha impiegato troppo tempo a rispondere.',
+        model: 'La risposta di Claude non è arrivata o non si può leggere.',
+        gone: 'Queste domande non ci sono più: sono state riavviate, o ne sono state chieste altre. Riprova ne chiede di nuove.',
+        goneItem: 'Questo elemento non è nel file della mappa. Se l’hai appena aggiunto, salva la mappa, poi riprova.',
+        empty: 'Qui non c’è niente da chiedere: l’elemento deve avere un testo, o elementi dentro.',
+        noMore: 'Non c’è altro da approfondire: ti è già stato chiesto di ogni elemento qui.',
+        bad: 'La richiesta non è stata accettata.',
+        folder: 'I risultati non possono andare lì. Scrivi il percorso completo di una cartella che esiste e in cui si può scrivere, senza i risultati di un’altra mappa con lo stesso nome.',
+        offline: 'Il programma delle domande si è fermato: Claude Code è stato chiuso, o non è stato usato per due ore. Apri il file della mappa e premi Interrogami lì per riavviarlo.',
+        offlineHere: 'Il programma delle domande si è fermato: Claude Code è stato chiuso, o non è stato usato per due ore. Premi Termina, poi Interrogami per riavviarlo.'
+      },
       present: 'Presenta',
       presentTip: 'Mostra la mappa a schermo intero, un elemento alla volta (P)',
       presentBack: 'Indietro',
@@ -14528,6 +14736,245 @@ const Study = (() => {
 
 if (typeof module === 'object' && module.exports) module.exports = Study;
 
+/* doc-to-map quiz: the steps of a quiz on one item. Claude asks and judges, through quiz.py; this
+   says what happens after each answer and reply. Pure functions, no DOM: each takes the quiz and
+   gives a new one, or the same one when nothing changes. Tested with node --test. */
+const Quiz = (() => {
+  'use strict';
+  const RESULTS = ['knew', 'partly', 'review', 'skipped'];
+  // What the end screen can say of a question: learned is a missed one whose follow-up went right.
+  const MARKS = ['knew', 'learned', 'partly', 'review', 'skipped'];
+  const ERRORS = ['noClaude', 'login', 'timeout', 'model', 'gone', 'empty', 'bad', 'folder', 'offline'];
+  const KINDS = ['new', 'missed', 'known', 'again'];
+  const PARTS = ['verdict', 'right', 'fix', 'answer', 'remember'];
+  const ANSWER_MAX = 2000; // the longest answer quiz.py takes
+
+  const set = (q, more) => Object.assign({}, q, more);
+  const str = (v) => (typeof v === 'string' ? v.trim() : '');
+  const int = (v, or) => (Number.isInteger(v) && v >= 0 ? v : or);
+
+  // ---------------------------------------------------------------- how many questions
+
+  const LEVELS = ['low', 'medium', 'high'];
+  const SHARE = { low: 0.23, medium: 0.5, high: 0.9 }; // questions for each item of the branch
+  const MOST = { low: 10, medium: 20, high: 40 };
+  const LEAST = 3;
+
+  // The questions of each level, for a branch of so many items (the picked one and all below it).
+  function counts(items) {
+    const out = {};
+    LEVELS.forEach((l) => { out[l] = Math.min(MOST[l], Math.max(LEAST, Math.round(items * SHARE[l]))); });
+    return out;
+  }
+  // Whether the level is worth asking for: on a small branch all three are the same quiz.
+  function differ(items) {
+    const n = counts(items);
+    return n.high - n.low >= 2;
+  }
+  // What a level covers, as a key of the page's texts: high on a big branch isn't almost every item.
+  const covers = (items, level) => (level === 'high' && items * SHARE.high > MOST.high + 1 ? 'highMost' : level);
+
+  // ---------------------------------------------------------------- the steps
+
+  // The quiz isn't kept in the map: { step, node, label, items, level, count, deeper, quiz, questions,
+  // total, covered, at, typed, hint, results, unsaved, error, wait }. step: 'choose', 'asking',
+  // 'answer', 'judging', 'verdict', 'done' or 'error'. wait: what was last asked of quiz.py: 'quiz',
+  // 'next', 'answer' or 'skip'. questions holds the ones that have arrived: they come one at a time,
+  // and total says how many there will be. unsaved: the place of the first question whose result
+  // couldn't be written, or null.
+  const fresh = (step, node, label, items, level) => ({ step, node, label, items, level, count: counts(items)[level],
+    deeper: false, quiz: null, questions: [], total: 0, covered: 0, at: 0, typed: '', hint: '', results: [], unsaved: null,
+    error: null, wait: null });
+  const choose = (node, label, items) => fresh('choose', node, label, items, 'medium');
+  const start = (node, label, items, level) => set(fresh('asking', node, label, items, level), { wait: 'quiz' });
+  // A new quiz on the item: first its level, when that makes a difference.
+  const open = (node, label, items) => (differ(items) ? choose(node, label, items) : start(node, label, items, 'medium'));
+
+  const pick = (q, level) => (q.step === 'choose' && LEVELS.includes(level) ? set(q, { level, count: counts(q.items)[level] }) : q);
+  const begin = (q) => (q.step === 'choose' ? start(q.node, q.label, q.items, q.level) : q);
+  const again = (q) => open(q.node, q.label, q.items);
+
+  // Go deeper, at the end: how many more questions, on items not asked about yet: what the next level
+  // adds, or a medium quiz's worth after high. 0: none are left.
+  const nextLevel = (level) => LEVELS[Math.min(LEVELS.indexOf(level) + 1, LEVELS.length - 1)];
+  function deeperCount(q) {
+    const n = counts(q.items), more = q.level === 'high' ? MOST.medium : n[nextLevel(q.level)] - n[q.level];
+    return Math.max(0, Math.min(q.items - q.covered, Math.max(LEAST, more)));
+  }
+  function deeper(q) {
+    const count = deeperCount(q);
+    if (q.step !== 'done' || !count) return q;
+    return set(start(q.node, q.label, q.items, nextLevel(q.level)), { deeper: true, count });
+  }
+
+  const waiting = (q) => q.step === 'asking' || q.step === 'judging';
+  const question = (q) => (q.questions[q.at] || { question: '' }).question;
+  const kind = (q) => (q.questions[q.at] || { kind: 'new' }).kind;
+  // The result of the question on screen, once it has one.
+  const result = (q) => q.results[q.at] || null;
+
+  // What to send to quiz.py while waiting: { path, body }.
+  function request(q) {
+    if (q.step === 'asking' && q.wait === 'next') return { path: '/next', body: { quiz: q.quiz, at: q.at } };
+    if (q.step === 'asking') {
+      const body = { node: q.node, level: q.level, count: q.count };
+      if (q.deeper) body.deeper = true;
+      return { path: '/quiz', body };
+    }
+    if (q.step !== 'judging') return null;
+    const body = { quiz: q.quiz, at: q.at };
+    if (q.wait === 'skip') body.skip = true; else body.answer = q.typed.trim();
+    return { path: '/answer', body };
+  }
+
+  const type = (q, text) => (q.step === 'answer' ? set(q, { typed: String(text) }) : q);
+  const send = (q) => (q.step === 'answer' && q.typed.trim() ? set(q, { step: 'judging', wait: 'answer' }) : q);
+  const skip = (q) => (q.step === 'answer' ? set(q, { step: 'judging', wait: 'skip' }) : q);
+
+  // quiz.py's reply to the request on its way.
+  function reply(q, r) {
+    if (!waiting(q)) return q;
+    r = r && typeof r === 'object' ? r : {};
+    if (r.saved === false && q.unsaved === null) q = set(q, { unsaved: q.at });
+    return q.step === 'asking' ? asked(q, r) : judged(q, r);
+  }
+  // The first question of a quiz, or the next one.
+  function asked(q, r) {
+    const x = r.question && typeof r.question === 'object' ? r.question : {}, first = q.wait === 'quiz';
+    const total = int(r.total, first ? 0 : q.total);
+    // Claude found nothing more to ask: the quiz is shorter than it was to be, and ends here.
+    if (!first && r.question === null && total <= q.at) return set(q, { step: 'done', total });
+    if (!str(x.question) || total <= q.at || (first && !str(r.quiz))) return fail(q, 'model');
+    const got = { node: str(x.node), question: str(x.question), kind: KINDS.includes(x.kind) ? x.kind : 'new' };
+    if (got.kind === 'again') got.of = int(x.of, -1);
+    const questions = q.questions.slice();
+    questions[q.at] = got;
+    return set(q, { step: 'answer', quiz: first ? r.quiz : q.quiz, questions, total, items: int(r.items, q.items),
+      covered: int(r.covered, q.covered) });
+  }
+  // A hint: the question waits for a second try, with the first answer still in the box.
+  function judged(q, r) {
+    if (r.result === 'hint' && str(r.hint)) return set(q, { step: 'answer', hint: str(r.hint) });
+    if (!RESULTS.includes(r.result)) return fail(q, 'model');
+    const got = { result: r.result, again: r.again === true, learned: r.learned === true };
+    PARTS.forEach((k) => { got[k] = str(r[k]); });
+    const results = q.results.slice();
+    results[q.at] = got;
+    return set(q, { step: 'verdict', results, total: Math.max(int(r.total, q.total), q.at + 1), items: int(r.items, q.items),
+      covered: int(r.covered, q.covered) });
+  }
+
+  const errorCode = (code) => (ERRORS.includes(code) ? code : 'model');
+  const fail = (q, code) => (waiting(q) ? set(q, { step: 'error', error: errorCode(code) }) : q);
+  // The same request again. When quiz.py no longer has the quiz, a new one like it instead.
+  function retry(q) {
+    if (q.step !== 'error') return q;
+    if (q.wait === 'quiz' || q.error === 'gone') {
+      return set(start(q.node, q.label, q.items, q.level), { count: q.count, deeper: q.deeper });
+    }
+    return set(q, { step: q.wait === 'next' ? 'asking' : 'judging', error: null });
+  }
+
+  const last = (q) => q.at + 1 >= q.total;
+  function next(q) {
+    if (q.step !== 'verdict') return q;
+    if (last(q)) return set(q, { step: 'done' });
+    return set(q, { step: 'asking', wait: 'next', at: q.at + 1, typed: '', hint: '' });
+  }
+  // End quiz: the results so far, or null when there are none to show and the quiz just closes.
+  const end = (q) => (q.step !== 'done' && q.results.length ? set(q, { step: 'done', error: null }) : null);
+
+  // ---------------------------------------------------------------- the end screen
+
+  // Whether the quiz was ended before its last question.
+  const early = (q) => q.results.length < q.total;
+  // Each question answered, with its mark. A follow-up isn't listed: answered right, it makes the
+  // question it comes back to a learned one.
+  function summary(q) {
+    const learned = q.questions.filter((x, i) => x.kind === 'again' && (q.results[i] || {}).learned).map((x) => x.of);
+    return q.questions.map((x, i) => ({ x, i })).filter(({ x, i }) => q.results[i] && x.kind !== 'again')
+      .map(({ x, i }) => ({ question: x.question, result: learned.includes(i) ? 'learned' : q.results[i].result }));
+  }
+  // How many questions have each mark: [[mark, number], ...], without the zeros.
+  function tally(q) {
+    const list = summary(q);
+    return MARKS.map((m) => [m, list.filter((x) => x.result === m).length]).filter(([, n]) => n);
+  }
+  const toRemember = (q) => q.results.filter((r, i) => q.questions[i].kind !== 'again').map((r) => r.remember).filter(Boolean);
+
+  // ---------------------------------------------------------------- the saved results
+
+  // quiz.py's reply to /about, or null when it isn't one.
+  function about(r) {
+    if (!r || typeof r !== 'object' || !str(r.file)) return null;
+    return { missed: int(r.missed, 0), known: int(r.known, 0), all: int(r.all, 0), file: r.file };
+  }
+  // The folder of a file, from its full path; the top folder keeps its slash (C:\ or /).
+  function folderOf(path) {
+    const folder = path.replace(/[\\/][^\\/]*$/, '');
+    return !folder || /^[A-Za-z]:$/.test(folder) ? folder + path.charAt(folder.length) : folder;
+  }
+
+  // Claude's text in parts: { text }, and { code: true, lang, text } for a ``` block.
+  function parts(text) {
+    const out = [], re = /^[ \t]*```([^\n`]*)\n([\s\S]*?)\n?^[ \t]*```[ \t]*$/gm, s = String(text || '').replace(/\r\n?/g, '\n');
+    let from = 0;
+    const plain = (t) => { if (t.trim()) out.push({ text: t.trim() }); };
+    for (let m = re.exec(s); m; m = re.exec(s)) {
+      plain(s.slice(from, m.index));
+      const code = m[2].replace(/\n$/, '');
+      if (code.trim()) out.push({ code: true, lang: m[1].trim(), text: code });
+      from = re.lastIndex;
+    }
+    plain(s.slice(from));
+    return out;
+  }
+
+  // ---------------------------------------------------------------- starting it from the map's file
+
+  // A page opened as a file can't run anything: it asks Claude Code to, with a link. Claude Code
+  // opens with the request written in it, and the user sends it. That runs quiz.py on the file.
+  // The request also has a tab=<port>-<key> made by the page: quiz.py answers there, and only to who
+  // has the key, so the quiz goes on in this same tab.
+
+  const VERSION = 1; // of the requests to quiz.py: with another one it opens its own page in a new tab
+  const LETTERS = 'abcdefghijkmnpqrstuvwxyz23456789'; // 32, none that looks like another
+  const TAB_BYTES = 28;
+  // A new port and key, from random bytes: two for the port, one for each letter of the key.
+  const newTab = (bytes) => (20000 + (bytes[0] * 256 + bytes[1]) % 12000) + '-' +
+    Array.from(bytes.slice(2, TAB_BYTES), (b) => LETTERS[b % LETTERS.length]).join('');
+  // Where quiz.py answers for it, or '' when the text isn't one.
+  function tabApi(tab) {
+    const m = /^([23]\d{4})-([a-z2-9]{26})$/.exec(tab || '');
+    return m ? 'http://127.0.0.1:' + m[1] + '/' + m[2] + '/api' : '';
+  }
+
+  // The path of the map's file from the page's address, or null when it isn't a file here.
+  function filePath(loc) {
+    if (loc.protocol !== 'file:') return null;
+    let p = '';
+    try { p = decodeURIComponent(loc.pathname); } catch (e) { return null; }
+    if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1).replace(/\//g, '\\');
+    else if (loc.hostname) p = ('//' + loc.hostname + p).replace(/\//g, '\\');
+    return !p || /["\u0000-\u001f\u007f]/.test(p) ? null : p; // it goes between quotes in the request
+  }
+
+  const claudeRequest = (path, node, level, tab) => 'Quiz me with the doc-to-map skill: quiz "' + path + '" #' + node + ' ' + level +
+    (tab ? ' tab=' + tab : '');
+
+  // The link that opens Claude Code in the map's folder (a network folder can't be one).
+  function claudeLink(path, node, level, tab) {
+    const cwd = path.startsWith('\\\\') ? '' : 'cwd=' + encodeURIComponent(folderOf(path)) + '&';
+    return 'claude-cli://open?' + cwd + 'q=' + encodeURIComponent(claudeRequest(path, node, level, tab));
+  }
+
+  return { counts, differ, covers, choose, start, open, pick, begin, again, deeperCount, deeper, waiting, question, kind, result,
+    request, type, send, skip, reply, errorCode, fail, retry, last, next, end, early, summary, tally, toRemember, about, folderOf,
+    parts, newTab, tabApi, filePath, claudeRequest, claudeLink, VERSION, TAB_BYTES, LEVELS, RESULTS, MARKS, ERRORS, KINDS, ANSWER_MAX };
+})();
+
+if (typeof module === 'object' && module.exports) module.exports = Quiz;
+
 /* doc-to-map exports: the map as Markdown, OPML, JSON Canvas, Mermaid or JSON. Pure functions,
    no DOM: the page passes what only it knows (the words in the map's language, the colours, the
    layout in use). Tested with node --test. */
@@ -14626,6 +15073,20 @@ const Export = (() => {
     };
     walk(t.root, 0);
     return out.join('\n') + '\n';
+  }
+
+  // An item and what's below it as a map of its own, with the links inside it and without the
+  // user's notes: what a quiz may see.
+  function branch(data, id) {
+    const t = index(data), nodes = [], ids = new Set();
+    const walk = (n, parent) => {
+      const { notes, ...rest } = n;
+      nodes.push(Object.assign(rest, { parent }));
+      ids.add(n.id);
+      t.kids.get(n.id).forEach((c) => walk(c, n.id));
+    };
+    walk(t.byId.get(id), null);
+    return { meta: {}, nodes, links: (data.links || []).filter((l) => ids.has(l.from) && ids.has(l.to)) };
   }
 
   // ---------------------------------------------------------------- OPML
@@ -14824,7 +15285,7 @@ const Export = (() => {
     ['json', '.json', 'application/json', json]
   ];
 
-  return { markdown, opml, mermaid, canvas, anki, json, FORMATS, own };
+  return { markdown, branch, opml, mermaid, canvas, anki, json, FORMATS, own };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = Export;
@@ -15077,6 +15538,10 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   const openState = new Map(); // node id -> open; the fold state isn't saved
   let selectedId = null, editing = false, copyText = null, helpOpen = false, changesOpen = false, askDelete = null;
   let asking = null;             // the id of the item whose Ask Claude form is open
+  let quiz = null;               // the quiz in the panel (quiz.js), null when there is none
+  let quizDrawn = null;          // what the panel shows of it: { of: the quiz, el }
+  let quizSaved = null;          // the results saved for its item: { node, missed, known, all, file }
+  let quizAsks = null;           // open under them: 'place' (the folder box), 'forget' (are you sure) or null
   let linking = null;            // the "+ Link" form: { from, to, type, label }
   let focusId = null, focusSet = null; // focus mode: the item in focus, and the nodes it keeps lit
   const byId = (id) => (tree && tree.byId.get(id)) || null;
@@ -16388,7 +16853,9 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   function select(n, scroll, panelToo) {
     const old = byId(selectedId);
     if (old) old.el.classList.remove('selected');
-    if (n.id !== selectedId) { helpOpen = false; copyText = null; changesOpen = false; askDelete = null; asking = null; }
+    if (n.id !== selectedId) {
+      helpOpen = false; copyText = null; changesOpen = false; askDelete = null; asking = null;
+    }
     selectedId = n.id;
     n.el.classList.add('selected');
     recs.forEach((rec, id) => { rec.sel.tabIndex = id === n.id ? 0 : -1; });
@@ -16421,14 +16888,17 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     const n = byId(selectedId) || root;
     const a = panel.ownerDocument.activeElement;
     const refocus = a && panel.contains(a) && a.dataset ? a.dataset.field : null;
-    panel.replaceChildren();
     if (askDelete !== null && askDelete !== n.id) askDelete = null;
     if (linking && !byId(linking.from)) stopLink(false);
+    // A quiz already on screen isn't drawn again: its box keeps the focus, the cursor and the scroll.
+    if (quizFirst() && quizDrawn && quizDrawn.of === quiz && panel.contains(quizDrawn.el)) return;
+    panel.replaceChildren();
     if (copyText !== null) renderCopyBox();
     else if (helpOpen) renderHelp();
     else if (changesOpen) renderChanges();
     else if (askDelete !== null) renderAskDelete(n);
     else if (linking) renderLinkForm();
+    else if (quiz) renderQuiz();
     else if (asking === n.id && !editing) renderAskForm(n);
     else if (editing) renderForm(n);
     else renderRead(n);
@@ -16436,7 +16906,10 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     $('changes').setAttribute('aria-pressed', String(changesOpen));
     const again = refocus ? panel.querySelector('[data-field="' + refocus + '"]') : null;
     if (again && !again.disabled) again.focus({ preventScroll: true });
-    else panel.scrollTop = 0;
+    else {
+      panel.scrollTop = 0;
+      if (refocus && quizFirst()) focusQuiz(); // back from Help and the others
+    }
   }
 
   function heading(n) {
@@ -16467,7 +16940,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
     if (STUDY_ON && Study.items(data, n.id).length) bar.append(button('btn small', T.studyThis, () => startStudy(n.id), 'study'));
     const askBtn = button('btn small', T.askClaude, () => openAsk(asking === n.id ? null : n.id), 'ask');
     askBtn.setAttribute('aria-pressed', String(asking === n.id));
-    bar.append(askBtn);
+    bar.append(askBtn, button('btn small', T.quizMe, () => quizMe(n.id), 'quiz-me'));
     if (n.depth > 0) bar.append(button('btn small danger', T.remove, () => removeNode(byId(n.id)), 'remove'));
     return bar;
   }
@@ -16477,6 +16950,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   const asksOn = (id) => (data.inbox || []).filter((x) => x.node === id);
 
   function openAsk(id) {
+    if (quiz) { if (quizFirst()) focusQuiz(); return; } // the quiz keeps the panel until it ends
     finishTyping();
     editing = false;
     helpOpen = false;
@@ -16545,6 +17019,509 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   function removeAsk(askId) {
     const next = attempt(() => Edit.unask(data, askId));
     if (next && commit(next, { panel: true })) message(T.askRemoved, { actions: [[T.undo, undo]], tag: 'undo' });
+  }
+
+  // ---------------------------------------------------------------- Quiz me
+
+  // Claude asks about the item and what's inside it, and judges the answers. The steps are in
+  // quiz.js; here they are drawn and sent to quiz.py, which serves the page and says so in a meta
+  // tag. The quiz stays in the panel, in place of any item's text, until the user ends it.
+  // Nothing of it goes into the map: quiz.py saves the results in a file of their own. A page opened
+  // as a file offers to start it (offerQuiz), and then talks to quiz.py from where it is.
+  const QUIZ_SERVED = !!document.querySelector('meta[name="doc-to-map-quiz"]');
+  let quizApi = QUIZ_SERVED ? document.querySelector('meta[name="doc-to-map-quiz"]').content : '';
+  const QUIZ_TAB_KEY = 'doc-to-map:quiz:' + HERE; // this tab's port and key, also after a reload
+
+  // Whether the quiz is what the panel shows: nothing that comes before it (renderPanel) is open.
+  function quizFirst() {
+    return !!quiz && copyText === null && !helpOpen && !changesOpen && askDelete === null && !linking;
+  }
+
+  // The picked item and everything below it: what the number of questions follows.
+  const quizItems = (n) => n.kids.reduce((sum, k) => sum + quizItems(k), 1);
+
+  // Asks quiz.py whether it's there for this tab: true, false when the quiz is in another tab (this
+  // one came late, or its page is from another version), null when nothing answers.
+  async function quizHello(tab) {
+    const stop = new AbortController(), late = setTimeout(() => stop.abort(), 3000);
+    try {
+      const res = await fetch(Quiz.tabApi(tab) + '/hello', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: Quiz.VERSION }), signal: stop.signal });
+      return res.ok && (await res.json()).here === true;
+    } catch (e) {
+      return null;
+    } finally {
+      clearTimeout(late);
+    }
+  }
+  function joinQuiz(tab) {
+    quizApi = Quiz.tabApi(tab);
+    try { sessionStorage.setItem(QUIZ_TAB_KEY, tab); } catch (e) { /* until the page is loaded again */ }
+  }
+  // Whether the quiz.py that this tab used before is still there.
+  async function rejoinQuiz() {
+    let tab = null;
+    try { tab = sessionStorage.getItem(QUIZ_TAB_KEY); } catch (e) { /* never joined */ }
+    quizApi = '';
+    if (!Quiz.tabApi(tab)) return;
+    if (await quizHello(tab)) joinQuiz(tab);
+    else sessionStorage.removeItem(QUIZ_TAB_KEY);
+  }
+
+  let quizLooking = false; // a click on Quiz me is being looked into
+  async function quizMe(id) {
+    if (quizLooking) return;
+    if (!QUIZ_SERVED) {
+      quizLooking = true;
+      await rejoinQuiz();
+      quizLooking = false;
+      if (quiz) return;
+    }
+    startQuiz(id);
+  }
+
+  // With a level the quiz starts by itself; without, the panel asks for it first.
+  function startQuiz(id, level) {
+    finishTyping();
+    const n = byId(id);
+    if (!n) return;
+    if (!n.kids.length && !['text', 'code', 'list', 'facts', 'quiz'].some((k) => (n.raw[k] || '').length)) {
+      message(T.quizMeErrors.empty, { error: true });
+      return;
+    }
+    if (!quizApi) { offerQuiz(n); return; }
+    editing = false;
+    asking = null;
+    const items = quizItems(n);
+    setQuiz(level ? Quiz.start(n.id, n.raw.label, items, level) : Quiz.open(n.id, n.raw.label, items));
+  }
+
+  // The three levels, each with its number of questions, and a line on what the chosen one covers.
+  function levelPick(items, level, onPick) {
+    const set = el('fieldset', 'qlevels'), row = el('div', 'qrow'), n = Quiz.counts(items);
+    const covers = el('p', 'qkeys', T.quizMeCovers[Quiz.covers(items, level)]);
+    covers.id = 'quizCovers';
+    set.setAttribute('aria-describedby', covers.id);
+    Quiz.LEVELS.forEach((l) => {
+      const label = el('label', 'qlevel'), input = el('input');
+      input.type = 'radio';
+      input.name = 'quiz-level';
+      input.value = l;
+      input.checked = l === level;
+      input.dataset.field = 'quiz-' + l;
+      input.addEventListener('change', () => {
+        covers.textContent = T.quizMeCovers[Quiz.covers(items, l)];
+        onPick(l);
+      });
+      label.append(input, el('span', '', T.quizMeLevels[l] + ' · ' + n[l]));
+      row.append(label);
+    });
+    set.append(el('legend', '', T.quizMeLevel), row, covers);
+    return set;
+  }
+
+  // A box with two ways to take the quiz. Claude Code opens from a link, runs quiz.py on this file,
+  // and the quiz starts here as soon as that answers; or the item's text and the instructions are
+  // copied for any AI chat, and the quiz happens there.
+  let openingApp = false; // the link to Claude Code was just clicked: the page stays (beforeunload)
+  function offerQuiz(n) {
+    const box = el('dialog', 'offer'), inside = el('div'), title = el('h2', '', T.quizMeOn(n.raw.label));
+    const path = Quiz.filePath(location), items = quizItems(n);
+    const tab = Quiz.newTab(crypto.getRandomValues(new Uint8Array(Quiz.TAB_BYTES)));
+    let level = 'medium', look = null; // look: asks quiz.py again, while it's waited for
+    const way = (control, how) => {
+      const row = el('div', 'way'), said = el('p', 'qkeys', how);
+      row.append(control, said);
+      inside.append(row);
+      return said;
+    };
+    title.id = 'offerTitle';
+    box.setAttribute('aria-labelledby', title.id);
+    const about = el('p', '', T.quizMeHow(Quiz.counts(items)[level]));
+    inside.append(title, about);
+    if (Quiz.differ(items)) {
+      inside.append(levelPick(items, level, (l) => {
+        level = l;
+        about.textContent = T.quizMeHow(Quiz.counts(items)[l]);
+        if (path) open.href = Quiz.claudeLink(path, n.id, l, tab);
+        said.textContent = T.quizMeCopyHow; // what was copied asks for another level
+      }));
+    }
+    const open = el('a', 'btn primary', T.quizMeOpen);
+    if (path) {
+      if (isDirty()) inside.append(el('p', 'qhint', T.quizMeUnsaved));
+      open.href = Quiz.claudeLink(path, n.id, level, tab);
+      open.dataset.field = 'quiz-open';
+      open.addEventListener('click', () => {
+        openingApp = true;
+        setTimeout(() => { openingApp = false; }, 1000);
+        if (!look) waitForQuiz();
+      });
+      const how = way(open, T.quizMeOpenHow);
+      how.setAttribute('role', 'status');
+      // Looks for quiz.py about once a second, and at once when the user comes back to this tab
+      // (a browser slows down the timers of a hidden one). Closing the box stops it.
+      const waitForQuiz = () => {
+        let busy = false;
+        const every = setInterval(() => look(), 1000), back = () => { if (!document.hidden) look(); };
+        const stop = () => {
+          clearInterval(every);
+          document.removeEventListener('visibilitychange', back);
+          look = null;
+        };
+        look = async () => {
+          if (busy) return;
+          busy = true;
+          const here = await quizHello(tab);
+          busy = false;
+          if (!look || here === null) return;
+          stop();
+          if (!here) { how.textContent = T.quizMeElsewhere; return; }
+          joinQuiz(tab);
+          box.close();
+          quizCall = !document.hasFocus();
+          startQuiz(n.id, level);
+          updateSaveState(); // the tab's title
+        };
+        document.addEventListener('visibilitychange', back);
+        box.addEventListener('close', stop);
+        how.textContent = T.quizMeWaiting;
+        how.classList.add('waiting');
+        end.textContent = T.cancel;
+      };
+    } else inside.append(el('p', 'qhint', T.quizMeNoFile));
+    const copy = button(path ? 'btn' : 'btn primary', T.quizMeCopy, async () => {
+      const text = T.quizMeForAI(Quiz.counts(items)[level], T.quizMeCopyCovers[Quiz.covers(items, level)]) + '\n\n' + Export.markdown(Export.branch(data, n.id));
+      try {
+        await box.ownerDocument.defaultView.navigator.clipboard.writeText(text);
+        said.textContent = T.quizMeCopied;
+      } catch (e) {
+        box.close();
+        copyText = text;
+        renderPanel();
+      }
+    }, 'quiz-copy');
+    const said = way(copy, T.quizMeCopyHow);
+    said.setAttribute('role', 'status');
+    const end = button('btn small', T.close, () => box.close(), 'offer-close');
+    inside.append(end);
+    box.append(inside);
+    box.addEventListener('click', (e) => { if (e.target === box) box.close(); }); // outside the box
+    box.addEventListener('keydown', (e) => e.stopPropagation()); // the page's keys rest
+    box.addEventListener('close', () => box.remove());
+    panel.ownerDocument.body.append(box);
+    box.showModal();
+    (path ? open : copy).focus(); // not the levels, which come first
+  }
+
+  // Shows the quiz's new step, and sends what it asks for.
+  function setQuiz(next) {
+    if (next === quiz) return;
+    quiz = next;
+    quizAsks = null;
+    // The focus follows the quiz, unless the user is somewhere else on the page.
+    const d = panel.ownerDocument, a = d.activeElement;
+    const here = !a || a === d.body || panel.contains(a);
+    renderPanel();
+    if (quizFirst()) {
+      panel.scrollTop = 0;
+      if (here) { focusQuiz(); scrollToPanel(); }
+    }
+    // The saved results: shown while choosing, and where they are is said if saving fails.
+    if (quiz.step === 'choose' || (quiz.wait === 'quiz' && quiz.step === 'asking' && !(quizSaved && quizSaved.node === quiz.node))) askSaved();
+    if (Quiz.waiting(quiz)) sendQuiz(quiz);
+  }
+
+  // One request to quiz.py: { r: its reply }, or { error: its code }.
+  async function quizPost(path, body) {
+    try {
+      const res = await fetch(quizApi + path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body) });
+      const r = await res.json().catch(() => null);
+      return res.ok ? { r } : { error: Quiz.errorCode(r && r.error) };
+    } catch (e) {
+      return { error: 'offline' };
+    }
+  }
+
+  // A reply counts only while the quiz still waits for it: not after End quiz, nor in a new quiz.
+  async function sendQuiz(waiting) {
+    const req = Quiz.request(waiting), got = await quizPost(req.path, req.body);
+    const next = got.error ? Quiz.fail(waiting, got.error) : Quiz.reply(waiting, got.r);
+    if (quiz === waiting) setQuiz(next);
+  }
+
+  // End quiz shows the results so far, when there are any; from there, or without any, it closes.
+  function endQuiz() {
+    const results = Quiz.end(quiz);
+    if (results) { setQuiz(results); return; }
+    quiz = null;
+    quizDrawn = null;
+    quizSaved = null;
+    quizAsks = null;
+    renderPanel();
+    const b = panel.querySelector('[data-field="quiz-me"]');
+    if (b) b.focus({ preventScroll: true });
+  }
+
+  // The step's box or main button. While Claude works it's the quiz itself, so a second Enter does
+  // nothing.
+  function focusQuiz() {
+    const field = { choose: 'quiz-start', answer: 'quiz-answer' }[quiz.step];
+    const to = quizDrawn.el.querySelector(field ? '[data-field="' + field + '"]' : '.actions .primary') || quizDrawn.el;
+    to.focus({ preventScroll: true });
+    if (to.tagName === 'TEXTAREA') to.setSelectionRange(to.value.length, to.value.length);
+  }
+
+  // The quiz is drawn once per step: after Help and the others the panel gets the same box back.
+  function renderQuiz() {
+    if (!quizDrawn || quizDrawn.of !== quiz) quizDrawn = { of: quiz, el: drawQuiz(quiz) };
+    panel.append(quizDrawn.el);
+  }
+
+  // Claude's text: paragraphs, and code blocks where it has them. Always as text, never as HTML.
+  function quizText(text) {
+    return [].concat(...Quiz.parts(text).map((p) => (p.code ? codeBlocks({ code: [p] }) : paragraphs(p.text))));
+  }
+  function quizPart(title, text, cls) {
+    const box = el('div', cls || 'qpart');
+    box.append(el('h3', '', title), ...quizText(text));
+    return box;
+  }
+  function quizMark(result) {
+    const [mark, word] = T.quizMeResults[result];
+    const s = el('span', 'qmark'), sign = el('span', '', mark);
+    sign.setAttribute('aria-hidden', 'true');
+    s.append(sign, ' ' + word);
+    return s;
+  }
+
+  function drawQuiz(q) {
+    const box = el('div', 'quiz'), bar = el('div', 'actions'), head = el('div', 'qhead');
+    box.dataset.step = q.step;
+    box.tabIndex = -1;
+    head.append(el('span', '', T.quizMeOn(q.label)));
+    box.append(head);
+    if (q.total && q.step !== 'done') head.append(el('span', 'qcount', T.quizMeOf(q.at + 1, q.total)));
+    if (q.questions[q.at] && q.step !== 'done') {
+      const why = T.quizMeKinds[Quiz.kind(q)];
+      if (why) box.append(el('p', 'qkind', why));
+      const ask = el('div', 'qquestion');
+      ask.append(...quizText(Quiz.question(q)));
+      box.append(ask);
+    }
+    if (q.wait === 'answer' && ['judging', 'verdict', 'error'].includes(q.step)) {
+      const mine = el('div', 'qpart');
+      mine.append(el('h3', '', T.quizMeBox), el('p', 'qyours', q.typed.trim()));
+      box.append(mine);
+    }
+    const main = (text, step, field) => button('btn small primary', text, () => setQuiz(step(quiz)), field);
+    if (q.step === 'choose') {
+      const pick = levelPick(q.items, q.level, (l) => {
+        quiz = Quiz.pick(quiz, l);
+        quizDrawn.of = quiz; // the buttons show it already
+      });
+      pick.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.repeat) return;
+        e.preventDefault();
+        setQuiz(Quiz.begin(quiz));
+      });
+      box.append(pick);
+      bar.append(main(T.quizMeStart, Quiz.begin, 'quiz-start'));
+    } else if (q.step === 'asking' || q.step === 'judging') {
+      const what = { quiz: T.quizMeAsking, next: T.quizMeAskingNext, skip: T.quizMeExplaining, answer: T.quizMeJudging }[q.wait];
+      box.append(el('p', 'origin' + (q.wait === 'next' ? ' qsoon' : ''), what));
+    } else if (q.step === 'answer') {
+      if (q.hint) box.append(quizPart(T.quizMeHint, q.hint, 'qhint'), el('p', 'qkeys', T.quizMeAgainTry));
+      const { input, send } = quizBox(q);
+      box.append(input, el('p', 'qkeys', T.quizMeKeys));
+      bar.append(button('btn small primary', T.quizMeSend, send, 'quiz-send'),
+        button('btn small', T.quizMeSkip, () => setQuiz(Quiz.skip(quiz)), 'quiz-skip'));
+    } else if (q.step === 'verdict') {
+      const r = Quiz.result(q), line = el('p', 'qverdict');
+      line.dataset.result = r.learned ? 'learned' : r.result;
+      if (r.learned) line.append(quizMark('learned'), ': ' + T.quizMeLearned);
+      else line.append(quizMark(r.result), r.verdict ? '. ' + r.verdict : '');
+      box.append(line);
+      if (r.learned && r.verdict) box.append(...quizText(r.verdict));
+      if (r.right) box.append(quizPart(T.quizMeRight, r.right));
+      if (r.fix) box.append(quizPart(T.quizMeFix, r.fix));
+      if (r.answer) box.append(quizPart(r.result === 'skipped' ? T.quizMeExplained : T.quizMeAnswer, r.answer));
+      if (r.remember) box.append(quizPart(T.quizMeRemember, r.remember, 'qpart remember'));
+      if (r.again) box.append(el('p', 'qback', T.quizMeComesBack));
+      if (q.unsaved === q.at) box.append(notSaved());
+      bar.append(main(Quiz.last(q) ? T.quizMeFinish : T.quizMeNext, Quiz.next, 'quiz-next'));
+    } else if (q.step === 'done') {
+      const list = el('ul', 'qresults'), keep = Quiz.toRemember(q), more = Quiz.deeperCount(q), tally = el('p', 'qtally');
+      Quiz.tally(q).forEach(([mark, n]) => {
+        const one = quizMark(mark);
+        one.append(' · ' + n);
+        tally.append(one);
+      });
+      Quiz.summary(q).forEach((x) => {
+        const li = el('li');
+        li.append(quizMark(x.result), ...quizText(x.question));
+        list.append(li);
+      });
+      box.append(el('h2', '', Quiz.early(q) ? T.quizMeSoFar : T.quizMeDone), tally, el('p', '', T.quizMeCovered(q.covered, q.items)));
+      if (q.unsaved !== null) box.append(notSaved());
+      box.append(list);
+      if (keep.length) {
+        const part = el('div', 'qpart remember'), ul = el('ul');
+        keep.forEach((s) => ul.append(el('li', '', s)));
+        part.append(el('h3', '', T.quizMeRemember), ul);
+        box.append(part);
+      }
+      if (more) bar.append(main(T.quizMeDeeper(more), Quiz.deeper, 'quiz-deeper'));
+      bar.append(more ? button('btn small', T.quizMeAgain, () => setQuiz(Quiz.again(quiz)), 'quiz-again')
+        : main(T.quizMeAgain, Quiz.again, 'quiz-again'));
+    } else {
+      const noMore = q.error === 'empty' && q.deeper;
+      box.append(el('p', '', T.quizMeErrors[noMore ? 'noMore' : q.error === 'gone' && q.wait === 'quiz' ? 'goneItem'
+        : q.error === 'offline' && !QUIZ_SERVED ? 'offlineHere' : q.error]));
+      bar.append(noMore ? main(T.quizMeAgain, Quiz.again, 'quiz-again') : main(T.quizMeRetry, Quiz.retry, 'quiz-retry'));
+    }
+    bar.append(button('btn small', q.step === 'done' ? T.close : q.step === 'choose' ? T.cancel : T.quizMeEnd, endQuiz, 'quiz-end'));
+    box.append(bar);
+    // Last, so that nothing above moves when the saved results arrive.
+    if (q.step === 'choose') box.append(el('div', 'qsaved'));
+    return box;
+  }
+
+  // A file's path is shown as code: typeset() leaves what's in it as it is.
+  function notSaved() {
+    const file = quizSaved && quizSaved.file, p = el('p', 'qerror', T.quizMeNotSaved(file));
+    if (file) p.append(' ', el('code', 'qpath', file));
+    return p;
+  }
+
+  // Asks quiz.py what is saved of the quiz's item. A reply that comes late, or fails, shows nothing.
+  let savedTurn = 0;
+  async function askSaved() {
+    const node = quiz.node, turn = ++savedTurn;
+    if (quizSaved && quizSaved.node !== node) quizSaved = null;
+    const got = Quiz.about((await quizPost('/about', { node })).r);
+    if (!got || turn !== savedTurn || !quiz || quiz.node !== node) return;
+    quizSaved = Object.assign({ node }, got);
+    if (!quizAsks) drawSaved();
+  }
+
+  // Under the levels: what is left from last time, where the results are, and the ways to move them
+  // or forget them. Only this part is drawn again, so the level and the focus stay as they are.
+  function drawSaved(focus) {
+    const box = quizDrawn && quizDrawn.el.querySelector('.qsaved');
+    if (!box) return;
+    const now = box.ownerDocument.activeElement;
+    if (!focus && now && box.contains(now)) focus = now.dataset.field;
+    if (!quizSaved) { box.replaceChildren(); return; }
+    const { missed, known, all, file } = quizSaved, bar = el('div', 'actions'), where = el('p', 'qkeys', T.quizMeSavedIn);
+    const ask = (what, then) => { quizAsks = what; drawSaved(then); };
+    where.append(' ', el('code', 'qpath', file));
+    const place = button('btn small', T.quizMePlace, () => (quizAsks === 'place' ? ask(null, 'quiz-place') : ask('place', 'quiz-place-folder')), 'quiz-place');
+    place.setAttribute('aria-expanded', String(quizAsks === 'place'));
+    bar.append(place);
+    if (all) {
+      const forget = button('btn small', T.quizMeForget, () => (quizAsks === 'forget' ? ask(null, 'quiz-forget') : ask('forget', 'quiz-forget-no')), 'quiz-forget');
+      forget.setAttribute('aria-expanded', String(quizAsks === 'forget'));
+      bar.append(forget);
+    }
+    box.replaceChildren(...(missed || known ? [el('p', '', T.quizMeLast(missed, known))] : []), where, bar);
+    if (quizAsks === 'place') box.append(placeBox(file));
+    if (quizAsks === 'forget') box.append(forgetBox());
+    const to = focus && box.querySelector('[data-field="' + focus + '"]');
+    if (to) to.focus({ preventScroll: true });
+    if (to && to.tagName === 'INPUT') to.select();
+  }
+
+  // The line for what went wrong in one of the two boxes.
+  function quizProblem() {
+    const p = el('p', 'qerror');
+    p.setAttribute('role', 'alert');
+    return p;
+  }
+
+  function placeBox(file) {
+    const box = el('div', 'qask'), label = el('label', 'field', T.quizMeFolder), input = el('input'), problem = quizProblem();
+    const how = el('p', 'qkeys', T.quizMeFolderHow), mine = quiz.node;
+    let busy = false;
+    input.type = 'text';
+    input.value = Quiz.folderOf(file);
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    input.dataset.field = 'quiz-place-folder';
+    how.id = 'quizFolderHow';
+    problem.id = 'quizFolderProblem';
+    input.setAttribute('aria-describedby', how.id + ' ' + problem.id);
+    label.append(input);
+    const save = async () => {
+      if (busy) return;
+      busy = true;
+      const got = await quizPost('/place', { folder: input.value.trim() }), moved = !got.error && got.r && got.r.file;
+      busy = false;
+      if (typeof moved === 'string' && moved && quizSaved) quizSaved = Object.assign({}, quizSaved, { file: moved });
+      if (!quiz || quiz.node !== mine || !box.isConnected) return; // the quiz went on meanwhile
+      if (!moved) {
+        input.setAttribute('aria-invalid', 'true');
+        problem.textContent = T.quizMeErrors[got.error || 'model'];
+        input.focus({ preventScroll: true });
+        return;
+      }
+      quizAsks = null;
+      drawSaved('quiz-place');
+      askSaved(); // the folder may have held results of this map: they are joined
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      if (!e.repeat) save();
+    });
+    box.append(label, how, problem, button('btn small', T.save, save, 'quiz-place-save'));
+    return box;
+  }
+
+  function forgetBox() {
+    const box = el('div', 'qask'), bar = el('div', 'actions'), problem = quizProblem();
+    let busy = false;
+    bar.append(button('btn small', T.quizMeForgetNo, () => { quizAsks = null; drawSaved('quiz-forget'); }, 'quiz-forget-no'),
+      button('btn small danger', T.quizMeForgetYes, async () => {
+        if (busy) return;
+        busy = true;
+        const got = await quizPost('/forget', {});
+        busy = false;
+        if (got.error) { problem.textContent = got.error === 'folder' ? T.quizMeForgetFailed : T.quizMeErrors[got.error]; return; }
+        savedTurn++; // a reply still on its way counts them
+        if (quizSaved) quizSaved = Object.assign({}, quizSaved, { missed: 0, known: 0, all: 0 });
+        message(T.quizMeForgot);
+        if (!box.isConnected) return;
+        quizAsks = null;
+        drawSaved('quiz-place');
+      }, 'quiz-forget-yes'));
+    box.append(el('p', '', T.quizMeForgetSure), bar, problem);
+    return box;
+  }
+
+  function quizBox(q) {
+    const input = el('textarea', 'qbox');
+    input.dataset.field = 'quiz-answer';
+    input.rows = 4;
+    input.maxLength = Quiz.ANSWER_MAX;
+    input.value = q.typed;
+    input.placeholder = T.quizMeBox;
+    input.setAttribute('aria-label', T.quizMeBox);
+    input.addEventListener('input', () => {
+      quiz = Quiz.type(quiz, input.value);
+      quizDrawn.of = quiz; // the box shows it already
+    });
+    const send = () => {
+      const next = Quiz.send(quiz);
+      if (next === quiz) input.focus(); else setQuiz(next);
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+      e.preventDefault();
+      if (!e.repeat) send();
+    });
+    return { input, send };
   }
 
   // The Preset menu (in the root's panel): the kinds and statuses the map uses. Shown when the
@@ -17857,13 +18834,21 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
 
   const isDirty = () => history.now().text !== savedText;
 
+  // The quiz started here while the user was in Claude Code: the tab's title says so until they come.
+  let quizCall = false;
+  window.addEventListener('focus', () => {
+    if (!quizCall) return;
+    quizCall = false;
+    updateSaveState();
+  });
+
   function updateSaveState() {
     const dirty = isDirty();
     const down = dirty && history.now().text === downloadedText;
     const state = $('saveState');
     state.textContent = !dirty ? '' : down ? T.downloadedState : T.unsaved;
     state.classList.toggle('dirty', dirty && !down);
-    document.title = (dirty && !down ? '• ' : '') + title;
+    document.title = (quizCall ? T.quizMeReady + ' · ' : '') + (dirty && !down ? '• ' : '') + title;
     $('undo').disabled = !history.canUndo();
     $('redo').disabled = !history.canRedo();
   }
@@ -18173,7 +19158,7 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
 
   window.addEventListener('beforeunload', (e) => {
     writeDraft();
-    if (isDirty() && history.now().text !== downloadedText) {
+    if (!openingApp && isDirty() && history.now().text !== downloadedText) {
       e.preventDefault();
       e.returnValue = '';
     }
@@ -18260,6 +19245,14 @@ if (typeof module === 'object' && module.exports) module.exports = Export;
   }
   openFromHash();
   window.addEventListener('hashchange', openFromHash);
+  // quiz.py --at <id> opens the map at ?quiz=<level>#<id>: the quiz on that item starts by itself,
+  // once (loading the page again doesn't start another).
+  const quizLevel = new URLSearchParams(location.search).get('quiz');
+  if (QUIZ_SERVED && quizLevel !== null) {
+    window.history.replaceState(null, '', location.pathname + location.hash);
+    changesOpen = false;
+    startQuiz(selectedId || root.id, Quiz.LEVELS.includes(quizLevel) ? quizLevel : 'medium');
+  }
   updateSaveState();
 
   if (document.fonts && document.fonts.ready) {

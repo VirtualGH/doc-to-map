@@ -561,6 +561,64 @@ button.o-sel:hover { border-color: var(--line); }
 .quiz summary:hover { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); }
 .quiz summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .quiz details p { margin: 0; padding: 0 12px 10px; }
+/* Quiz me: the quiz in place of the item's text (.quiz without a step is an item's "Check yourself"). */
+.quiz[data-step] { gap: 12px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.quiz[data-step]:focus { outline: none; }
+.quiz[data-step] h3 { margin: 0; }
+.qhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; color: var(--muted); font-size: 13px; }
+.qcount { font: 400 13px var(--font-mono); }
+.qquestion { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); font-size: 18px; font-weight: 600; line-height: 1.4; }
+.qquestion figure { font-weight: 400; }
+.qbox {
+  width: 100%; min-width: 0; min-height: 110px; padding: 8px 11px; resize: vertical; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: var(--r-sm); font: 400 16px/1.5 var(--font-body);
+}
+.qkeys { color: var(--muted); font-size: 12.5px; }
+.qpart, .qhint { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+.qhint, .qpart.remember { padding: 10px 14px; background: var(--surface); border-left: 3px solid var(--accent); border-radius: var(--r-sm); }
+.qyours { color: var(--muted); white-space: pre-wrap; }
+.qverdict { padding: 10px 14px; background: var(--surface); border-left: 4px solid var(--closed); border-radius: var(--r-sm); }
+.qmark { font-weight: 700; }
+.qverdict[data-result="knew"], .qverdict[data-result="learned"] { border-left-color: var(--done); }
+.qverdict[data-result="partly"] { border-left-color: var(--parked); }
+.qverdict[data-result="review"] { border-left-color: var(--open); }
+/* The levels: three radio buttons in one row, in the panel and in the box below. */
+.qlevels { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; margin: 0; padding: 0; border: 0; }
+.qlevels legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.qrow { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 6px; }
+.qlevel {
+  display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px 0 8px; font-size: 14px; cursor: pointer;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm);
+}
+.qlevel:hover { background: var(--surface); }
+.qlevel:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.qlevel input { flex: none; margin: 0; accent-color: var(--accent); }
+.qsaved, .qask { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.qsaved:empty { display: none; }
+.qask { justify-items: start; padding: 10px 14px; background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--r-md); }
+.qask .field { width: 100%; }
+.qpath { font: 400 .95em var(--font-mono); overflow-wrap: anywhere; }
+.qkind { color: var(--muted); font-size: 13px; font-weight: 600; }
+.qback { font-weight: 600; }
+.panel .qerror { padding-left: 10px; border-left: 3px solid var(--open); font-size: 13.5px; }
+.qerror:empty { display: none; }
+.qtally { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+/* The next question is usually there already: its wait shows only when it lasts. */
+.qsoon { animation: qsoon .01s .25s both; }
+@keyframes qsoon { from { opacity: 0; } }
+/* Quiz me on a map opened as a file: the box with the ways to take the quiz. */
+.offer {
+  width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; overflow-wrap: anywhere;
+  background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-2);
+}
+.offer::backdrop { background: rgb(0 0 0 / .45); }
+.offer > div { display: grid; gap: 14px; justify-items: start; padding: 20px 22px; }
+.offer h2, .offer p { margin: 0; }
+.offer .way { display: grid; gap: 6px; justify-items: start; }
+.offer a.btn { text-decoration: none; }
+.offer .waiting { color: var(--ink); font-size: 14px; font-weight: 600; }
+.panel .qresults { list-style: none; padding: 0; gap: 10px; }
+.qresults li { display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
 /* The answers typed on an item in study mode, with Claude's grades. */
 .answers { display: grid; gap: 4px; }
 .answers h3 { margin: 0 0 2px; }
@@ -651,7 +709,7 @@ button.o-sel:hover { border-color: var(--line); }
 @media (pointer: coarse) {
   .btn, .btn.small, .seg .btn, .field input, .field select, .linkrow input, .linkedit select, .searchbox input { height: 44px; }
   .linkedit .btn, .moverow .btn { width: 44px; height: 44px; }
-  .navlink, .o-sel, .o-tog { min-height: 44px; }
+  .navlink, .o-sel, .o-tog, .qlevel { min-height: 44px; }
 }
 /* Windows' forced colours: keep the selection and focus visible in the system's colours. */
 @media (forced-colors: active) {
