@@ -56,8 +56,8 @@ gets result 'skipped': judge nothing, leave hint, verdict, right and fix empty, 
 answer and one sentence to remember in remember."""
 
 ASK_QUESTIONS = "The branch:\n\n{text}\nWrite 3 questions."
-FILL = ("verdict (one line), right (what was right), fix (what to correct or add), answer (a model answer), "
-        "remember (one sentence).")
+FILL = ("verdict (one line), right (what was right, empty if nothing was), fix (what to correct or add), "
+        "answer (a model answer), remember (one sentence).")
 FIRST_TRY = ("Question {n}, first try. The person's answer:\n{answer}\n\nJudge it. If it is half right, give only "
              "result 'partly' and a hint that doesn't give the solution, and leave the other fields empty. "
              "Otherwise leave the hint empty and fill: " + FILL)
